@@ -83,7 +83,10 @@ dépasser la valeur des clés si les poignées sont tirées au-delà.
 Le **Dope Sheet** donne une ligne par canal et une barre d’extrait par node ;
 le **Curve Editor** affiche une arborescence de canaux et une courbe griddée.
 Les courbes, clés et poignées Bezier utilisent des couleurs d’axe fixes : X/R
-en rouge pur, Y/G en vert pur et Z/B en bleu pur. La molette zoome autour du
+en rouge pur, Y/G en vert pur et Z/B en bleu pur. Les paramètres scalaires
+nommés selon un axe — `Translate X`, `Rotate Z`, `X Scale`, `radius_y`, etc. —
+suivent les mêmes couleurs ; les paramètres sans axe gardent la palette neutre.
+La molette zoome autour du
 pointeur, le clic molette déplace la vue, `F` cadre la sélection et `A`
 sélectionne tous les canaux visibles.
 

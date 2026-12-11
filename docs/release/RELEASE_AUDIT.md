@@ -5800,3 +5800,51 @@ asset digest as
 `sha256:bdbf02f923ee69f5f51875fa2f13f684d2910d7a35e94f01e95a99aa5fbf7dbb`,
 matching the local ZIP. Public visibility and release publication are still
 deliberately deferred until explicit confirmation.
+
+## Semantic axis curves — 2026-12-11
+
+The fixed RGB rule was correct for vector components but scalar parameters were
+still coloured by `Value::component_axis(0)`, which returns the X axis for every
+scalar. That made every scalar curve red, including `Translate Y` and
+`Translate Z`. `ui::anim::channel_axis()` now reads the axis from the parameter
+name for `Float` and `Int` values: `translate_y`, `Scale Z`, `X Scale`,
+`radius_x`, `subdiv_y`, … map to Y, Z, X, X, Y respectively. Compound values keep
+their component index. Booleans, enums, text and unnamed scalars are treated as
+non-axis channels, so `Use Z Buffer` and `Mix` do not become Z and X curves.
+`channel_color()` and the X/Y/Z component filter both use the new helper.
+
+### Tests added
+
+`ui::anim` now checks named scalar axes, the `X Scale` prefix form, the `Mix`
+and `Use Z Buffer` exclusions, compound Vec2/Color channels, Roto point
+channels, and that the X and Z filters include only the matching channels.
+The focused test passes.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1146 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 84.85)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            214 files OK, LF only, no BOM
+ZIP entries                                        215, both manuals included
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           e6bc8b1fb1791ca49ebf4b441679c79ad678aaf7944631bf26187412544b43a6
+dist/Noda-Portable-2026-12-11-semantic-axis-curves.zip
+                           109d7db9be46a09e03bdf7ce78974843b1f7f38f3aff9f884eb8b4f4b6671d69
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+The main trunk, the lightweight GitHub source import and the draft release have
+to be synchronised with this build. The repository remains private and the
+release remains unpublished until explicit confirmation.

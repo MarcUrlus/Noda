@@ -1609,7 +1609,9 @@ mask points. It has two views:
   with value labels, coloured curves, square keys, an orange playhead and
   orange guides on the selected key. Curve colours are fixed by axis: X/R is
   pure red, Y/G is pure green and Z/B is pure blue, including keys and Bezier
-  handles. Hover a key for an `x: frame, y: value`
+  handles. Scalar parameters named for an axis — `Translate X`, `Rotate Z`,
+  `X Scale`, `radius_y`, … — use the same colours; parameters with no axis keep
+  the neutral palette. Hover a key for an `x: frame, y: value`
   readout. Selecting a Bezier key reveals its two handles, which can be
   dragged to reshape the segment and therefore change the timing/rhythm
   between keys. Double-clicking the plot adds a key to the selected channel.

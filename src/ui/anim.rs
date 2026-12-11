@@ -427,15 +427,56 @@ const CHANNEL_COLORS: [Color32; 6] = [
     Color32::from_rgb(160, 160, 230),
 ];
 
-/// Axis colours are fixed in the animation editors: X/R is pure red, Y/G is
-/// pure green and Z/B is pure blue. Other scalar channels keep the legacy
-/// palette so they remain distinguishable without claiming an axis.
+/// Axis colours are fixed in the animation editors: X is pure red, Y is pure
+/// green and Z is pure blue. Parameters without an axis keep the legacy palette.
 const AXIS_X_COLOR: Color32 = Color32::from_rgb(255, 0, 0);
 const AXIS_Y_COLOR: Color32 = Color32::from_rgb(0, 255, 0);
 const AXIS_Z_COLOR: Color32 = Color32::from_rgb(0, 0, 255);
 
-fn channel_color(value: &Value, component: usize) -> Color32 {
-    match value.component_axis(component) {
+/// Read an axis from a parameter name such as `translate_y`, `Scale Z` or
+/// `X Scale`. A bare trailing letter is not enough: `mix` and `size` must not
+/// become X channels. Discrete parameters are deliberately excluded.
+fn named_axis(name: &str) -> Option<usize> {
+    let axis = |token: &str| match token {
+        "x" => Some(1),
+        "y" => Some(2),
+        "z" => Some(3),
+        _ => None,
+    };
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(found) = axis(&lower) {
+        return Some(found);
+    }
+    let separator = |c: char| matches!(c, '_' | '.' | ' ');
+    if let Some((_, tail)) = lower.rsplit_once(separator) {
+        if let Some(found) = axis(tail) {
+            return Some(found);
+        }
+    }
+    if let Some((head, _)) = lower.split_once(separator) {
+        if let Some(found) = axis(head) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Logical axis of one curve: 1=X/R, 2=Y/G, 3=Z/B, 4=A, 0=no axis.
+/// Compound values use their component index; scalar values cannot, because
+/// `component_axis(0)` would label every scalar as X. Their axis comes from
+/// the parameter name instead.
+fn channel_axis(param: &Param, component: usize) -> usize {
+    match &param.value {
+        Value::Float(_) | Value::Int(_) => named_axis(&param.key)
+            .or_else(|| named_axis(&param.label))
+            .unwrap_or(0),
+        Value::Bool(_) | Value::Enum(_) | Value::Text(_) => 0,
+        _ => param.value.component_axis(component),
+    }
+}
+
+fn channel_color(param: &Param, component: usize) -> Color32 {
+    match channel_axis(param, component) {
         1 => AXIS_X_COLOR,
         2 => AXIS_Y_COLOR,
         3 => AXIS_Z_COLOR,
@@ -463,7 +504,7 @@ fn channels(project: &Project, filter: Option<usize>) -> Vec<Channel> {
             }
             let components = param.value.component_count().max(1);
             for c in 0..components {
-                let axis = param.value.component_axis(c);
+                let axis = channel_axis(param, c);
                 if filter.map(|f| f != 0 && f != axis).unwrap_or(false) {
                     continue;
                 }
@@ -479,7 +520,7 @@ fn channels(project: &Project, filter: Option<usize>) -> Vec<Channel> {
                     node_name: node.name.clone(),
                     key: param.key.clone(),
                     label,
-                    color: channel_color(&param.value, c),
+                    color: channel_color(param, c),
                     component: c,
                 });
             }
@@ -2942,9 +2983,10 @@ mod tests {
 
     #[test]
     fn axis_channels_are_pure_red_green_blue() {
-        assert_eq!(channel_color(&Value::Vec2([0.0, 0.0]), 0), AXIS_X_COLOR);
-        assert_eq!(channel_color(&Value::Vec2([0.0, 0.0]), 1), AXIS_Y_COLOR);
-        let colour = Value::Color([0.0, 0.0, 0.0, 1.0]);
+        let vec2 = Param::vec2("offset", "Offset", [0.0, 0.0]);
+        assert_eq!(channel_color(&vec2, 0), AXIS_X_COLOR);
+        assert_eq!(channel_color(&vec2, 1), AXIS_Y_COLOR);
+        let colour = Param::color("tint", "Tint", [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(channel_color(&colour, 0), AXIS_X_COLOR);
         assert_eq!(channel_color(&colour, 1), AXIS_Y_COLOR);
         assert_eq!(channel_color(&colour, 2), AXIS_Z_COLOR);
@@ -2954,11 +2996,39 @@ mod tests {
         let id = project.graph.add_node(NodeKind::Roto, [0.0, 0.0]);
         project.selected = Some(id);
         let node = project.graph.node_mut(id).unwrap();
-        *node.param_mut("points").unwrap() = Param::points(
-            "points",
-            "Points",
-            vec![MaskPoint::new([0.2, 0.3], 0.05)],
-        );
+        node.params = vec![
+            Param::float("translate_x", "Translate X", 0.0, -1.0, 1.0),
+            Param::float("translate_y", "Translate Y", 0.0, -1.0, 1.0),
+            Param::float("translate_z", "Translate Z", 0.0, -1.0, 1.0),
+            Param::float("scale_x", "X Scale", 1.0, 0.0, 2.0),
+            Param::float("scale_y", "Y Scale", 1.0, 0.0, 2.0),
+            Param::float("mix", "Mix", 0.0, 0.0, 1.0),
+            Param::bool("use_z", "Use Z Buffer", false),
+            Param::points(
+                "points",
+                "Points",
+                vec![MaskPoint::new([0.2, 0.3], 0.05)],
+            ),
+        ];
+
+        let find = |key: &str| {
+            channels(&project, None)
+                .into_iter()
+                .find(|ch| ch.key == key)
+                .unwrap()
+        };
+        assert_eq!(find("translate_x").color, AXIS_X_COLOR);
+        assert_eq!(find("translate_y").color, AXIS_Y_COLOR);
+        assert_eq!(find("translate_z").color, AXIS_Z_COLOR);
+        assert_eq!(find("scale_x").color, AXIS_X_COLOR);
+        assert_eq!(find("scale_y").color, AXIS_Y_COLOR);
+        // Plain scalars and discrete toggles are not axis curves. In particular
+        // "mix" must not turn red just because its name ends in "x".
+        assert_ne!(find("mix").color, AXIS_X_COLOR);
+        assert_ne!(find("mix").color, AXIS_Y_COLOR);
+        assert_ne!(find("mix").color, AXIS_Z_COLOR);
+        assert_ne!(find("use_z").color, AXIS_Z_COLOR);
+
         let points: Vec<Channel> = channels(&project, None)
             .into_iter()
             .filter(|ch| ch.key == "points")
@@ -2966,6 +3036,26 @@ mod tests {
         assert_eq!(points[0].color, AXIS_X_COLOR);
         assert_eq!(points[1].color, AXIS_Y_COLOR);
         assert_eq!(points[2].color, AXIS_Z_COLOR);
+
+        let keys = |filter: Option<usize>| -> Vec<String> {
+            channels(&project, filter)
+                .into_iter()
+                .map(|ch| ch.key)
+                .collect()
+        };
+        let x_only = keys(Some(1));
+        assert!(x_only.contains(&"translate_x".to_string()));
+        assert!(x_only.contains(&"scale_x".to_string()));
+        assert!(!x_only.contains(&"translate_y".to_string()));
+        assert!(!x_only.contains(&"translate_z".to_string()));
+        assert!(!x_only.contains(&"mix".to_string()));
+        assert!(!x_only.contains(&"use_z".to_string()));
+        let z_only = keys(Some(3));
+        assert!(z_only.contains(&"translate_z".to_string()));
+        assert!(z_only.contains(&"points".to_string()));
+        assert!(!z_only.contains(&"translate_x".to_string()));
+        assert!(!z_only.contains(&"mix".to_string()));
+        assert!(!z_only.contains(&"use_z".to_string()));
     }
 }
 

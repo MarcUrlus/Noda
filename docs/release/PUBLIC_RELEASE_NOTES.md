@@ -5,18 +5,18 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-control-viewer.zip`
+Asset: `Noda-Portable-2026-12-11-semantic-axis-curves.zip`
 
 SHA-256:
 
 ```text
-bdbf02f923ee69f5f51875fa2f13f684d2910d7a35e94f01e95a99aa5fbf7dbb
+109d7db9be46a09e03bdf7ce78974843b1f7f38f3aff9f884eb8b4f4b6671d69
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-70962520fc581194ab1e41e9b18eed793a7a90bcb4f1fb1000489acdb1d78364
+e6bc8b1fb1791ca49ebf4b441679c79ad678aaf7944631bf26187412544b43a6
 ```
 
 ## Quick start
@@ -39,7 +39,10 @@ bdbf02f923ee69f5f51875fa2f13f684d2910d7a35e94f01e95a99aa5fbf7dbb
 - Light intensity slider travel 1–5 with a slider-only lock checkbox.
 - Viewer size now follows the image chain instead of a Camera 3D backdrop.
 - Curve Editor axes use fixed RGB colours: X/R pure red, Y/G pure green, Z/B
-  pure blue, including keys and Bezier handles.
+  pure blue, including keys and Bezier handles. Scalar parameters named for an
+  axis (`Translate X`, `Rotate Z`, `X Scale`, `radius_y`) follow their axis
+  instead of all defaulting to X; unnamed and discrete channels keep the neutral
+  palette.
 - A duplicated *Viewer — Control* window can be moved to a control monitor:
   it follows the active comp read-only while editing continues in the main
   Viewer.

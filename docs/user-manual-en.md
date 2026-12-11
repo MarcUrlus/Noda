@@ -80,8 +80,10 @@ handles are pulled past neighbouring keys.
 The **Dope Sheet** shows one row per channel and a clip bar per node; the
 **Curve Editor** shows a channel tree and a gridded curve plot. Curves, keys
 and Bezier handles use fixed axis colours: X/R is pure red, Y/G is pure green
-and Z/B is pure blue. The wheel zooms around the pointer, middle-drag pans, `F`
-frames the selection and `A` selects every visible channel.
+and Z/B is pure blue. Scalar parameters named for an axis — `Translate X`,
+`Rotate Z`, `X Scale`, `radius_y`, … — follow the same colours; parameters with
+no axis keep the neutral palette. The wheel zooms around the pointer,
+middle-drag pans, `F` frames the selection and `A` selects every visible channel.
 
 A parameter can also carry a native or Python expression. The **Script** tab
 calls nodes and parameters by their class names, for example `Blur1.radius`.
