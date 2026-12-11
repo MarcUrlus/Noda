@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build the portable Windows ZIP with the French and English user manuals.
+"""Build the portable Windows ZIP with the shipped documentation.
 
 Run from anywhere:
 
     python scripts/package_portable.py dist/Noda-Portable-YYYY-MM-DD-label.zip
 
-The script copies README.md and both manuals into dist/Noda-Portable, regenerates
+The script copies README.md, both user manuals and the canonical keyboard
+shortcut sheet into dist/Noda-Portable, verifies the shortcut sheet, regenerates
 SHA256SUMS.txt (LF only, no BOM), then writes a ZIP whose entries all use "/"
 separators and contain no directory entries.
 """
@@ -19,11 +20,14 @@ import sys
 import zipfile
 from pathlib import Path
 
+from check_shortcuts import verify_shortcuts
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "dist" / "Noda-Portable"
-MANUALS = (
+DOCS = (
     ROOT / "docs" / "manuel-utilisateur-fr.md",
     ROOT / "docs" / "user-manual-en.md",
+    ROOT / "docs" / "KEYBOARD-SHORTCUTS.md",
 )
 
 
@@ -43,10 +47,10 @@ def prepare_package() -> None:
 
     docs_dir = PACKAGE / "docs"
     docs_dir.mkdir(exist_ok=True)
-    for manual in MANUALS:
-        if not manual.is_file():
-            raise SystemExit(f"missing manual: {manual}")
-        shutil.copy2(manual, docs_dir / manual.name)
+    for doc in DOCS:
+        if not doc.is_file():
+            raise SystemExit(f"missing shipped document: {doc}")
+        shutil.copy2(doc, docs_dir / doc.name)
 
     files = sorted(
         p for p in PACKAGE.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"
@@ -83,6 +87,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="ZIP path (absolute or relative to repo root)")
     args = parser.parse_args()
+    verify_shortcuts(ROOT)
     prepare_package()
     build_zip(args.output)
     return 0

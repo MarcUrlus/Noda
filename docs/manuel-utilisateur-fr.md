@@ -176,6 +176,10 @@ mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native
 | `Ctrl+click` noodle | Insérer un Null |
 | `Alt+click` port | Déconnecter |
 
+La liste complète et maintenue des raccourcis est
+`docs/KEYBOARD-SHORTCUTS.md`. Elle est incluse dans chaque ZIP portable et doit
+être mise à jour dans le même commit que toute modification de raccourci.
+
 ## 4. Flux de travail typiques
 
 ### 4.1 Compositer un plan

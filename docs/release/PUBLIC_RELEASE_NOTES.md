@@ -5,12 +5,12 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-scale-lock-motion-blur.zip`
+Asset: `Noda-Portable-2026-12-11-keyboard-shortcuts.zip`
 
 SHA-256:
 
 ```text
-b7158097eec3c854a5f256416e3ec55a12228195ae0801bf4e1a0573712a9d7c
+126a4a1e1089bd7b40a8d86366802c09110b6c37ad986ceafd5da95b49d2ceff
 ```
 
 `noda.exe` SHA-256:
@@ -56,13 +56,16 @@ b7158097eec3c854a5f256416e3ec55a12228195ae0801bf4e1a0573712a9d7c
   shutter, offset and sample controls.
 - Both user manuals ship in `docs/`: `manuel-utilisateur-fr.md` and
   `user-manual-en.md`.
+- A canonical bilingual `docs/KEYBOARD-SHORTCUTS.md` sheet ships in every ZIP.
+  It is updated in the same commit as any shortcut change and checked before
+  packaging.
 
 ## Contents
 
 The ZIP contains `noda.exe`, the official CPython 3.13.14 embeddable runtime,
-Visual C++ runtime DLLs, sample comps, the ACES CG config, the manuals, licences
-and notices. `SHA256SUMS.txt` covers all 214 files. The archive has 215 entries
-and uses `/` separators only.
+Visual C++ runtime DLLs, sample comps, the ACES CG config, the manuals, the
+shortcut sheet, licences and notices. `SHA256SUMS.txt` covers all 215 files. The
+archive has 216 entries and uses `/` separators only.
 
 ## Licence and support
 

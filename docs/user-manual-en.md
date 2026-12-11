@@ -170,6 +170,10 @@ or the native window close button.
 | `Ctrl+click` noodle | Insert a Null |
 | `Alt+click` port | Disconnect |
 
+The complete, maintained shortcut sheet is `docs/KEYBOARD-SHORTCUTS.md`. It ships
+in every portable ZIP and must be updated in the same commit as any shortcut
+change.
+
 ## 4. Typical workflows
 
 ### 4.1 Composite a shot

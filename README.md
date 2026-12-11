@@ -297,7 +297,9 @@ save. `Ctrl+Z` undoes the last edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) redoes it;
 the **Edit** menu exposes the same commands. Up to 32 edits are kept. Dragging a
 slider, node, handle or grid point is one undo step, and a whole tracker analysis
 is one step. Playhead, selection and viewer-choice changes are navigation and do
-not consume history; opening a project starts a fresh history.
+not consume history; opening a project starts a fresh history. The complete,
+maintained shortcut sheet is `docs/KEYBOARD-SHORTCUTS.md`; it ships in every
+portable ZIP and must be updated in the same commit as any shortcut change.
 
 ## Architecture
 
