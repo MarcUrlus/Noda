@@ -5845,6 +5845,12 @@ extracted --selftest PNG
                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
 ```
 
-The main trunk, the lightweight GitHub source import and the draft release have
-to be synchronised with this build. The repository remains private and the
-release remains unpublished until explicit confirmation.
+Main trunk commit `38fd104` was mirrored into the clean lightweight GitHub
+import as `c68346c` and pushed to private `MarcUrlus/Noda` `master`. The draft
+release `v2026.12.11` was refreshed from `PUBLIC_RELEASE_NOTES.md`; the previous
+control-viewer ZIP was removed and
+`Noda-Portable-2026-12-11-semantic-axis-curves.zip` was uploaded. GitHub reports
+the asset digest as
+`sha256:109d7db9be46a09e03bdf7ce78974843b1f7f38f3aff9f884eb8b4f4b6671d69`,
+matching the local ZIP. The repository remains private and the release remains
+unpublished until explicit confirmation.
