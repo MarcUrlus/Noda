@@ -45,6 +45,9 @@ pub struct TextMeshStyle {
     pub align: usize,
     pub extrude: f32,
     pub bevel: f32,
+    /// Segments per quarter-circle of the bevel profile. Blender's curve bevel
+    /// resolution: 1 gives a chamfer, 4 the default rounded shoulder.
+    pub bevel_resolution: usize,
     pub bold: bool,
     pub underline: bool,
 }
@@ -65,6 +68,7 @@ impl TextMeshStyle {
         ] {
             value.to_bits().hash(&mut hash);
         }
+        self.bevel_resolution.hash(&mut hash);
         self.align.hash(&mut hash);
         self.bold.hash(&mut hash);
         self.underline.hash(&mut hash);
@@ -120,6 +124,7 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
     let first_baseline = (line_count.saturating_sub(1) as f32) * line_height * 0.5;
     let extrude = style.extrude.max(0.0);
     let bevel = style.bevel.max(0.0).min(extrude * 0.45).min(size * 0.15);
+    let bevel_resolution = style.bevel_resolution.clamp(1, 16);
     let bold = if style.bold {
         (size * 0.018).max(scale * 0.75)
     } else {
@@ -223,7 +228,15 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
         return None;
     };
     for shape in &shapes {
-        extrude_contours(&mut builder, shape, extrude, bevel, bold, &frame);
+        extrude_contours(
+            &mut builder,
+            shape,
+            extrude,
+            bevel,
+            bevel_resolution,
+            bold,
+            &frame,
+        );
     }
 
     if builder.indices.is_empty() {
@@ -451,26 +464,30 @@ impl MeshBuilder {
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
 
-    fn quad(
+    /// A quad carrying its own per-corner normals, so a swept bevel shades as a
+    /// continuous round instead of faceting at every profile segment.
+    fn quad_smooth(
         &mut self,
         points: [[f32; 2]; 4],
         z: [f32; 4],
         uv: [[f32; 2]; 4],
-        outward: [f32; 2],
+        normals: [Vec3; 4],
     ) {
-        let p0 = Vec3::new(points[0][0], points[0][1], z[0]);
-        let p1 = Vec3::new(points[1][0], points[1][1], z[1]);
-        let p2 = Vec3::new(points[2][0], points[2][1], z[2]);
-        let p3 = Vec3::new(points[3][0], points[3][1], z[3]);
-        let mut normal = (p1 - p0).cross(p2 - p0);
-        if normal.length() < 1.0e-8 {
-            normal = (p2 - p0).cross(p3 - p0);
+        let position = [
+            Vec3::new(points[0][0], points[0][1], z[0]),
+            Vec3::new(points[1][0], points[1][1], z[1]),
+            Vec3::new(points[2][0], points[2][1], z[2]),
+            Vec3::new(points[3][0], points[3][1], z[3]),
+        ];
+        let mut geometric = (position[1] - position[0]).cross(position[2] - position[0]);
+        if geometric.length() < 1.0e-8 {
+            geometric = (position[2] - position[0]).cross(position[3] - position[0]);
         }
-        if normal.length() < 1.0e-8 {
+        if geometric.length() < 1.0e-8 {
             return;
         }
-        normal = normal.normalized();
-        let order = if normal.x * outward[0] + normal.y * outward[1] < 0.0 {
+        let reference = normals[0] + normals[1] + normals[2] + normals[3];
+        let order = if geometric.normalized().dot(reference) < 0.0 {
             [0usize, 3, 2, 1]
         } else {
             [0usize, 1, 2, 3]
@@ -478,8 +495,8 @@ impl MeshBuilder {
         let base = self.vertices.len() as u32;
         for index in order {
             self.vertices.push(MeshVertex {
-                position: [p0, p1, p2, p3][index],
-                normal,
+                position: position[index],
+                normal: normals[index],
                 uv: uv[index],
             });
         }
@@ -492,6 +509,7 @@ fn extrude_contours(
     contours: &[Vec<[f32; 2]>],
     extrude: f32,
     bevel: f32,
+    segments: usize,
     bold: f32,
     frame: &UvFrame,
 ) {
@@ -543,34 +561,16 @@ fn extrude_contours(
         }
     }
 
-    // A bevel grows the rim *outwards* past the true outline and leaves the flat
-    // face at its full size. That is how a bevel on a curve reads: the edge is
-    // rounded outward, the silhouette swells, and the face you read head on is
-    // untouched. Insetting the face instead (the opposite arrangement) eats the
-    // stroke — a glyph stroke is thin, so a bevel of even a few hundredths
-    // consumes the whole counter and closes an 'O' into a disc.
-    let outsets: Vec<Option<Vec<[f32; 2]>>> = contours
-        .iter()
-        .enumerate()
-        .map(|(index, ring)| {
-            if bevel <= 1.0e-6 || extrude - bevel <= 1.0e-6 {
-                return None;
-            }
-            let grown = offset_ring(ring, bevel, grow_left(ring, depths[index] % 2 == 1))?;
-            // Growing an outline only ever widens it, but growing the material
-            // into a counter shrinks that counter: if the bevel is wider than
-            // the counter the ring inverts. Drop the bevel rather than emit a
-            // ring that crosses itself.
-            let original = signed_area(ring);
-            let grown_area = signed_area(&grown);
-            if grown_area.signum() != original.signum()
-                || grown_area.abs() < original.abs() * 0.05
-            {
-                return None;
-            }
-            Some(grown)
-        })
-        .collect();
+    // The bevel is a profile swept along the outline, not an offset of the
+    // outline polygon. The face keeps its full size and the rim swells outwards
+    // by the bevel before returning at the far cap.
+    //
+    // Offsetting the polygon instead — what this used to do — needs a mitre at
+    // every corner, and a mitre on a real glyph's concave corner shoots out a
+    // spike. With a bevel a few times the stroke width those spikes tore the
+    // mesh apart, which is what the broken wireframe was showing.
+    let profile = bevel_profile(extrude, bevel, segments);
+    let profile_normals = profile_normals(&profile);
 
     for (outer_index, outer) in contours.iter().enumerate() {
         if depths[outer_index] % 2 != 0 {
@@ -626,73 +626,165 @@ fn extrude_contours(
         return;
     }
 
-    for (index, ring) in contours.iter().enumerate() {
-        let rings = wall_rings(ring, outsets[index].as_deref(), extrude, bevel);
+    for ring in contours.iter() {
+        let normals = ring_normals(ring);
+        let count = ring.len();
+        let offset = |index: usize, radius: f32| -> [f32; 2] {
+            [
+                ring[index][0] + normals[index][0] * radius,
+                ring[index][1] + normals[index][1] * radius,
+            ]
+        };
 
-        for pair in rings.windows(2) {
-            let (a, za) = &pair[0];
-            let (b, zb) = &pair[1];
-            if a.len() != b.len() {
-                continue;
-            }
-            let n = a.len();
-            for index in 0..n {
-                let next = (index + 1) % n;
-                let p0 = a[index];
-                let p1 = a[next];
-                let p2 = b[next];
-                let p3 = b[index];
+        for step in 0..profile.len() - 1 {
+            let (radius_a, z_a) = profile[step];
+            let (radius_b, z_b) = profile[step + 1];
+            let (normal_r_a, normal_z_a) = profile_normals[step];
+            let (normal_r_b, normal_z_b) = profile_normals[step + 1];
+            for index in 0..count {
+                let next = (index + 1) % count;
+                let p0 = offset(index, radius_a);
+                let p1 = offset(next, radius_a);
+                let p2 = offset(next, radius_b);
+                let p3 = offset(index, radius_b);
                 let edge = [p1[0] - p0[0], p1[1] - p0[1]];
                 let len = (edge[0] * edge[0] + edge[1] * edge[1]).sqrt();
                 if len < 1.0e-7 {
                     continue;
                 }
                 let outward = [edge[1] / len, -edge[0] / len];
-                builder.quad(
+                // The profile's outward axis follows the vertex normal, its z
+                // axis is world z, so the swept normal tilts through the round.
+                let corner = |vertex: usize, normal_r: f32, normal_z: f32| -> Vec3 {
+                    Vec3::new(
+                        normals[vertex][0] * normal_r,
+                        normals[vertex][1] * normal_r,
+                        normal_z,
+                    )
+                    .normalized()
+                };
+                builder.quad_smooth(
                     [p0, p1, p2, p3],
-                    [*za, *za, *zb, *zb],
+                    [z_a, z_a, z_b, z_b],
                     [
-                        frame.wall(p0, *za, outward),
-                        frame.wall(p1, *za, outward),
-                        frame.wall(p2, *zb, outward),
-                        frame.wall(p3, *zb, outward),
+                        frame.wall(p0, z_a, outward),
+                        frame.wall(p1, z_a, outward),
+                        frame.wall(p2, z_b, outward),
+                        frame.wall(p3, z_b, outward),
                     ],
-                    outward,
+                    [
+                        corner(index, normal_r_a, normal_z_a),
+                        corner(next, normal_r_a, normal_z_a),
+                        corner(next, normal_r_b, normal_z_b),
+                        corner(index, normal_r_b, normal_z_b),
+                    ],
                 );
             }
         }
     }
 }
 
-/// The ring stack of one contour's side wall, ordered from the front cap to the
-/// back cap.
+/// One point of the swept bevel profile, in `(outward offset, z)`.
+type ProfilePoint = (f32, f32);
+
+/// The rounded profile swept along an outline, from the front cap to the back.
 ///
-/// With a bevel the wall leaves the face at the true outline, swells outwards by
-/// the bevel over one bevel of depth, stays there through the body, and returns
-/// to the outline at the back cap. The face therefore keeps its full size and
-/// the edge rounds *outwards*, which is what a bevel on a curve looks like.
-///
-/// Tucking the wall inwards under the cap — the opposite arrangement — reads as
-/// a groove cut inwards, and insetting the face itself is worse still: a glyph
-/// stroke is thin, so the face collapses and a counter like an 'O' closes up.
-///
-/// When the offset collapses or the bevel would eat the whole extrusion, the
-/// wall stays a plain quad strip.
-fn wall_rings(
-    ring: &[[f32; 2]],
-    outset: Option<&[[f32; 2]]>,
-    extrude: f32,
-    bevel: f32,
-) -> Vec<(Vec<[f32; 2]>, f32)> {
-    match outset {
-        Some(outset) if bevel > 1.0e-6 && extrude - bevel > 1.0e-6 => vec![
-            (ring.to_vec(), 0.0),
-            (outset.to_vec(), -bevel),
-            (outset.to_vec(), -(extrude - bevel)),
-            (ring.to_vec(), -extrude),
-        ],
-        _ => vec![(ring.to_vec(), 0.0), (ring.to_vec(), -extrude)],
+/// This is Blender's construction for a curve bevel: the outline stays where it
+/// is and a half-round of radius `bevel` is swept along it, so the face keeps
+/// its full size, the rim swells outwards by `bevel` one bevel deep, and the
+/// far cap returns to the outline. `segments` is the bevel resolution: 1 gives a
+/// plain chamfer, 4 the rounded shoulder Blender defaults to.
+fn bevel_profile(extrude: f32, bevel: f32, segments: usize) -> Vec<ProfilePoint> {
+    let mut profile = vec![(0.0, 0.0)];
+    if bevel <= 1.0e-6 || extrude - bevel <= 1.0e-6 {
+        profile.push((0.0, -extrude));
+        return profile;
     }
+    let steps = segments.max(1);
+    // Front shoulder: a quarter circle from the face plane out to the wall.
+    for step in 1..=steps {
+        let angle = (step as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+        profile.push((bevel * angle.sin(), -bevel + bevel * angle.cos()));
+    }
+    // The wall itself, at the full bevel offset.
+    profile.push((bevel, -(extrude - bevel)));
+    // Back shoulder, mirrored.
+    for step in 1..=steps {
+        let angle = (step as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+        profile.push((
+            bevel * angle.cos(),
+            -(extrude - bevel) - bevel * angle.sin(),
+        ));
+    }
+    profile
+}
+
+/// Unit normals of the profile, one per point, in `(outward, z)`.
+fn profile_normals(profile: &[ProfilePoint]) -> Vec<ProfilePoint> {
+    let segment = |a: ProfilePoint, b: ProfilePoint| -> ProfilePoint {
+        let delta = (b.0 - a.0, b.1 - a.1);
+        let len = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
+        if len < 1.0e-7 {
+            (1.0, 0.0)
+        } else {
+            (-delta.1 / len, delta.0 / len)
+        }
+    };
+    (0..profile.len())
+        .map(|index| {
+            let previous = if index > 0 {
+                segment(profile[index - 1], profile[index])
+            } else {
+                segment(profile[0], profile[1])
+            };
+            let next = if index + 1 < profile.len() {
+                segment(profile[index], profile[index + 1])
+            } else {
+                previous
+            };
+            let sum = (previous.0 + next.0, previous.1 + next.1);
+            let len = (sum.0 * sum.0 + sum.1 * sum.1).sqrt();
+            if len < 1.0e-7 {
+                (1.0, 0.0)
+            } else {
+                (sum.0 / len, sum.1 / len)
+            }
+        })
+        .collect()
+}
+
+/// Per-vertex outward normals of a ring.
+///
+/// The rings are normalised so outlines run counter-clockwise and holes
+/// clockwise, which makes the right-hand edge normal point out of the solid
+/// everywhere. Averaging the two edges at a vertex bisects the corner, so a
+/// sharp serif tip rounds off under the bevel instead of spiking.
+fn ring_normals(ring: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let count = ring.len();
+    let edge = |index: usize| -> [f32; 2] {
+        let a = ring[index];
+        let b = ring[(index + 1) % count];
+        let delta = [b[0] - a[0], b[1] - a[1]];
+        let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+        if len < 1.0e-7 {
+            [0.0, 0.0]
+        } else {
+            [delta[1] / len, -delta[0] / len]
+        }
+    };
+    (0..count)
+        .map(|index| {
+            let previous = edge((index + count - 1) % count);
+            let next = edge(index);
+            let sum = [previous[0] + next[0], previous[1] + next[1]];
+            let len = (sum[0] * sum[0] + sum[1] * sum[1]).sqrt();
+            if len < 1.0e-7 {
+                next
+            } else {
+                [sum[0] / len, sum[1] / len]
+            }
+        })
+        .collect()
 }
 
 fn triangle_area(points: [[f32; 2]; 3]) -> f32 {
@@ -825,6 +917,7 @@ mod tests {
             align: 1,
             extrude,
             bevel: 0.0,
+            bevel_resolution: 4,
             bold: false,
             underline: false,
         }
@@ -1016,56 +1109,89 @@ mod tests {
         );
     }
 
-    /// The bevel must round the rim *outwards*: the face keeps its full size and
-    /// the silhouette swells past the true outline. The opposite arrangement
-    /// tucks the wall under the cap and reads as a groove cut inwards.
+    /// The profile must leave the face at the true outline, swell outwards by
+    /// the bevel one bevel deep, and come back at the far cap — the shape a
+    /// curve bevel has. Tucking the wall under the cap instead reads as a groove.
     #[test]
-    fn bevel_widens_the_rim_past_the_outline() {
-        let square = vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-        // A square is CCW, so `grow_left` is false and `true` shrinks it.
-        let outset = offset_ring(&square, 0.1, false).expect("outset");
-        let rings = wall_rings(&square, Some(&outset), 0.4, 0.1);
-        assert_eq!(rings.len(), 4, "front shoulder, body, back shoulder");
+    fn bevel_profile_rounds_from_the_face_out_to_the_wall() {
+        let profile = bevel_profile(0.5, 0.1, 4);
+        assert!((profile[0].0).abs() < 1.0e-6, "the face is at the outline");
+        assert!((profile[0].1).abs() < 1.0e-6);
 
-        let width = |ring: &[[f32; 2]]| {
-            let mut min = f32::INFINITY;
-            let mut max = f32::NEG_INFINITY;
-            for point in ring {
-                min = min.min(point[0]);
-                max = max.max(point[0]);
-            }
-            max - min
-        };
+        let last = *profile.last().expect("profile");
+        assert!(last.0.abs() < 1.0e-6, "the far cap returns to the outline");
+        assert!((last.1 + 0.5).abs() < 1.0e-6);
 
-        // The face is the true outline, untouched, at the front plane.
-        assert!((rings[0].1 - 0.0).abs() < 1.0e-6);
-        assert!((width(&rings[0].0) - width(&square)).abs() < 1.0e-4);
-
-        // One bevel deep the rim has swelled outwards, and the body stays there.
-        assert!((rings[1].1 + 0.1).abs() < 1.0e-6);
-        assert!(
-            width(&rings[1].0) > width(&square) + 1.0e-4,
-            "the rim must swell past the outline, got {} vs {}",
-            width(&rings[1].0),
-            width(&square)
-        );
-        assert!(width(&rings[2].0) > width(&square) + 1.0e-4);
-
-        // And the back cap returns to the outline.
-        assert!((rings[3].1 + 0.4).abs() < 1.0e-6);
-        assert!((width(&rings[3].0) - width(&square)).abs() < 1.0e-4);
+        // The widest point is the rim, one bevel behind the face.
+        let widest = profile
+            .iter()
+            .copied()
+            .fold((0.0f32, 0.0f32), |best, point| {
+                if point.0 > best.0 {
+                    point
+                } else {
+                    best
+                }
+            });
+        assert!((widest.0 - 0.1).abs() < 1.0e-5, "rim offset {}", widest.0);
+        assert!((widest.1 + 0.1).abs() < 1.0e-5, "rim depth {}", widest.1);
     }
 
-    /// Without a bevel the wall must stay a single quad strip at the outline.
+    /// Bevel Resolution is the number of segments per shoulder.
     #[test]
-    fn wall_without_a_bevel_keeps_the_outline() {
-        let square = vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-        let rings = wall_rings(&square, None, 0.4, 0.0);
-        assert_eq!(rings.len(), 2);
-        assert_eq!(rings[0].0, square);
-        assert_eq!(rings[1].0, square);
-        assert!((rings[0].1 - 0.0).abs() < 1.0e-6);
-        assert!((rings[1].1 + 0.4).abs() < 1.0e-6);
+    fn bevel_resolution_controls_the_segment_count() {
+        // face + one shoulder + wall + one shoulder
+        assert_eq!(bevel_profile(0.5, 0.1, 1).len(), 4);
+        assert_eq!(bevel_profile(0.5, 0.1, 4).len(), 10);
+        assert_eq!(bevel_profile(0.5, 0.1, 8).len(), 18);
+    }
+
+    /// Without a bevel the wall is a single straight strip.
+    #[test]
+    fn bevel_profile_without_a_bevel_is_a_straight_wall() {
+        assert_eq!(bevel_profile(0.4, 0.0, 4), vec![(0.0, 0.0), (0.0, -0.4)]);
+    }
+
+    /// A bevel a few times wider than the stroke must not shoot spikes out of
+    /// the glyph. This is the case that tore the mesh apart: the old polygon
+    /// mitre offset exploded at the concave corners where glyph strokes meet,
+    /// which is what the broken wireframe was showing.
+    #[test]
+    fn a_wide_bevel_does_not_spike_out_of_the_glyph() {
+        let plain = build(&style("DA", 0.5)).expect("plain");
+        let mut wide = style("DA", 0.5);
+        wide.bevel = 0.7; // clamped to size * 0.15 = 0.15, 2.5x the stroke
+        let bevelled = build(&wide).expect("bevel");
+
+        let bounds = |mesh: &Mesh| {
+            let mut min = [f32::INFINITY; 2];
+            let mut max = [f32::NEG_INFINITY; 2];
+            for vertex in &mesh.vertices {
+                min[0] = min[0].min(vertex.position.x);
+                min[1] = min[1].min(vertex.position.y);
+                max[0] = max[0].max(vertex.position.x);
+                max[1] = max[1].max(vertex.position.y);
+            }
+            (min, max)
+        };
+        let (plain_min, plain_max) = bounds(&plain);
+        let (min, max) = bounds(&bevelled);
+        // A correct sweep grows the silhouette by at most the bevel (0.15).
+        let slack = 0.15 * 1.5;
+        for axis in 0..2 {
+            assert!(
+                min[axis] >= plain_min[axis] - slack,
+                "spike below on axis {axis}: {} vs {}",
+                min[axis],
+                plain_min[axis]
+            );
+            assert!(
+                max[axis] <= plain_max[axis] + slack,
+                "spike above on axis {axis}: {} vs {}",
+                max[axis],
+                plain_max[axis]
+            );
+        }
     }
 
     /// A bevel must never touch the face. Insetting the face used to eat the

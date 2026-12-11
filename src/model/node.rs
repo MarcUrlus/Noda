@@ -296,6 +296,12 @@ pub const TEXT_GEOMETRY_MESH: usize = 0;
 pub const TEXT_GEOMETRY_LEGACY: usize = 1;
 pub const TEXT_GEOMETRY_OPTIONS: &[&str] = &["Mesh", "Legacy"];
 
+/// Segments per quarter-circle of the swept bevel profile — Blender's curve
+/// bevel resolution. 1 gives a plain chamfer, 4 the rounded shoulder Blender
+/// defaults to, and more than that is rarely worth the triangles.
+pub const TEXT_BEVEL_RESOLUTION_KEY: &str = "bevel_resolution";
+pub const TEXT_BEVEL_RESOLUTION_DEFAULT: i32 = 4;
+
 /// How the mesh text is shaded. `Unlit` reproduces the historical plate: the
 /// authored colour reaches the image unchanged. `Lit` treats the text as a PBR
 /// surface, so 3D Lights colour it and it darkens when nothing lights it.
@@ -3220,6 +3226,14 @@ impl NodeKind {
                 .group("Geometry"),
                 Param::float("extrude", "Extrude", 0.0, 0.0, 100.0).group("Geometry"),
                 Param::float("bevel", "Bevel", 0.0, 0.0, 10.0).group("Geometry"),
+                Param::int(
+                    TEXT_BEVEL_RESOLUTION_KEY,
+                    "Bevel Resolution",
+                    TEXT_BEVEL_RESOLUTION_DEFAULT,
+                    1,
+                    16,
+                )
+                .group("Geometry"),
                 Param::float("character_spacing", "Character Spacing", 0.0, -2.0, 10.0)
                     .group("Paragraph"),
                 Param::float("line_spacing", "Line Spacing", 0.0, -2.0, 10.0)

@@ -42,8 +42,8 @@ use crate::engine::Image;
 use crate::model::{
     Graph, Node, NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT,
     MATERIAL_HEIGHT_SLOT, MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT, MODEL_MATERIAL_SLOT,
-    SCENE_CAM_SLOT, TEXT_GEOMETRY_LEGACY, TEXT_MATERIAL_SLOT, TEXT_SHADING_KEY,
-    TEXT_SHADING_LIT,
+    SCENE_CAM_SLOT, TEXT_BEVEL_RESOLUTION_KEY, TEXT_GEOMETRY_LEGACY, TEXT_MATERIAL_SLOT,
+    TEXT_SHADING_KEY, TEXT_SHADING_LIT,
 };
 
 /// How deep the walk will follow upstream connections before giving up. Real
@@ -533,6 +533,7 @@ fn text_mesh_style(n: &Node) -> Option<TextMeshStyle> {
         align: n.e("align").min(2),
         extrude: n.f("extrude").max(0.0),
         bevel: n.f("bevel").max(0.0),
+        bevel_resolution: n.i(TEXT_BEVEL_RESOLUTION_KEY).clamp(1, 16) as usize,
         bold: n.b("bold"),
         underline: n.b("underline"),
     })

@@ -6451,9 +6451,9 @@ deterministic 2D path is untouched by the text work.
 
 ```text
 dist/Noda-Portable/noda.exe
-                           91d38aaec184cc5b45e43691e5117fc09c0698fa7d504ec497ec953032d90fc6
+                           fd229a19892740112419a795c01e3fbe5b427448dedfb60849061bebfcc8e17c
 dist/Noda-Portable-2026-12-11-3d-names-uv-mesh-text.zip
-                           dee9788abe48a63beffa1c6437d5f69448181e3fb4f33c73ca661b9e250fc757
+                           dffded55c391df3f7c29c4067a6ac9748056796901fb4d57b742bc777641691b
 ```
 
 Packaging reported 215 checksummed files and 216 ZIP entries, no directory
@@ -6485,30 +6485,31 @@ window is recorded as a regression. Recorded clean-window figures for this batch
 are `graph_eval_p95_ms` 104.73–113.55 and `full_frame_render_ms` 87.53–95.64,
 both under the 120 ms target. A stable figure needs an idle machine or an
 averaged/median metric; the target values in `targets.toml` were left unchanged.
+## 3D Text bevel — 2026-12-11
 
-## 3D Text bevel direction — 2026-12-11
+Three successive attempts were needed. Only the last one is Blender's
+construction, and the earlier two are recorded because each was shipped or
+nearly shipped on the strength of a test that did not measure the right thing.
 
-### Report
+### 1. Report: the bevel was inverted
 
-The user reported that the bevel was inverted: *« Le Bevel de texte fonctionne à
-l'enver. Il devrait bisauter les bords vers l'extérieur et il semble le faire
-vers l'intérieur. »*
+*« Le Bevel de texte fonctionne à l'enver. Il devrait bisauter les bords vers
+l'extérieur et il semble le faire vers l'intérieur. »*
 
-The report was correct. The wall stack was
+Correct. The wall stack was
 
 ```text
 (outline, 0) → (inset, −bevel) → (inset, −(extrude−bevel)) → (outline, −extrude)
 ```
 
 so the flat caps sat at the full outline and the body was *narrower* than them.
-The widest points of the solid were the cap edges, and the surface fell away
-inwards behind them: a groove cut into the side, which is what the user saw.
+The widest points were the cap edges and the surface fell away inwards behind
+them: a groove cut into the side.
 
-### First attempt, and why it was wrong
+### 2. Wrong fix: inset the face
 
-The first correction moved the inset to the caps — face shrunk, rim back out to
-the true outline. A unit test on the ring stack passed, but measuring the front
-cap area of an `O` showed the model was unsound:
+Moving the inset onto the caps passed a unit test on the ring stack. Measuring
+the front cap area of an `O` showed the model was unsound:
 
 ```text
 bevel=0.00  cap area = 0.21714
@@ -6516,41 +6517,69 @@ bevel=0.04  cap area = 0.02202
 bevel=0.12  cap area = 0.32095
 ```
 
-A glyph stroke is thin — the `O` stroke is about 0.08 — so insetting the face by
-0.04 consumes the whole ring, and by 0.12 the offset inverts and the counter
-closes into a solid disc. Insetting a face is simply the wrong model for text:
-there is no material to spare.
+A glyph stroke is about 0.08 thick, so insetting the face by 0.04 consumes the
+ring and by 0.12 the counter closes into a solid disc. Insetting a text face is
+wrong in principle: there is no material to spare. Lesson recorded — a geometry
+test on the ring stack is not enough; assert on the resulting mesh.
 
-### Final model
+### 3. Wrong fix: grow the outline polygon
 
-The bevel now grows the rim *outwards* and leaves the face at its full size,
-which is how a curve bevel behaves in Blender:
+Growing the rim outwards instead fixed the direction and passed both the ring
+test and the face-area test. It was still wrong, and the user found it
+immediately with a screenshot of the viewport wireframe: long spikes tore across
+the letters and out to the edges of the scene.
+
+The cause is structural. `offset_ring` is a **mitre** offset of the outline
+polygon. A mitre is well behaved on a convex corner and pathological on a
+concave one, and real glyphs are full of concave corners where strokes meet — a
+stem joining a bowl, the inside of an `A`. With `bevel` clamped to `size * 0.15`
+and a stroke of 0.06, the offset is 2.5× the stroke width, and the mitre limit
+of 3.0 still allows a vertex to move three times the offset. The result was the
+torn wireframe.
+
+No amount of clamping fixes this: polygon offsetting is the wrong operation for
+a bevel.
+
+### 4. Final: sweep a rounded profile
+
+Blender does not offset the outline. It sweeps a **profile** along the curve, so
+the outline stays where it is and a half-round of radius `bevel` is swept along
+it:
 
 ```text
-(outline, 0) → (grown, −bevel) → (grown, −(extrude−bevel)) → (outline, −extrude)
+face (0, 0) → quarter arc → wall (bevel, −(extrude−bevel)) → quarter arc → face (0, −extrude)
 ```
 
-with `grown = offset_ring(ring, bevel, grow_left(ring, is_hole))`. Growing an
-outline only ever widens it, so the failure mode that destroyed the first attempt
-cannot occur. Growing the *material* into a counter does shrink that counter, so
-a bevel wider than a counter is detected by area sign or a 95% area loss and
-dropped for that contour, leaving a plain wall strip rather than a self-crossing
-ring.
+Each ring vertex moves along **its own outward normal** by the profile radius,
+and the profile radius goes 0 → `bevel` over the shoulder. There is no mitre
+anywhere, so there is nothing to explode; a sharp corner simply rounds off,
+because the vertex normal bisects the corner.
 
-Verified three ways:
+New `Bevel Resolution` parameter (`bevel_resolution`, default 4, 1–16) is the
+segments per shoulder — Blender's curve bevel resolution. `1` is a plain
+chamfer, `4` the rounded shoulder Blender defaults to. The quads carry
+per-corner normals (`quad_smooth`), with the profile's outward axis following
+the vertex normal and its z axis world z, so the round shades continuously
+instead of faceting at every segment.
 
-- `bevel_widens_the_rim_past_the_outline` — the face equals the outline and the
-  rim is wider, one bevel behind it.
-- `bevel_leaves_the_face_untouched` — the front cap area of an `O` is identical
-  at bevel 0.04 and 0.12; this is the test the first attempt failed.
-- `wall_without_a_bevel_keeps_the_outline` — no bevel still yields one strip.
-- Rendering: an `I` viewed nearly edge-on now silhouettes as a barrel, widest at
-  mid-depth and tapering to both caps, where before it had notches. A large
-  bevel renders as a rounded outward rim with the `O` counter intact, and the
-  shipped comp `Comps/3D Text.noda` is unchanged.
+`offset_ring` survives only for **Bold**, where a mitre offset is the correct
+operation and the distance is small.
 
-`cargo test --lib` reports 1177 passed, 0 failed, 5 ignored; `cargo test --bins`
-reports 2 passed. `noda.exe` and the archive were rebuilt after the fix, and the
-hash block in the validation section above was updated to the rebuilt artifacts
-so it describes what actually ships; its `1174` test count is the figure that
-batch was validated at, before these three tests were added.
+### Tests
+
+- `bevel_profile_rounds_from_the_face_out_to_the_wall` — face at the outline,
+  rim at `bevel` one bevel deep, far cap back at the outline.
+- `bevel_resolution_controls_the_segment_count` — 4/10/18 points for 1/4/8.
+- `bevel_profile_without_a_bevel_is_a_straight_wall`.
+- `bevel_leaves_the_face_untouched` — the `O` cap area is identical with and
+  without a bevel; the test the inset attempt failed.
+- `a_wide_bevel_does_not_spike_out_of_the_glyph` — builds `DA` at the exact
+  clamped bevel that tore the mesh (2.5× the stroke) and asserts the bounds grow
+  by no more than the bevel. This is the regression test for the reported bug.
+
+Rendering `Comps/3DText.noda` (size 1.0, extrude 0.5, bevel 0.7 clamped to 0.15,
+3D Material wired) now gives solid letters with a smooth rounded shoulder, open
+counters, and no spikes.
+
+`cargo test --lib` 1179 passed / 0 failed / 5 ignored; `cargo test --bins` 2
+passed.

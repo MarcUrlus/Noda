@@ -7,8 +7,8 @@
         "kind": "Background",
         "name": "Background1",
         "pos": [
-          0.0,
-          0.0
+          0.58582306,
+          -56.23838
         ],
         "params": [
           {
@@ -138,7 +138,11 @@
         "inputs": [
           null
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 2,
@@ -262,7 +266,7 @@
             "label": "Width",
             "value": {
               "t": "Float",
-              "v": 7.111111111111111
+              "v": 7.111111
             },
             "min": 0.001,
             "max": 10000.0,
@@ -336,9 +340,9 @@
               "t": "Bool",
               "v": true
             },
-            "min": 0,
-            "max": 1,
-            "step": 1,
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
             "options": [],
             "group": "Size",
             "keys": [],
@@ -354,9 +358,9 @@
               "t": "Int",
               "v": 10
             },
-            "min": 1,
-            "max": 128,
-            "step": 1,
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
             "options": [],
             "group": "Mesh",
             "keys": [],
@@ -372,11 +376,86 @@
               "t": "Int",
               "v": 10
             },
-            "min": 1,
-            "max": 128,
-            "step": 1,
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
             "options": [],
             "group": "Mesh",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "lock_scale",
+            "label": "Lock Scale",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Size",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_angle",
+            "label": "Bend Angle",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Bend",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_axis",
+            "label": "Bend Axis",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "X",
+              "Y"
+            ],
+            "group": "Bend",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_origin",
+            "label": "Bend Origin",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -1.0,
+            "max": 1.0,
+            "step": 0.002,
+            "options": [],
+            "group": "Bend",
             "keys": [],
             "pre_repeat": "Hold",
             "post_repeat": "Hold",
@@ -387,7 +466,11 @@
         "inputs": [
           1
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 3,
@@ -525,15 +608,19 @@
         "inputs": [
           null
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 4,
         "kind": "Card3D",
         "name": "Front Card",
         "pos": [
-          220.0,
-          160.0
+          102.25087,
+          280.0924
         ],
         "params": [
           {
@@ -649,7 +736,7 @@
             "label": "Width",
             "value": {
               "t": "Float",
-              "v": 3.9111111111111114
+              "v": 3.911111
             },
             "min": 0.001,
             "max": 10000.0,
@@ -723,9 +810,9 @@
               "t": "Bool",
               "v": true
             },
-            "min": 0,
-            "max": 1,
-            "step": 1,
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
             "options": [],
             "group": "Size",
             "keys": [],
@@ -741,9 +828,9 @@
               "t": "Int",
               "v": 10
             },
-            "min": 1,
-            "max": 128,
-            "step": 1,
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
             "options": [],
             "group": "Mesh",
             "keys": [],
@@ -759,11 +846,86 @@
               "t": "Int",
               "v": 10
             },
-            "min": 1,
-            "max": 128,
-            "step": 1,
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
             "options": [],
             "group": "Mesh",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "lock_scale",
+            "label": "Lock Scale",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Size",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_angle",
+            "label": "Bend Angle",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Bend",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_axis",
+            "label": "Bend Axis",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "X",
+              "Y"
+            ],
+            "group": "Bend",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bend_origin",
+            "label": "Bend Origin",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -1.0,
+            "max": 1.0,
+            "step": 0.002,
+            "options": [],
+            "group": "Bend",
             "keys": [],
             "pre_repeat": "Hold",
             "post_repeat": "Hold",
@@ -774,15 +936,19 @@
         "inputs": [
           3
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 5,
         "kind": "Transform3D",
         "name": "Axis",
         "pos": [
-          440.0,
-          160.0
+          358.63443,
+          146.07257
         ],
         "params": [
           {
@@ -951,7 +1117,11 @@
         "inputs": [
           4
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 6,
@@ -1123,7 +1293,11 @@
           2,
           null
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 7,
@@ -1352,10 +1526,286 @@
             "post_repeat": "Hold",
             "expression": null,
             "expression_language": "Native"
+          },
+          {
+            "key": "lock_scale",
+            "label": "Lock Scale",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "ortho_height",
+            "label": "Ortho Height",
+            "value": {
+              "t": "Float",
+              "v": 10.0
+            },
+            "min": 0.001,
+            "max": 100000.0,
+            "step": 100.0,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "k1",
+            "label": "Radial K1",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "k2",
+            "label": "Radial K2",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "k3",
+            "label": "Radial K3",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "p1",
+            "label": "Tangential P1",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "p2",
+            "label": "Tangential P2",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "cx",
+            "label": "Principal X",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "cy",
+            "label": "Principal Y",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": -3.4028235e+38,
+            "max": 3.4028235e+38,
+            "step": 0.01,
+            "options": [],
+            "group": "Distortion",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bg_enabled",
+            "label": "Show Background",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Backdrop",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bg_path",
+            "label": "Background Image",
+            "value": {
+              "t": "Text",
+              "v": ""
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Backdrop",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bg_opacity",
+            "label": "Background Opacity",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Backdrop",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bg_distance",
+            "label": "Plate Distance",
+            "value": {
+              "t": "Float",
+              "v": 10.0
+            },
+            "min": 0.01,
+            "max": 100000.0,
+            "step": 99.99999,
+            "options": [],
+            "group": "Backdrop",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "fbx_unit_scale",
+            "label": "FBX Unit Scale",
+            "value": {
+              "t": "Float",
+              "v": 0.01
+            },
+            "min": 0.0001,
+            "max": 1000.0,
+            "step": 0.9999999,
+            "options": [],
+            "group": "FBX Import",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "fbx_status",
+            "label": "FBX Status",
+            "value": {
+              "t": "Text",
+              "v": ""
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "FBX Import",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
           }
         ],
-        "inputs": [],
-        "bypass": false
+        "inputs": [
+          null
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 8,
@@ -1470,12 +1920,37 @@
             "post_repeat": "Hold",
             "expression": null,
             "expression_language": "Native"
+          },
+          {
+            "key": "backend",
+            "label": "Backend",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "CPU",
+              "GPU (experimental)"
+            ],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
           }
         ],
         "inputs": [
           10
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 9,
@@ -1545,7 +2020,11 @@
           8,
           null
         ],
-        "bypass": false
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 10,
@@ -1555,13 +2034,6 @@
           300.0,
           300.0
         ],
-        "inputs": [
-          7,
-          6,
-          11,
-          null
-        ],
-        "bypass": false,
         "params": [
           {
             "key": "inherit",
@@ -1581,15 +2053,26 @@
             "expression": null,
             "expression_language": "Native"
           }
-        ]
+        ],
+        "inputs": [
+          7,
+          6,
+          11,
+          null
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       },
       {
         "id": 11,
         "kind": "Text3D",
         "name": "Text 3D",
         "pos": [
-          0.0,
-          -260.0
+          178.85764,
+          -222.61581
         ],
         "params": [
           {
@@ -1653,9 +2136,9 @@
               "t": "Float",
               "v": 1.4
             },
-            "min": -10000.0,
-            "max": 10000.0,
-            "step": 20.0,
+            "min": 0.01,
+            "max": 1000.0,
+            "step": 0.99999,
             "options": [],
             "group": "",
             "keys": [],
@@ -1671,9 +2154,9 @@
               "t": "Int",
               "v": 64
             },
-            "min": 1,
-            "max": 128,
-            "step": 1,
+            "min": 8.0,
+            "max": 256.0,
+            "step": 1.0,
             "options": [],
             "group": "",
             "keys": [],
@@ -1690,8 +2173,8 @@
               "v": "NODA"
             },
             "min": 0.0,
-            "max": 1.0,
-            "step": 0.01,
+            "max": 0.0,
+            "step": 0.0,
             "options": [],
             "group": "",
             "keys": [],
@@ -1737,20 +2220,30 @@
               "Mesh",
               "Legacy"
             ],
-            "group": "Geometry"
+            "group": "Geometry",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
           },
           {
             "key": "extrude",
             "label": "Extrude",
             "value": {
               "t": "Float",
-              "v": 0.22
+              "v": 0.5
             },
             "min": 0.0,
             "max": 100.0,
-            "step": 0.01,
+            "step": 0.1,
             "options": [],
-            "group": "Geometry"
+            "group": "Geometry",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
           },
           {
             "key": "bevel",
@@ -1763,10 +2256,335 @@
             "max": 10.0,
             "step": 0.01,
             "options": [],
-            "group": "Geometry"
+            "group": "Geometry",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_x",
+            "label": "Rotate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_y",
+            "label": "Rotate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_z",
+            "label": "Rotate Z",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_x",
+            "label": "Scale X",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_y",
+            "label": "Scale Y",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_z",
+            "label": "Scale Z",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "lock_scale",
+            "label": "Lock Scale",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "font",
+            "label": "Font",
+            "value": {
+              "t": "Text",
+              "v": "builtin:Eurofurence"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Text",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "character_spacing",
+            "label": "Character Spacing",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -2.0,
+            "max": 10.0,
+            "step": 0.012,
+            "options": [],
+            "group": "Paragraph",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "line_spacing",
+            "label": "Line Spacing",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -2.0,
+            "max": 10.0,
+            "step": 0.012,
+            "options": [],
+            "group": "Paragraph",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "align",
+            "label": "Align",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Left",
+              "Center",
+              "Right"
+            ],
+            "group": "Paragraph",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "shear",
+            "label": "Shear",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -60.0,
+            "max": 60.0,
+            "step": 0.12,
+            "options": [],
+            "group": "Paragraph",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "bold",
+            "label": "Bold",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Style",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "underline",
+            "label": "Underline",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Style",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "shading",
+            "label": "Shading",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Unlit",
+              "Lit"
+            ],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "opacity",
+            "label": "Opacity",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "double_sided",
+            "label": "Double Sided",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
           }
         ],
-        "inputs": []
+        "inputs": [
+          null
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "preview_collapsed": false,
+        "members": [],
+        "instance_of": null
       }
     ],
     "next_id": 11
