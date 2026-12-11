@@ -138,6 +138,16 @@ detached into a real Windows window, resized, maximised and docked again; their
 layout is saved in `preferences.json`, not in the project. `Ctrl+Space` opens a
 fullscreen viewer with only the timeline below it.
 
+The Viewer header also has a **Duplicate** button, mirrored in the **Viewers**
+menu as **Duplicate Viewer Window**. It opens a second, always-floating
+*Viewer — Control* window that follows the active Viewer result, frame, channel
+and display settings. That window is read-only: it has no tools, gizmos or
+selection, and its own Fit framing cannot disturb the Viewer you are editing.
+Put it on a control monitor, keep manipulating masks or 3D objects in the main
+Viewer, and both windows show the same rebuilt picture. Its position, size and
+maximized state are saved per workspace; close it with **Close**, the menu item
+or the native window close button.
+
 ### Main shortcuts
 
 | Key | Action |

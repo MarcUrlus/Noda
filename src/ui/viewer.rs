@@ -566,6 +566,55 @@ fn format_label_pos(img_rect: Rect, canvas_rect: Rect) -> Pos2 {
     )
 }
 
+/// Fit rectangle used by the control-monitor Viewer. It is kept separate from
+/// the editing Viewer so a monitor on another screen can never inherit a pan
+/// or zoom chosen while inspecting a mask handle.
+fn mirror_image_rect(canvas: Rect, full_size: [usize; 2]) -> Rect {
+    let width = full_size[0].max(1) as f32;
+    let height = full_size[1].max(1) as f32;
+    let available = (canvas.size() - Vec2::splat(28.0)).max(Vec2::splat(16.0));
+    let zoom = (available.x / width)
+        .min(available.y / height)
+        .clamp(0.02, 4.0);
+    Rect::from_center_size(
+        canvas.center(),
+        Vec2::new(width * zoom, height * zoom),
+    )
+}
+
+/// Alpha checkerboard, shared by the editing Viewer and the control monitor so
+/// both show transparency identically.
+fn paint_checkerboard(painter: &egui::Painter, rect: Rect, img_rect: Rect) {
+    let step = 12.0;
+    let clip = rect.intersect(img_rect);
+    if !clip.is_positive() {
+        return;
+    }
+    let x0 = ((clip.left() - img_rect.left()) / step).floor() as i32;
+    let y0 = ((clip.top() - img_rect.top()) / step).floor() as i32;
+    let nx = ((clip.width() / step).ceil() as i32 + 1).min(400);
+    let ny = ((clip.height() / step).ceil() as i32 + 1).min(400);
+    for yy in 0..ny {
+        for xx in 0..nx {
+            let gx = x0 + xx;
+            let gy = y0 + yy;
+            let color = if (gx + gy) % 2 == 0 {
+                Color32::from_rgb(58, 58, 58)
+            } else {
+                Color32::from_rgb(44, 44, 44)
+            };
+            let cell = Rect::from_min_size(
+                img_rect.min + Vec2::new(gx as f32 * step, gy as f32 * step),
+                Vec2::splat(step),
+            )
+            .intersect(clip);
+            if cell.is_positive() {
+                painter.rect_filled(cell, 0.0, color);
+            }
+        }
+    }
+}
+
 /// Make the overlay show the mask as it evaluates at the current frame, so
 /// dragging a point at frame 40 edits what the renderer actually draws there.
 fn sync_mask_to_frame(node: &mut Node, frame: i32) {
@@ -1008,6 +1057,115 @@ fn paint_camera_solve_overlay(
             painter.circle_stroke(predicted, 2.5_f32, stroke);
         }
         painter.circle_stroke(observed, 4.0_f32, stroke);
+    }
+}
+
+/// Read-only picture for a second native window, typically placed on a
+/// control monitor. It deliberately has no toolbars or hit testing: the artist
+/// keeps editing in the main Viewer while this window simply follows the same
+/// render, frame, channel and display transform.
+pub fn show_mirror(
+    ui: &mut egui::Ui,
+    st: &mut ViewerState,
+    tex: Option<&egui::TextureHandle>,
+    gpu: Option<(GpuFrame, &GpuPreview)>,
+    full_size: [usize; 2],
+    node_name: &str,
+    frame: i32,
+    display: (f32, f32, usize),
+    checker: bool,
+) {
+    let [dw, dh] = if full_size[0] > 0 && full_size[1] > 0 {
+        full_size
+    } else {
+        [1, 1]
+    };
+    st.exposure = display.0;
+    st.gamma = display.1;
+    st.lut = false;
+    st.channel = display.2;
+    st.checker = checker;
+    st.fit = true;
+    st.pan = Vec2::ZERO;
+
+    let header = format!(
+        "Viewer — control monitor:  {}@{}   {}   {}x{}   read-only",
+        node_name,
+        frame,
+        st.channel_name(),
+        dw,
+        dh
+    );
+    theme::strip(ui, &header);
+
+    let rect = ui.available_rect_before_wrap();
+    st.canvas_rect = rect;
+    if rect.width() < 10.0 || rect.height() < 10.0 {
+        return;
+    }
+    let img_rect = mirror_image_rect(rect, [dw, dh]);
+    st.zoom = img_rect.width() / dw as f32;
+    st.image_rect = img_rect;
+
+    let _response = ui.allocate_rect(rect, Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, theme::BG_VIEWER);
+    if checker && (tex.is_some() || gpu.is_some()) {
+        paint_checkerboard(&painter, rect, img_rect);
+    }
+
+    if let Some((gpu_frame, backend)) = gpu {
+        if let Some(callback) = backend.paint_callback(
+            gpu_frame,
+            img_rect,
+            display.0,
+            display.1,
+            display.2,
+        ) {
+            painter.add(callback);
+        } else if let Some(texture) = tex {
+            painter.image(
+                texture.id(),
+                img_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        painter.rect_stroke(
+            img_rect,
+            0.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(80, 80, 80)),
+        );
+    } else if let Some(texture) = tex {
+        painter.image(
+            texture.id(),
+            img_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        painter.rect_stroke(
+            img_rect,
+            0.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(80, 80, 80)),
+        );
+    } else {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "No image to mirror",
+            egui::FontId::proportional(theme::scaled(12.0)),
+            theme::TEXT_FAINT,
+        );
+    }
+
+    if (tex.is_some() || gpu.is_some()) && img_rect.is_positive() {
+        painter.text(
+            format_label_pos(img_rect, rect),
+            egui::Align2::RIGHT_BOTTOM,
+            format_label(dw, dh),
+            egui::FontId::proportional(theme::scaled(10.0)),
+            theme::TEXT_DIM,
+        );
     }
 }
 
@@ -1991,33 +2149,7 @@ pub fn show(
 
     // checkerboard
     if st.checker && (tex.is_some() || gpu.is_some()) {
-        let step = 12.0;
-        let clip = rect.intersect(img_rect);
-        if clip.is_positive() {
-            let x0 = ((clip.left() - img_rect.left()) / step).floor() as i32;
-            let y0 = ((clip.top() - img_rect.top()) / step).floor() as i32;
-            let nx = ((clip.width() / step).ceil() as i32 + 1).min(400);
-            let ny = ((clip.height() / step).ceil() as i32 + 1).min(400);
-            for yy in 0..ny {
-                for xx in 0..nx {
-                    let gx = x0 + xx;
-                    let gy = y0 + yy;
-                    let c = if (gx + gy) % 2 == 0 {
-                        Color32::from_rgb(58, 58, 58)
-                    } else {
-                        Color32::from_rgb(44, 44, 44)
-                    };
-                    let cell = Rect::from_min_size(
-                        img_rect.min + Vec2::new(gx as f32 * step, gy as f32 * step),
-                        Vec2::splat(step),
-                    )
-                    .intersect(clip);
-                    if cell.is_positive() {
-                        painter.rect_filled(cell, 0.0, c);
-                    }
-                }
-            }
-        }
+        paint_checkerboard(&painter, rect, img_rect);
     }
 
     if let Some((frame, backend)) = gpu {
@@ -4367,6 +4499,25 @@ fn paint_ramp_overlay(painter: &egui::Painter, node: Option<&Node>, img_rect: Re
 mod tests {
     use super::*;
     use crate::model::NodeKind;
+
+    #[test]
+    fn mirror_image_rect_always_fits_the_control_canvas() {
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 600.0));
+        let wide = mirror_image_rect(canvas, [1920, 1080]);
+        assert!(wide.width() <= canvas.width());
+        assert!(wide.height() <= canvas.height());
+        assert_eq!(wide.center(), canvas.center());
+
+        let tall = mirror_image_rect(canvas, [100, 1000]);
+        assert!(tall.width() <= canvas.width());
+        assert!(tall.height() <= canvas.height());
+        assert!((tall.width() / tall.height() - 0.1).abs() < 1e-5);
+
+        // A degenerate size must never produce an infinite or NaN rectangle.
+        let empty = mirror_image_rect(canvas, [0, 0]);
+        assert!(empty.is_positive());
+        assert!(empty.width() <= canvas.width());
+    }
 
     #[test]
     fn colour_picker_returns_straight_rgb_for_premultiplied_pixels() {

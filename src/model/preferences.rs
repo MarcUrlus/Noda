@@ -85,15 +85,19 @@ impl NodePreset {
 pub enum PaneKind {
     Graph,
     Viewer,
+    /// A second, always-floating Viewer used as a clean control monitor. Its
+    /// `detached` flag means "window open", not "undocked from the layout".
+    ViewerMirror,
     Params,
     Tools,
     Anim,
 }
 
 impl PaneKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Graph,
         Self::Viewer,
+        Self::ViewerMirror,
         Self::Params,
         Self::Tools,
         Self::Anim,
@@ -103,6 +107,7 @@ impl PaneKind {
         match self {
             Self::Graph => "Node Graph",
             Self::Viewer => "Viewer",
+            Self::ViewerMirror => "Viewer — Control",
             Self::Params => "Parameters",
             Self::Tools => "Tools",
             Self::Anim => "Dope Sheet / Graph Editor",
@@ -142,6 +147,7 @@ impl Default for PaneWindow {
 pub struct WorkspacePanes {
     pub graph: PaneWindow,
     pub viewer: PaneWindow,
+    pub viewer_mirror: PaneWindow,
     pub params: PaneWindow,
     pub tools: PaneWindow,
     pub anim: PaneWindow,
@@ -152,6 +158,11 @@ impl Default for WorkspacePanes {
         Self {
             graph: PaneWindow::default(),
             viewer: PaneWindow {
+                width: 1100.0,
+                height: 700.0,
+                ..PaneWindow::default()
+            },
+            viewer_mirror: PaneWindow {
                 width: 1100.0,
                 height: 700.0,
                 ..PaneWindow::default()
@@ -179,6 +190,7 @@ impl WorkspacePanes {
         match kind {
             PaneKind::Graph => &self.graph,
             PaneKind::Viewer => &self.viewer,
+            PaneKind::ViewerMirror => &self.viewer_mirror,
             PaneKind::Params => &self.params,
             PaneKind::Tools => &self.tools,
             PaneKind::Anim => &self.anim,
@@ -189,6 +201,7 @@ impl WorkspacePanes {
         match kind {
             PaneKind::Graph => &mut self.graph,
             PaneKind::Viewer => &mut self.viewer,
+            PaneKind::ViewerMirror => &mut self.viewer_mirror,
             PaneKind::Params => &mut self.params,
             PaneKind::Tools => &mut self.tools,
             PaneKind::Anim => &mut self.anim,
@@ -541,6 +554,15 @@ mod tests {
     }
 
     #[test]
+    fn control_viewer_is_registered_as_a_floating_pane() {
+        assert!(PaneKind::ALL.contains(&PaneKind::ViewerMirror));
+        assert_eq!(PaneKind::ViewerMirror.label(), "Viewer — Control");
+        assert!(!WorkspacePanes::default()
+            .pane(PaneKind::ViewerMirror)
+            .detached);
+    }
+
+    #[test]
     fn pane_layouts_round_trip_per_workspace() {
         let dir = std::env::temp_dir().join(format!("noda-panes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -559,12 +581,30 @@ mod tests {
             viewer.width = 1600.0;
             viewer.height = 900.0;
         }
+        {
+            let mirror = prefs
+                .panes
+                .for_workspace_mut("viewer_left")
+                .pane_mut(PaneKind::ViewerMirror);
+            mirror.detached = true;
+            mirror.x = 2560.0;
+            mirror.y = 60.0;
+            mirror.width = 1280.0;
+            mirror.height = 720.0;
+        }
         prefs.write_to(&path).unwrap();
         let loaded = Preferences::from_text(&fs::read_to_string(&path).unwrap());
         assert_eq!(loaded, prefs);
         let second = loaded.panes.for_workspace("viewer_left").pane(PaneKind::Viewer);
         assert!(second.detached);
         assert_eq!((second.x, second.y), (1920.0, 40.0));
+        let mirror = loaded
+            .panes
+            .for_workspace("viewer_left")
+            .pane(PaneKind::ViewerMirror);
+        assert!(mirror.detached);
+        assert_eq!((mirror.x, mirror.y), (2560.0, 60.0));
+        assert_eq!((mirror.width, mirror.height), (1280.0, 720.0));
         assert!(!loaded
             .panes
             .for_workspace("classic")

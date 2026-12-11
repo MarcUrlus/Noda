@@ -143,6 +143,16 @@ peut être détaché dans une vraie fenêtre Windows, redimensionné, maximisé 
 re-docké ; leur disposition est mémorisée dans `preferences.json`, pas dans le
 projet. `Ctrl+Space` ouvre un viewer plein écran avec seulement la timeline.
 
+L’en-tête du Viewer possède aussi un bouton **Duplicate**, repris dans le menu
+**Viewers → Duplicate Viewer Window**. Il ouvre une seconde fenêtre permanente
+**Viewer — Control** qui suit le resultat du Viewer actif, la frame, le canal et
+les réglages d’affichage. Cette fenêtre est en lecture seule : ni outils, ni
+gizmos, ni sélection, et son cadrage indépendant ne modifie pas le Viewer de
+travail. Placez-la sur un écran de contrôle, continuez à manipuler les masques
+ou les objets 3D dans le Viewer principal, et les deux fenêtres montrent la
+même image reconstruite. Sa position, sa taille et son état maximisé sont
+mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native.
+
 ### Raccourcis principaux
 
 | Touche | Action |

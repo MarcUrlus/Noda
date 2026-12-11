@@ -38,6 +38,9 @@ pub enum Action {
     SetViewerInput(NodeId, usize, NodeId),
     SetViewerCompare(NodeId, bool),
     SetViewerWipe(NodeId, f32),
+    /// Open or close the extra floating Viewer used as a control monitor.
+    ToggleDuplicateViewer,
+    CloseDuplicateViewer,
     Delete(NodeId),
     Duplicate(NodeId),
     /// Copy the current graph selection into Noda's internal node clipboard.

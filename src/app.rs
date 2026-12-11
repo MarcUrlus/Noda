@@ -1207,6 +1207,9 @@ pub struct SlateApp {
     project: Project,
     renderer: Renderer,
     viewer: viewer::ViewerState,
+    /// Independent state for the optional control-monitor window. It follows
+    /// the main Viewer's picture but never changes the main Viewer's framing.
+    mirror_viewer: viewer::ViewerState,
     /// One orbit state per possible pane, kept across mode switches so each
     /// 3D view has its own framing and survives a trip to the Viewer.
     viewport3ds: [viewport3d::Viewport3D; 4],
@@ -1621,6 +1624,7 @@ impl SlateApp {
             pinned_scene: None,
             frame_pending: false,
             viewer: viewer::ViewerState::default(),
+            mirror_viewer: viewer::ViewerState::default(),
             graph: graphview::GraphViewState::default(),
             node_clipboard: Vec::new(),
             node_tab: NodeTab::Graph,
@@ -2264,9 +2268,11 @@ impl SlateApp {
             .map(|n| matches!(n.kind, NodeKind::Tracking2D | NodeKind::PlanarTracker))
             .unwrap_or(false);
         // Tracker zoom still uses the CPU texture, and CPU fallback needs it
-        // for display. Otherwise the GPU callback owns the visible image.
+        // for display. The control-monitor window also keeps a CPU copy in
+        // sync so it can draw the same picture even when the GPU path is used
+        // in the editing Viewer.
         let texture_t = Instant::now();
-        if self.gpu_frame.is_none() || tracker_selected {
+        if self.gpu_frame.is_none() || tracker_selected || self.duplicate_viewer_open() {
             self.refresh_texture(ctx);
         }
         stages.texture = texture_t.elapsed().as_secs_f32() * 1000.0;
@@ -4087,6 +4093,8 @@ impl SlateApp {
                     self.project.viewer = Some(id);
                     self.dirty = true;
                 }
+                Action::ToggleDuplicateViewer => self.toggle_duplicate_viewer(),
+                Action::CloseDuplicateViewer => self.set_duplicate_viewer_open(false),
                 Action::Delete(id) => self.delete_node(id),
                 Action::Duplicate(id) => self.duplicate(id),
                 Action::CopyNodes => self.copy_selected_nodes(),
@@ -4632,6 +4640,22 @@ impl SlateApp {
                         }
                     });
                     ui.menu_button(RichText::new("Viewers").color(theme::TEXT), |ui| {
+                        let duplicate_label = if self.duplicate_viewer_open() {
+                            "Close Duplicated Viewer Window"
+                        } else {
+                            "Duplicate Viewer Window"
+                        };
+                        if ui
+                            .button(duplicate_label)
+                            .on_hover_text(
+                                "Open a read-only copy of the current Viewer in its own native window, for a control monitor",
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::ToggleDuplicateViewer);
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Fit").clicked() {
                             self.viewer.fit = true;
                             ui.close_menu();
@@ -5156,6 +5180,31 @@ impl SlateApp {
         self.pane_window(pane).detached
     }
 
+    /// The extra control Viewer has no docked form: `detached` simply means
+    /// its native window is open.
+    fn duplicate_viewer_open(&self) -> bool {
+        self.pane_detached(PaneKind::ViewerMirror)
+    }
+
+    fn set_duplicate_viewer_open(&mut self, open: bool) {
+        let mut state = self.pane_window(PaneKind::ViewerMirror);
+        state.detached = open;
+        if !open {
+            state.maximized = false;
+        }
+        self.store_pane_window(PaneKind::ViewerMirror, state, true);
+        self.status = if open {
+            "control Viewer opened — move it to the monitor you want".into()
+        } else {
+            "control Viewer closed".into()
+        };
+    }
+
+    fn toggle_duplicate_viewer(&mut self) {
+        let open = !self.duplicate_viewer_open();
+        self.set_duplicate_viewer_open(open);
+    }
+
     /// Header shared by docked and floating versions of a pane.
     fn pane_header(&mut self, ui: &mut egui::Ui, pane: PaneKind, title: &str) {
         ui.horizontal(|ui| {
@@ -5170,6 +5219,24 @@ impl SlateApp {
     /// they do not depend on a font containing arrow glyphs.
     fn pane_buttons(&mut self, ui: &mut egui::Ui, pane: PaneKind) {
         let mut state = self.pane_window(pane);
+        if pane == PaneKind::Viewer {
+            let label = if self.duplicate_viewer_open() {
+                "Close monitor"
+            } else {
+                "Duplicate"
+            };
+            if ui
+                .small_button(label)
+                .on_hover_text(if self.duplicate_viewer_open() {
+                    "Close the extra control Viewer window"
+                } else {
+                    "Open an extra Viewer window that follows this picture, so you can keep editing here"
+                })
+                .clicked()
+            {
+                self.toggle_duplicate_viewer();
+            }
+        }
         if pane_detach_button(ui, state.detached)
             .on_hover_text(if state.detached {
                 "Dock pane back into the workspace"
@@ -5214,6 +5281,7 @@ impl SlateApp {
         match pane {
             PaneKind::Graph => self.node_panel_contents(ui, actions),
             PaneKind::Viewer => self.viewer_panel(ui, actions),
+            PaneKind::ViewerMirror => self.viewer_mirror_panel(ui),
             PaneKind::Params => self.inspector(ui, actions),
             PaneKind::Tools => {
                 self.pane_header(ui, pane, "TOOLS");
@@ -5893,6 +5961,54 @@ impl SlateApp {
                 )
             })
             .collect()
+    }
+
+    /// Optional second Viewer window for a control monitor. It shares the
+    /// rendered picture and display settings with the editing Viewer, but has
+    /// no tools, gizmos, selection or pan/zoom state of its own.
+    fn viewer_mirror_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            panel_label(ui, "VIEWER — CONTROL (read-only)");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut state = self.pane_window(PaneKind::ViewerMirror);
+                if pane_maximize_button(ui, state.maximized)
+                    .on_hover_text(if state.maximized {
+                        "Restore the control Viewer window"
+                    } else {
+                        "Maximize the control Viewer window"
+                    })
+                    .clicked()
+                {
+                    state.maximized = !state.maximized;
+                    self.store_pane_window(PaneKind::ViewerMirror, state, true);
+                }
+                if ui
+                    .small_button("Close")
+                    .on_hover_text("Close the extra control Viewer window")
+                    .clicked()
+                {
+                    self.set_duplicate_viewer_open(false);
+                }
+            });
+        });
+
+        let name = self.project.node_name(self.active_viewer());
+        let full_size = self.viewer_full_size();
+        let frame = self.project.current_frame;
+        let display = self.viewer.display_params();
+        let checker = self.viewer.checker;
+        let gpu = self.gpu_frame.zip(self.gpu.as_ref());
+        viewer::show_mirror(
+            ui,
+            &mut self.mirror_viewer,
+            self.texture.as_ref(),
+            gpu,
+            full_size,
+            &name,
+            frame,
+            display,
+            checker,
+        );
     }
 
     /// Viewer area. The 3D viewport's right-click menu chooses 1, 2 or 4
@@ -7588,8 +7704,10 @@ impl eframe::App for SlateApp {
             self.last_colour = Some(colour);
             // Display-only change: no need to re-evaluate the graph. A GPU
             // frame rebuilds its paint callback with the new params at paint
-            // time, so there is no CPU texture to refresh in that case.
-            if self.gpu_frame.is_none() {
+            // time. The control-monitor window still needs a correct CPU
+            // texture because it can fall back to that image in an embedded
+            // viewport or when the GPU callback is unavailable.
+            if self.gpu_frame.is_none() || self.duplicate_viewer_open() {
                 self.refresh_texture(ctx);
             }
         }

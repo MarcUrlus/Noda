@@ -270,6 +270,16 @@ A docked pane can also fill the Noda window with its maximise icon; `Esc`
 restores the previous arrangement. `Ctrl+Space` still opens the dedicated
 fullscreen viewer.
 
+The **Viewer** header also has a **Duplicate** button, mirrored in the
+**Viewers** menu as **Duplicate Viewer Window**. It opens a second, always
+floating *Viewer — Control* window that follows the active Viewer result, frame,
+channel and display settings. That window is read-only: it has no tools,
+gizmos or selection and its own Fit framing cannot disturb the Viewer you are
+editing. Put it on a control monitor, keep manipulating masks or 3D objects in
+the main Viewer, and both windows show the same rebuilt picture. Its position,
+size and maximized state are saved per workspace; close it with its **Close**
+button, the menu item or the native window close button.
+
 Keyboard: `Delete`/`Backspace` removes the selected node, `Ctrl+C` / `Ctrl+V`
 copies / pastes graph nodes, `Alt+K` (or `Ctrl+Alt+K`) creates an instance of
 the selected node, `Space` toggles

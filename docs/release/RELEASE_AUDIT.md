@@ -5741,3 +5741,55 @@ GitHub reports the uploaded asset digest as
 `sha256:824fa0b01541e6aba2b093df2af439c802e2e5349596e8b2600e525fa7b94cbb`,
 matching the locally built ZIP. Public visibility and release publication are
 still deliberately deferred until explicit confirmation.
+
+## Duplicated control Viewer — 2026-12-11
+
+Noda can now open a second native *Viewer — Control* window from the Viewer
+header (**Duplicate**) or the **Viewers** menu (**Duplicate Viewer Window**).
+The new `PaneKind::ViewerMirror` is a permanently floating pane: its geometry
+is stored in `WorkspacePanes.viewer_mirror` and restored per workspace.
+`ui::viewer::show_mirror()` draws the same `self.image` / CPU texture or GPU
+frame as the main Viewer, with the main Viewer's exposure, gamma and channel,
+but it never allocates a click/drag canvas and owns no mask, transform, Roto or
+tracker state. Its Fit rectangle is computed by the pure `mirror_image_rect()`
+helper, so a zoom or pan in the editing Viewer cannot move the control window.
+
+A CPU texture refresh is forced whenever the control window is open, even when
+the editing Viewer uses the GPU path. That guarantees the mirror shows the
+current picture if the native viewport falls back to the embedded class or a
+GPU paint callback is unavailable. Closing the native window, the header
+**Close** button or the menu item sets `detached = false` and saves the layout.
+
+### Tests added
+
+`model::preferences::control_viewer_is_registered_as_a_floating_pane` and the
+extended round-trip test for per-workspace mirror geometry; `ui::viewer`
+`mirror_image_rect_always_fits_the_control_canvas`.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1146 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 84.27)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            214 files OK, LF only, no BOM
+ZIP entries                                        215, both manuals included
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           70962520fc581194ab1e41e9b18eed793a7a90bcb4f1fb1000489acdb1d78364
+dist/Noda-Portable-2026-12-11-control-viewer.zip
+                           bdbf02f923ee69f5f51875fa2f13f684d2910d7a35e94f01e95a99aa5fbf7dbb
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+The repository remains private and the GitHub draft release remains unpublished;
+this build has not yet been synchronized to the remote draft.
