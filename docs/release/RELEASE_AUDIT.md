@@ -5933,3 +5933,54 @@ matching the local ZIP. The GET-by-tag endpoint does not list draft releases,
 so the draft was located through the authenticated releases list before it was
 patched. The repository remains private and the release remains unpublished
 until explicit confirmation.
+
+## Canonical keyboard shortcut sheet — 2026-12-11
+
+### Request and decision
+
+The user asked for a keyboard shortcut list attached to the distribution and
+kept up to date as Noda evolves. A single bilingual canonical file,
+`docs/KEYBOARD-SHORTCUTS.md`, now covers global commands, Node Graph gestures,
+Viewer mask/gizmo controls and animation/console keys. It states that any
+shortcut change must update the file in the same commit.
+
+`scripts/check_shortcuts.py` verifies that the sheet, its five sections and 29
+core bindings are present, and that `package_portable.py` still copies it.
+`package_portable.py` now calls that check and copies the sheet with the two
+manuals. README and both manuals link to it as the maintained source of truth.
+No Rust code changed in this batch, so the previous Cargo validation remains
+valid.
+
+### Validation
+
+```text
+python scripts/check_shortcuts.py                  OK: 29 core bindings, 5 sections
+python -m py_compile check_shortcuts.py            PASS
+python -m py_compile package_portable.py           PASS
+portable SHA256SUMS.txt                            215 files OK, LF only, no BOM, no CR
+ZIP entries                                        216, slash-only, no directories, shortcut sheet included
+portable extracted SHA256SUMS.txt                  215 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           06a722fc6cd9f7526427d447e5f23b3bcf61a08f4d0e31252030d7a253984fa6
+dist/Noda-Portable-2026-12-11-keyboard-shortcuts.zip
+                           126a4a1e1089bd7b40a8d86366802c09110b6c37ad986ceafd5da95b49d2ceff
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+### GitHub sync
+
+Main trunk commit `3412a21` was mirrored into the clean lightweight GitHub
+import as `12e1ea0` and pushed to private `MarcUrlus/Noda` `master`. The draft
+release `v2026.12.11` was refreshed from `PUBLIC_RELEASE_NOTES.md`; its previous
+scale-lock ZIP was removed and
+`Noda-Portable-2026-12-11-keyboard-shortcuts.zip` was uploaded. GitHub reports
+the asset digest as
+`sha256:126a4a1e1089bd7b40a8d86366802c09110b6c37ad986ceafd5da95b49d2ceff`,
+matching the local ZIP. The repository remains private and the release remains
+unpublished until explicit confirmation.
