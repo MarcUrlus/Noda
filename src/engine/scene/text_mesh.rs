@@ -20,6 +20,12 @@ use super::math::Vec3;
 use super::mesh::{Mesh, MeshVertex};
 use crate::engine::fonts;
 
+/// One closed contour of a glyph, in world units.
+type Ring = Vec<[f32; 2]>;
+/// Every contour of one glyph, or one underline bar. Holes sit alongside the
+/// outlines here; the containment depth sorts them out.
+type Shape = Vec<Ring>;
+
 const MAX_CACHE_ENTRIES: usize = 64;
 const MAX_CURVE_STEPS: usize = 24;
 const MIN_CURVE_STEPS: usize = 2;
@@ -121,7 +127,6 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
     };
 
     let mut builder = MeshBuilder::default();
-    let mut any = false;
 
     // Lay every line out before placing anything: the block is centred on the
     // node origin, so the widest line has to be known first. Align then
@@ -153,6 +158,10 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
         first_baseline - (line_count.saturating_sub(1) as f32) * line_height + descender;
     let vertical_shift = -(block_top + block_bottom) * 0.5;
 
+    // Collect the world-space rings of every glyph and every underline bar
+    // first. Nothing is extruded yet: the automatic UV frame has to cover the
+    // whole block, so the extents must be known before the first triangle.
+    let mut shapes: Vec<Shape> = Vec::new();
     for (line_index, (glyphs, width)) in laid.into_iter().enumerate() {
         let start_x = block_left
             + match style.align {
@@ -183,8 +192,7 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
                         }
                     }
                     if !world.is_empty() {
-                        extrude_contours(&mut builder, &world, extrude, bevel, bold);
-                        any = true;
+                        shapes.push(world);
                     }
                 }
             }
@@ -204,12 +212,21 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
             for point in &mut points {
                 point[0] -= shear * (point[1] - baseline);
             }
-            extrude_contours(&mut builder, &[points], extrude, bevel, 0.0);
-            any = true;
+            shapes.push(vec![points]);
         }
     }
 
-    if !any || builder.indices.is_empty() {
+    // Automatic UVs: one planar frame across the whole block, so a plate spans
+    // the title instead of restarting on every glyph. The margin absorbs the
+    // bold offset, which grows the outlines after this measurement.
+    let Some(frame) = UvFrame::new(&shapes, extrude, bold) else {
+        return None;
+    };
+    for shape in &shapes {
+        extrude_contours(&mut builder, shape, extrude, bevel, bold, &frame);
+    }
+
+    if builder.indices.is_empty() {
         return None;
     }
     Some(Mesh {
@@ -217,6 +234,61 @@ fn build_uncached(style: &TextMeshStyle) -> Option<Mesh> {
         vertices: builder.vertices,
         indices: builder.indices,
     })
+}
+
+/// The single planar frame the whole text block is mapped into. Caps read it
+/// directly; side walls read a box projection of it so a plate keeps its scale
+/// around the edge.
+struct UvFrame {
+    min: [f32; 2],
+    span: [f32; 2],
+    depth: f32,
+}
+
+impl UvFrame {
+    fn new(shapes: &[Shape], depth: f32, margin: f32) -> Option<Self> {
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for point in shapes.iter().flatten().flatten() {
+            min[0] = min[0].min(point[0]);
+            min[1] = min[1].min(point[1]);
+            max[0] = max[0].max(point[0]);
+            max[1] = max[1].max(point[1]);
+        }
+        if !min[0].is_finite() || !min[1].is_finite() {
+            return None;
+        }
+        min = [min[0] - margin, min[1] - margin];
+        max = [max[0] + margin, max[1] + margin];
+        Some(Self {
+            min,
+            span: [
+                (max[0] - min[0]).max(1.0e-5),
+                (max[1] - min[1]).max(1.0e-5),
+            ],
+            depth: depth.max(1.0e-5),
+        })
+    }
+
+    fn cap(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            (point[0] - self.min[0]) / self.span[0],
+            (point[1] - self.min[1]) / self.span[1],
+        ]
+    }
+
+    /// The two axes a wall is least aligned with carry U and V, so a vertical
+    /// stem does not smear the plate into a single stripe. V runs from the back
+    /// cap (0) to the front cap (1), which is what makes a bevel read as a
+    /// rounded shoulder in the texture.
+    fn wall(&self, point: [f32; 2], z: f32, outward: [f32; 2]) -> [f32; 2] {
+        let u = if outward[0].abs() >= outward[1].abs() {
+            (point[1] - self.min[1]) / self.span[1]
+        } else {
+            (point[0] - self.min[0]) / self.span[0]
+        };
+        [u, 1.0 + z / self.depth]
+    }
 }
 
 struct LaidGlyph {
@@ -421,6 +493,7 @@ fn extrude_contours(
     extrude: f32,
     bevel: f32,
     bold: f32,
+    frame: &UvFrame,
 ) {
     let mut contours: Vec<Vec<[f32; 2]>> = contours
         .iter()
@@ -470,15 +543,6 @@ fn extrude_contours(
         }
     }
 
-    let (min, max) = bounds(&contours);
-    let span = [(max[0] - min[0]).max(1.0e-5), (max[1] - min[1]).max(1.0e-5)];
-    let uv = |point: [f32; 2]| {
-        [
-            (point[0] - min[0]) / span[0],
-            (point[1] - min[1]) / span[1],
-        ]
-    };
-
     for (outer_index, outer) in contours.iter().enumerate() {
         if depths[outer_index] % 2 != 0 {
             continue;
@@ -511,14 +575,19 @@ fn extrude_contours(
                 order.swap(1, 2);
             }
             let front = [points[order[0]], points[order[1]], points[order[2]]];
-            builder.triangle(front, 0.0, Vec3::Z, [uv(front[0]), uv(front[1]), uv(front[2])]);
+            builder.triangle(
+                front,
+                0.0,
+                Vec3::Z,
+                [frame.cap(front[0]), frame.cap(front[1]), frame.cap(front[2])],
+            );
             if extrude > 1.0e-6 {
                 let back = [front[2], front[1], front[0]];
                 builder.triangle(
                     back,
                     -extrude,
                     -Vec3::Z,
-                    [uv(back[0]), uv(back[1]), uv(back[2])],
+                    [frame.cap(back[0]), frame.cap(back[1]), frame.cap(back[2])],
                 );
             }
         }
@@ -567,12 +636,15 @@ fn extrude_contours(
                     continue;
                 }
                 let outward = [edge[1] / len, -edge[0] / len];
-                let u0 = index as f32 / n as f32;
-                let u1 = (index + 1) as f32 / n as f32;
                 builder.quad(
                     [p0, p1, p2, p3],
                     [*za, *za, *zb, *zb],
-                    [[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]],
+                    [
+                        frame.wall(p0, *za, outward),
+                        frame.wall(p1, *za, outward),
+                        frame.wall(p2, *zb, outward),
+                        frame.wall(p3, *zb, outward),
+                    ],
                     outward,
                 );
             }
@@ -594,6 +666,9 @@ fn signed_area(ring: &[[f32; 2]]) -> f32 {
     area * 0.5
 }
 
+/// Extents of a set of rings. The mesh builder maps through `UvFrame` instead,
+/// so this is only used by the tests to measure a generated mesh.
+#[cfg(test)]
 fn bounds(contours: &[Vec<[f32; 2]>]) -> ([f32; 2], [f32; 2]) {
     let mut min = [f32::INFINITY, f32::INFINITY];
     let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
@@ -756,6 +831,64 @@ mod tests {
         assert!(gmax[0] > 1.09 && gmax[1] > 1.09);
         assert!(smin[0] > 0.09 && smin[1] > 0.09);
         assert!(smax[0] < 0.91 && smax[1] < 0.91);
+    }
+
+    #[test]
+    fn uvs_span_the_whole_block_not_each_glyph() {
+        // Two stems: the second one starts halfway across the block. Under the
+        // old per-glyph mapping every glyph restarted at u = 0, so the leftmost
+        // vertex of the right-hand glyph would sit near 0 instead of ~0.5.
+        let mesh = build(&style("II", 0.0)).expect("mesh");
+        let (min, max) = mesh.bounds().expect("bounds");
+        let mid_x = (min.x + max.x) * 0.5;
+        let rightmost_glyph = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.position.x > mid_x)
+            .min_by(|a, b| a.position.x.total_cmp(&b.position.x))
+            .expect("a vertex on the right half");
+        assert!(
+            rightmost_glyph.uv[0] > 0.4,
+            "the right-hand glyph must be mapped into the right half: u={}",
+            rightmost_glyph.uv[0]
+        );
+        let u_min = mesh.vertices.iter().map(|v| v.uv[0]).fold(f32::INFINITY, f32::min);
+        let u_max = mesh
+            .vertices
+            .iter()
+            .map(|v| v.uv[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(u_min < 0.15 && u_max > 0.85, "UVs must cover the block");
+    }
+
+    #[test]
+    fn wall_uvs_run_from_the_back_cap_to_the_front_cap() {
+        let mesh = build(&style("I", 0.4)).expect("mesh");
+        let walls: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.normal.z.abs() < 0.5)
+            .collect();
+        assert!(!walls.is_empty(), "an extruded I needs side walls");
+        for v in &walls {
+            assert!(
+                (-0.001..=1.001).contains(&v.uv[1]),
+                "wall V must stay in 0..1: {}",
+                v.uv[1]
+            );
+            assert!(
+                (-0.001..=1.001).contains(&v.uv[0]),
+                "wall U must stay in 0..1: {}",
+                v.uv[0]
+            );
+        }
+        // V is 1 at the front cap (z = 0) and 0 at the back cap.
+        let front = walls
+            .iter()
+            .filter(|v| v.position.z.abs() < 1.0e-5)
+            .map(|v| v.uv[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(front > 0.99, "front wall vertices must read V = 1: {front}");
     }
 
     #[test]

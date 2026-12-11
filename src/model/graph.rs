@@ -36,6 +36,12 @@ pub const SCENE_OBJECT_START: usize = 1;
 /// and scripting never need to know the socket's visual position.
 pub const MODEL_MATERIAL_SLOT: usize = 0;
 
+/// 3D Text carries the same single data socket: a 3D Material that replaces the
+/// node's flat colour with a full PBR description, including its image
+/// channels. The text mesh ships automatic UVs, so those plates have a frame
+/// to sample.
+pub const TEXT_MATERIAL_SLOT: usize = 0;
+
 /// 3D Material's five data sockets. Each one is an optional image that drives
 /// one channel of the PBR material; the matching parameter is greyed out while
 /// an image is connected. The indexes are stable so saved projects keep their

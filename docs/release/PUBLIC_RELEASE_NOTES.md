@@ -69,6 +69,16 @@ b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
   plate did) or `Lit` (the text becomes a PBR surface coloured by 3D Lights). A
   new **Geometry** parameter selects `Mesh` (default) or `Legacy`; project
   version 24 migrates older comps to `Legacy` so their renders are unchanged.
+- 3D Text gained a **Material** socket that takes a `3D Material` exactly like
+  3D Model does, so a text can carry COLOR, METAL, ROUGH, A and DISP plates.
+  `Opacity` and `Double Sided` stay node controls, and a wired material is
+  always shaded lit. A material on a `Legacy` text is reported in the render log
+  instead of being ignored silently.
+- 3D Text meshes ship **automatic UVs**: one planar frame across the whole
+  block, so a plate spans the title instead of restarting on every glyph. Side
+  walls use a box projection of the same frame with `v` running from the back
+  cap to the front cap, which keeps a vertical stem from smearing the plate and
+  makes a bevel read as a rounded shoulder. `DISP` therefore works on text.
 - The 3D nodes now use the clearer English display names **3D Camera**, **3D
   Card**, **3D Projector**, **3D Material**, **3D Scene**, **3D Light**, **3D
   Text**, **3D Particles**, **3D Model** and **3D Camera Tracker**; **Transform

@@ -776,7 +776,7 @@ above.
 
 #### `Material3D`
 
-- **Role:** Reusable PBR material for 3D objects. It applies to the mesh imported by `Model3D`, not to `Card3D`, `Text3D` or `Particle3D`.
+- **Role:** Reusable PBR material for 3D objects. It applies to the mesh imported by `Model3D` and to the `Text3D` mesh through its **Material** socket; it does not apply to `Card3D` or `Particle3D`.
 - **Sockets:** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (top to bottom; `DISP` is the bottom socket)
 - **Settings:** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
 - **UV:** images are sampled with the mesh's interpolated UVs (`TEXCOORD_0` for glTF, `vt` for OBJ, `LayerElementUV` for FBX or `uv` for Alembic). `COLOR` supplies the albedo RGBA, `METAL` and `ROUGH` use its luma, `A` uses its luma as a per-texel alpha cutoff and `DISP` is sampled at each vertex UV to move the mesh before projection. Filtering is nearest-texel with repeat wrapping; a mesh without UVs reads `(0, 0)` and returns one constant texel.
@@ -784,7 +784,8 @@ above.
 #### `Text3D`
 
 - **Role:** Real extruded text mesh built from the glyph outlines, with size, spacing and bevel; the font can be chosen from every face installed on the computer. **Geometry** switches to `Legacy` to keep the historical plate stack, and **Shading** switches between `Unlit` (authored colour straight to the image) and `Lit` (coloured by 3D Lights).
-- **Sockets:** none
+- **Sockets:** `Material` (a `Material3D`; it replaces the flat colour and is always shaded lit)
+- **UVs:** automatic. The whole block is mapped into one planar frame, `u` left to right and `v` bottom to top; side walls use a box projection of the same frame with `v` running from the back cap to the front cap.
 - **Settings:** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Geometry`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Shading`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Particle3D`

@@ -27,8 +27,8 @@ use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke};
 use crate::engine::scene::compile::{spot_cosines, spot_weight};
 use crate::engine::scene::{
     billboard_world, icon_mesh, light_world, simulate_particles, transform_world, Camera,
-    CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledTransform,
-    Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
+    CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledText,
+    CompiledTransform, Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
 use crate::engine::{DisplayEncode, Image};
 use crate::model::{Graph, Node, NodeId, NodeKind, Value};
@@ -942,7 +942,7 @@ fn draw_subview(
         draw_icons(painter, &view, rect, scene.plan, state.show_filled);
     }
     draw_models(state, painter, &view, rect, scene, ctx);
-    draw_texts(state, painter, &view, rect, scene);
+    draw_texts(state, painter, &view, rect, scene, ctx);
     draw_transform_markers(painter, &view, rect, scene.plan, state.selected);
 
     // Pick before drawing the handles so a left-click shows the new object's
@@ -1810,16 +1810,24 @@ fn draw_models(
 }
 
 /// Draw 3D Text built on the mesh path. It is a real triangle mesh with a flat
-/// colour, so it goes through the same painter as imported models: no plate,
-/// no displacement, and the scene lights when lighting is on.
+/// colour or a wired 3D Material, so it goes through the same painter as
+/// imported models: the automatic UVs give the material's plates a frame.
 fn draw_texts(
-    state: &Viewport3D,
+    state: &mut Viewport3D,
     painter: &egui::Painter,
     view: &View,
     rect: Rect,
     scene: &SceneFrame<'_>,
+    ctx: &egui::Context,
 ) {
+    let textures = scene.textures;
     for text in &scene.plan.texts {
+        let displacement = text_displacement(text, textures);
+        let color_plate = text
+            .sources
+            .color
+            .filter(|src| textures.contains_key(src))
+            .map(|src| texture_for(state, ctx, scene, src, scene.frame));
         let c = text.material.base_color;
         let tint = Color32::from_rgba_unmultiplied(
             (c[0].clamp(0.0, 1.0) * 255.0) as u8,
@@ -1836,14 +1844,29 @@ fn draw_texts(
             tint,
             1.0,
             None,
-            None,
-            state.show_filled,
+            displacement.as_ref(),
+            state.show_filled || color_plate.is_some(),
             true,
             &scene.plan.lights,
             text.lit && state.show_lighting,
-            None,
+            color_plate.as_ref(),
         );
     }
+}
+
+/// Resolve a text's Height plate into viewport displacement, the same way the
+/// renderer does it for models.
+fn text_displacement(
+    text: &CompiledText,
+    textures: &HashMap<NodeId, Arc<Image>>,
+) -> Option<Displacement> {
+    let mut disp = text.material.displacement.clone()?;
+    if let Some(src) = text.sources.height {
+        if let Some(img) = textures.get(&src) {
+            disp.height_texture = Some(img.clone());
+        }
+    }
+    Some(disp)
 }
 
 /// Hit a 3D Text mesh. It has no displacement and no per-part animation, so

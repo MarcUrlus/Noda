@@ -2869,16 +2869,33 @@ impl Renderer {
                         });
                     }
                 }
-                // 3D Text on the mesh path already arrives as a triangle mesh
-                // with its material resolved at compile time: the node only
-                // carries a colour, so there are no image channels to look up
-                // here. Feeding it through `meshes` means it shares lighting,
-                // depth, picking and the GPU path with imported models.
+                // 3D Text on the mesh path arrives as a triangle mesh. A wired
+                // 3D Material contributes node ids for its channels, so the
+                // plates are resolved here, exactly like an imported model's.
                 for text in &plan.texts {
+                    let mut material = text.material.clone();
+                    if let (Some(src), Some(disp)) =
+                        (text.sources.height, material.displacement.as_mut())
+                    {
+                        if let Some(img) = self.render(g, src, frame, fmt) {
+                            disp.height_texture = Some(img);
+                        }
+                    }
+                    for (source, target) in [
+                        (text.sources.color, &mut material.base_color_texture),
+                        (text.sources.metal, &mut material.metallic_texture),
+                        (text.sources.rough, &mut material.roughness_texture),
+                        (text.sources.cutoff, &mut material.cutoff_texture),
+                    ] {
+                        let Some(src) = source else { continue };
+                        if let Some(img) = self.render(g, src, frame, fmt) {
+                            *target = Some(img);
+                        }
+                    }
                     meshes.push(scene::MeshInstance {
                         world: text.world,
                         mesh: text.mesh.clone(),
-                        material: text.material.clone(),
+                        material,
                         node: text.node,
                         name: text.name.clone(),
                     });

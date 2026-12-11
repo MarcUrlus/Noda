@@ -785,7 +785,7 @@ haut.
 
 #### `Material3D`
 
-- **Rôle :** Matériau PBR réutilisable pour les objets 3D. Il s’applique au maillage importé par `Model3D`, pas aux `Card3D`, `Text3D` ou `Particle3D`.
+- **Rôle :** Matériau PBR réutilisable pour les objets 3D. Il s’applique au maillage importé par `Model3D` et au maillage de `Text3D` via son connecteur **Material** ; il ne s’applique ni aux `Card3D` ni aux `Particle3D`.
 - **Connecteurs :** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (de haut en bas ; `DISP` est l’entrée du bas)
 - **Réglages :** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
 - **UV :** les images sont échantillonnées avec les UV interpolés du maillage (`TEXCOORD_0` glTF, `vt` OBJ, `LayerElementUV` FBX ou `uv` Alembic). `COLOR` donne l’albedo, `METAL` et `ROUGH` utilisent sa luminance, `A` sert de seuil alpha par texel et `DISP` déplace les sommets à leur UV. Le filtrage est au texel le plus proche avec répétition ; sans UV, l’image est lue en `(0, 0)`.
@@ -793,7 +793,8 @@ haut.
 #### `Text3D`
 
 - **Rôle :** Maillage 3D de texte réellement extrudé, construit à partir des contours des glyphes, avec taille, espacement et chanfrein ; la police peut être choisie parmi toutes les fontes installées sur l’ordinateur. **Geometry** permet de repasser sur `Legacy`, l’empilement de plaques historique, et **Shading** choisit entre `Unlit` (la couleur saisie arrive telle quelle dans l’image) et `Lit` (coloré par les 3D Light).
-- **Connecteurs :** aucun
+- **Connecteurs :** `Material` (un `Material3D` ; il remplace la couleur unie et est toujours éclairé en PBR)
+- **UV :** automatiques. Tout le bloc est projeté dans un seul repère plan, `u` de gauche à droite et `v` de bas en haut ; les murs latéraux utilisent une projection boîte du même repère, `v` allant du capot arrière au capot avant.
 - **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Geometry`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Shading`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Particle3D`

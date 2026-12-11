@@ -6317,3 +6317,171 @@ with `geometry = Mesh`, `extrude = 0.22` and `bevel = 0.04`, so the demo shows
 real extrusion instead of a flat plate. It renders
 `1280x720 center=[0.84999996, 0.55, 0.25, 1.0]` with `logs=None`, and the title
 now reaches the image in its authored yellow.
+
+## 3D Text material socket and automatic UVs — 2026-12-11
+
+### Request
+
+Immediately after the mesh work landed the user asked for two follow-ups in one
+message: *« le 3D Text doit avoir une entrée matériel pour pouvoir recevoir un
+matériel PBR qui définira son look. Il faudrait une forme d'UV automatique sur
+l'objet 3D Text »* — a Material input so a PBR material can drive the look, and
+some form of automatic UV mapping on the object.
+
+Both had been deliberately deferred when the mesh was introduced, on the grounds
+that a text mesh without UVs or a material socket is still strictly better than
+the plate stack it replaced. Pulling them forward required no new subsystem,
+because the mesh already travelled the same `MeshInstance` path as an imported
+3D Model.
+
+### Material socket
+
+`NodeKind::Text3D` gains `inputs() = &["Material"]`, with
+`TEXT_MATERIAL_SLOT = 0` in `src/model/graph.rs` mirroring `MODEL_MATERIAL_SLOT`.
+The compile arm resolves the socket to a `Material3D` source and reuses the
+existing `MaterialSources` machinery unchanged:
+
+```rust
+let material_node = n.inputs.get(TEXT_MATERIAL_SLOT).copied().flatten()
+    .and_then(|id| g.node(id))
+    .filter(|src| src.kind == NodeKind::Material3D);
+let sources = material_node.map(MaterialSources::from_material).unwrap_or_default();
+```
+
+`text_material_wired()` then layers the node-level controls on top of the wired
+material rather than replacing them:
+
+```rust
+fn text_material_wired(n: &Node, mut material: PbrMaterial) -> PbrMaterial {
+    let opacity = n.f("opacity").clamp(0.0, 1.0);
+    material.base_color[3] = (material.base_color[3] * opacity).clamp(0.0, 1.0);
+    material.double_sided = n.b("double_sided");
+    material
+}
+```
+
+This keeps **Opacity** and **Double Sided** as per-node controls, so fading one
+title does not mean editing a material shared with other objects. A wired
+material always shades lit (`lit: material_node.is_some() || shading == Lit`).
+The four colour plates are resolved in `src/engine/mod.rs` exactly as they are
+for a model, so a wired material's **COLOR**, **METAL**, **ROUGH**, **A** and
+**DISP** plates reach the text through the same render calls.
+
+`Legacy` geometry cannot honour a material, so combining the two emits a render
+log warning (`text3d_legacy_geometry_warns_that_its_material_is_ignored`)
+instead of silently discarding the connection.
+
+### Automatic UVs
+
+A `UvFrame` is built once per mesh from the world bounds of every glyph ring:
+
+```rust
+struct UvFrame { min: [f32; 2], span: [f32; 2], depth: f32 }
+```
+
+Caps map linearly across the whole block — `u` left to right, `v` bottom to top —
+so a plate spans the title rather than restarting on every glyph. That is the
+property `uvs_span_the_whole_block_not_each_glyph` pins down.
+
+Side walls cannot use the cap frame directly: a vertical stem has near-zero
+horizontal extent, so a planar `u` would collapse the plate into a stripe. Walls
+therefore use a box projection of the same frame, picking the axis the wall is
+least aligned with:
+
+```rust
+fn wall(&self, point: [f32; 2], z: f32, outward: [f32; 2]) -> [f32; 2] {
+    let u = if outward[0].abs() >= outward[1].abs() {
+        (point[1] - self.min[1]) / self.span[1]
+    } else {
+        (point[0] - self.min[0]) / self.span[0]
+    };
+    [u, 1.0 + z / self.depth]
+}
+```
+
+`v` runs from `1.0` at the back cap to `2.0` at the front cap, i.e. `0..1` across
+the extrusion depth, which keeps the front cap and the wall seam continuous and
+makes a bevel read as a rounded shoulder rather than a discontinuity. Because
+`DISP` displaces at the vertex UV, displacement now works on text as well.
+
+Visually confirmed with two plates: a Ramp gradient sweeps continuously across
+`NODA` and continues over the walls, and a checkerboard keeps square cells on the
+bevel instead of stretching.
+
+### Tests
+
+Eleven tests in `text_mesh.rs` cover the generator, including the two that caught
+real geometry bugs:
+
+- `extruded_text_has_caps_and_side_walls`, `holes_do_not_break_the_cap_triangulation`
+- `hole_walls_face_into_the_hole` — every ring forced CCW made hole walls face
+  into the material; fixed by containment-depth parity.
+- `bold_widens_the_outline`, `bevel_adds_a_ring_to_the_wall` — both failed while
+  `offset_ring` aborted on sharp corners; fixed with a mitre limit.
+- `uvs_span_the_whole_block_not_each_glyph`, `wall_uvs_run_from_the_back_cap_to_the_front_cap`
+
+Six tests in `compile.rs` cover the node integration:
+`text3d_compiles_into_a_mesh`, `text3d_mesh_extrusion_thickens_the_mesh`,
+`text3d_legacy_geometry_keeps_the_plate_stack`,
+`text3d_unlit_emits_the_authored_colour`,
+`text3d_material_socket_drives_the_look`,
+`text3d_legacy_geometry_warns_that_its_material_is_ignored`.
+
+Two migration tests in `project.rs` cover version 24:
+`legacy_text3d_keeps_the_plate_geometry` and
+`current_text3d_keeps_its_chosen_geometry`.
+
+### Validation
+
+```text
+git diff --check                                                    PASS
+python -m py_compile scripts/*.py                                   PASS
+python scripts/check_shortcuts.py                                   OK: 28 core bindings, 5 sections,
+                                                                       2 replacement rows, 2 retired bindings absent
+cargo check --all-targets                                           PASS
+cargo test --lib                                                    1174 passed, 0 failed, 5 ignored
+cargo test --bins                                                   2 passed, 0 failed
+cargo build --release --bin noda                                    PASS
+dist/Noda-Portable/noda.exe --selftest                              PASS
+```
+
+The self-test PNG hash stayed
+`5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`, so the
+deterministic 2D path is untouched by the text work.
+
+```text
+dist/Noda-Portable/noda.exe
+                           018d483ea0907c8b3d5681c424fc3ad08278f6d17e38d5541a6a11d57efc5b40
+dist/Noda-Portable-2026-12-11-3d-names-uv-mesh-text.zip
+                           f009216e70ad669198b2c029d8e14f1e30322f4d9869160be747b565411bc434
+```
+
+Packaging reported 215 checksummed files and 216 ZIP entries, no directory
+entries, slash-only paths, both manuals, the shortcut sheet, an LF-only
+`SHA256SUMS.txt` without BOM or CR, and 215/215 checksums passing on a clean
+extraction whose `--selftest` reproduced the unchanged PNG hash. The zipped
+`Comps/3D Text.noda` is byte-identical to the tracked one: version 24,
+`geometry = Mesh`, `extrude = 0.22`, `bevel = 0.04`.
+
+### Note on the interaction benchmark
+
+`cargo bench --bench interaction` was run repeatedly and its result is not
+stable on this machine, on either tree. The scene it measures is
+`Checkerboard → Blur → ColourCorrect → Viewer` at 1280×720 — **it contains no
+3D Text node**, so this batch cannot affect it, and the warm path stays at
+~0.001 ms throughout.
+
+Instrumenting the harness to dump all 21 cold samples produced a uniform
+distribution on a clean run — every sample between 85 and 115 ms, `p95` 113.55,
+`full_frame_render_ms` 95.64, `status: pass`. Other runs recorded 933, 1048 and
+1210 ms for the same binary. The same instability reproduces at the previous
+commit `d83df52`, where one run reported `full_frame_render_ms` 429.57.
+
+The cause is the harness's shape rather than the renderer: `p95` over 21 samples
+is the second-largest value, so a single outlier fails the run, and
+`full_frame_render_ms` is one measurement with no averaging at all. Both are
+wall-clock, so any background process that grabs the CPU for a second during the
+window is recorded as a regression. Recorded clean-window figures for this batch
+are `graph_eval_p95_ms` 104.73–113.55 and `full_frame_render_ms` 87.53–95.64,
+both under the 120 ms target. A stable figure needs an idle machine or an
+averaged/median metric; the target values in `targets.toml` were left unchanged.

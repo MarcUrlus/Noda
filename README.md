@@ -2236,7 +2236,7 @@ All eleven live in the **3D** shelf category.
 | **Transform 3D** (`Transform3D`, aliases `axis`, `transform3`) | **Input** | Parent transform applied to the geometry inside it. |
 | **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
 | **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
-| **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | none | Real extruded text mesh built from the glyph outlines; **Geometry** switches between `Mesh` and the legacy plate stack. Fonts come from every installed face. |
+| **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | **Material** | Real extruded text mesh built from the glyph outlines, with automatic UVs; **Geometry** switches between `Mesh` and the legacy plate stack. Fonts come from every installed face. |
 | **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a 3D Scene through the hub's CAM camera. |
 
@@ -2310,7 +2310,8 @@ selector uses the bundled Eurofurence face. **Size** is in world units.
   picking paths as an imported model — it is not a plate stack any more.
 - `Legacy` keeps the historical build: a rasterised text plate duplicated along
   Z, with the rear copies darkened. Projects written before the mesh path are
-  migrated to `Legacy` on load so their renders do not change.
+  migrated to `Legacy` on load so their renders do not change. A 3D Material on
+  a `Legacy` text is ignored, and the renderer says so in its log.
 
 **Character Spacing**, **Line Spacing**, **Align** (`Left`/`Center`/`Right`) and
 **Shear** follow Blender's Paragraph controls. The block is centred on the node
@@ -2328,12 +2329,27 @@ and the universal Mask/Strength rule do not apply to it: it is a scene object,
 not an image operator. Glyph meshes are cached per thread and keyed by the
 style, so scrubbing an animated transform does not rebuild them.
 
-The material is a flat colour taken from **Colour** and **Opacity**. **Shading**
-selects how it reaches the image: `Unlit` (default) emits the authored colour
-directly, so a title renders exactly as typed even in a scene with no light;
-`Lit` hands the text to the PBR path, where 3D Lights colour it and a small
-emissive floor keeps it readable when nothing lights it. A Material socket on
-`3D Text` is a later phase, as is spline editing.
+**Material** is the node's single socket, and it takes a `3D Material` exactly
+like `3D Model` does. Wire one and the text drops its flat colour for that
+material's full PBR description, including its `COLOR`, `METAL`, `ROUGH`, `A`
+and `DISP` plates; `Opacity` and `Double Sided` stay node controls, so fading a
+title does not require editing a shared material. A wired material is always
+shaded lit, because shading it unlit would ignore the very channels it brings.
+
+Without a material, the look is a flat colour from **Colour** and **Opacity**,
+and **Shading** decides how it reaches the image: `Unlit` (default) emits the
+authored colour directly, so a title renders exactly as typed even in a scene
+with no light; `Lit` hands the text to the PBR path, where 3D Lights colour it
+and a small emissive floor keeps it readable when nothing lights it.
+
+**UVs are automatic.** The whole text block is mapped into one planar frame, so
+a plate spans the title instead of restarting on every glyph: `u` runs left to
+right and `v` bottom to top across the block's bounding box. Side walls use a
+box projection of the same frame — the two axes a wall is least aligned with
+carry `u` and the extrusion depth carries `v`, from the back cap (`0`) to the
+front cap (`1`) — so a vertical stem does not smear the plate into a single
+stripe and a bevel reads as a rounded shoulder. Because `DISP` displaces at the
+vertex UV, displacement works on text too.
 
 **3D Particles** is a deterministic CPU emitter. Effect Craft's simulation
 behaviour was studied — a fixed 60 Hz step, seeded per-particle randomness, an
@@ -2517,11 +2533,13 @@ had no cutoff. Disconnecting the socket gives the control back, with its value
 untouched. The 3D viewport preloads the same plates and tints the model with the
 average of the COLOR plate, so its preview does not turn white.
 
-3D Material is evaluated on the mesh carried by **3D Model**. It does not reach
-3D Cards, 3D Text or 3D Particles: 3D Text has no Material socket yet and takes
-its colour straight from the node. The renderer samples each connected plate with the
+3D Material is evaluated on the mesh carried by **3D Model**, and on 3D Text
+through its **Material** socket. It does not reach 3D Cards or 3D Particles: a
+card takes an image on **IMG**, and particles take a sprite plate. The renderer
+samples each connected plate with the
 mesh's interpolated UV: the importers read the first UV set — glTF
-`TEXCOORD_0`, OBJ `vt`, FBX `LayerElementUV` or Alembic `uv` — and the raster
+`TEXCOORD_0`, OBJ `vt`, FBX `LayerElementUV` or Alembic `uv` — 3D Text uses its
+automatic block-wide UVs, and the raster
 interpolates those UVs perspective-correctly before sampling. COLOR supplies
 the texel RGBA, METAL and ROUGH use its luma, A uses its luma as the per-texel
 alpha cutoff, and DISP is sampled at each vertex UV to move the mesh before

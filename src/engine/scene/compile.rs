@@ -42,7 +42,8 @@ use crate::engine::Image;
 use crate::model::{
     Graph, Node, NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT,
     MATERIAL_HEIGHT_SLOT, MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT, MODEL_MATERIAL_SLOT,
-    SCENE_CAM_SLOT, TEXT_GEOMETRY_LEGACY, TEXT_SHADING_KEY, TEXT_SHADING_LIT,
+    SCENE_CAM_SLOT, TEXT_GEOMETRY_LEGACY, TEXT_MATERIAL_SLOT, TEXT_SHADING_KEY,
+    TEXT_SHADING_LIT,
 };
 
 /// How deep the walk will follow upstream connections before giving up. Real
@@ -329,8 +330,12 @@ pub struct CompiledText {
     pub world: Mat4,
     pub parent: Mat4,
     pub material: PbrMaterial,
-    /// `Shading = Lit`. Unlit text emits its authored colour directly, so the
-    /// viewport must not apply scene lights to it either.
+    /// Image channels wired into the 3D Material on the node's Material socket.
+    /// Empty when nothing is wired: the text then uses its flat colour.
+    pub sources: MaterialSources,
+    /// `Shading = Lit`, or a Material wired into the socket. Unlit text emits
+    /// its authored colour directly, so the viewport must not apply scene
+    /// lights to it either.
     pub lit: bool,
 }
 
@@ -557,6 +562,17 @@ fn text_material(n: &Node) -> PbrMaterial {
         double_sided: n.b("double_sided"),
         ..PbrMaterial::default()
     }
+}
+
+/// A 3D Material wired into the node's Material socket. It defines the look,
+/// but Opacity and Double Sided stay node controls: fading a title should not
+/// require editing a shared material, and a shared material should not silently
+/// make a single-sided text disappear from behind.
+fn text_material_wired(n: &Node, mut material: PbrMaterial) -> PbrMaterial {
+    let opacity = n.f("opacity").clamp(0.0, 1.0);
+    material.base_color[3] = (material.base_color[3] * opacity).clamp(0.0, 1.0);
+    material.double_sided = n.b("double_sided");
+    material
 }
 
 /// Local placement of a 3D Text layer. `offset` pushes an extrusion layer
@@ -829,6 +845,19 @@ fn walk(
             });
         }
         NodeKind::Text3D => {
+            // A 3D Material on the Material socket replaces the flat colour with
+            // a full PBR description. Its channels are node ids: only the
+            // renderer has the graph and the frame needed to resolve them.
+            let material_node = n
+                .inputs
+                .get(TEXT_MATERIAL_SLOT)
+                .copied()
+                .flatten()
+                .and_then(|id| g.node(id))
+                .filter(|src| src.kind == NodeKind::Material3D);
+            let sources = material_node
+                .map(MaterialSources::from_material)
+                .unwrap_or_default();
             // New projects use real glyph geometry. Projects written before the
             // mesh path keep their old layered plates until the user switches
             // Geometry to Mesh, so opening an old comp does not silently change
@@ -836,14 +865,24 @@ fn walk(
             if n.e("geometry") != TEXT_GEOMETRY_LEGACY {
                 if let Some(style) = text_mesh_style(n) {
                     if let Some(mesh) = text_mesh::build(&style) {
+                        let material = match material_node {
+                            Some(src) => {
+                                text_material_wired(n, material_from_node(src))
+                            }
+                            None => text_material(n),
+                        };
                         plan.texts.push(CompiledText {
                             node: n.id,
                             name: n.name.clone(),
                             mesh,
                             world: parent * transform_world(n),
                             parent,
-                            material: text_material(n),
-                            lit: n.e(TEXT_SHADING_KEY) == TEXT_SHADING_LIT,
+                            material,
+                            sources,
+                            // A wired material is a PBR description: shading it
+                            // unlit would ignore the very channels it brings.
+                            lit: material_node.is_some()
+                                || n.e(TEXT_SHADING_KEY) == TEXT_SHADING_LIT,
                         });
                         return;
                     }
@@ -852,6 +891,11 @@ fn walk(
                         n.name
                     ));
                 }
+            } else if material_node.is_some() {
+                plan.warnings.push(format!(
+                    "3D Text {}: Geometry is Legacy, so its 3D Material is ignored; set Geometry to Mesh",
+                    n.name
+                ));
             }
             let Some((style, width, height)) = text_style(n) else { return };
             let extrude = n.f("extrude").max(0.0);
@@ -1670,6 +1714,49 @@ mod tests {
         assert_eq!(plan.emitters[0].params.rate, 90.0);
         assert_eq!(plan.emitters[0].shape, 2, "particles default to square sprites");
         assert!(plan.cards.is_empty());
+    }
+
+    #[test]
+    fn text3d_material_socket_drives_the_look() {
+        let mut g = Graph::new();
+        let text = add(&mut g, NodeKind::Text3D, "Title");
+        let plate = add(&mut g, NodeKind::Checkerboard, "Grain");
+        let material = add(&mut g, NodeKind::Material3D, "Brushed");
+        connect(&mut g, plate, material, MATERIAL_COLOR_SLOT);
+        connect(&mut g, material, text, TEXT_MATERIAL_SLOT);
+        set(&mut g, material, "metallic", 0.8);
+        set(&mut g, text, "opacity", 0.5);
+
+        let plan = compile(&g, Some(text), None);
+        let compiled = &plan.texts[0];
+        assert_eq!(compiled.sources.color, Some(plate), "COLOR plate must be carried");
+        assert!((compiled.material.metallic - 0.8).abs() < 1e-5);
+        assert!(
+            (compiled.material.base_color[3] - 0.5).abs() < 1e-5,
+            "Opacity stays a node control"
+        );
+        assert!(compiled.lit, "a wired material is shaded as a PBR surface");
+        // A wired COLOR plate owns the albedo, so the picker is neutralised.
+        assert_eq!(compiled.material.base_color, [1.0, 1.0, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn text3d_legacy_geometry_warns_that_its_material_is_ignored() {
+        let mut g = Graph::new();
+        let text = add(&mut g, NodeKind::Text3D, "Title");
+        let material = add(&mut g, NodeKind::Material3D, "Brushed");
+        connect(&mut g, material, text, TEXT_MATERIAL_SLOT);
+        if let Some(n) = g.node_mut(text) {
+            n.params.iter_mut().find(|p| p.key == "geometry").unwrap().value =
+                Value::Enum(TEXT_GEOMETRY_LEGACY);
+        }
+        let plan = compile(&g, Some(text), None);
+        assert!(plan.texts.is_empty());
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("Geometry is Legacy")),
+            "a material on a plate text must not be silently ignored: {:?}",
+            plan.warnings
+        );
     }
 
     #[test]

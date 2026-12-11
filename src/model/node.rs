@@ -1145,7 +1145,10 @@ impl NodeKind {
             // through its lens onto every object carried by the same 3D Scene.
             NodeKind::Projector3D => &["IMG"],
             NodeKind::Light3D => &[],
-            NodeKind::Text3D => &[],
+            // A 3D Material on this socket replaces the flat colour with a full
+            // PBR description. It is a data socket, not an image buffer: the
+            // material's own channels carry the plates.
+            NodeKind::Text3D => &["Material"],
             // An optional plate supplies each particle's colour and alpha.
             NodeKind::Particle3D => &["IMG"],
             // IMG is deliberately blunt: this socket takes an image to place
@@ -3400,7 +3403,9 @@ mod tests {
         assert_eq!(kind.class_name(), "Text3D");
         assert_eq!(kind.display_name(), "3D Text");
         assert_eq!(kind.category(), Category::ThreeD);
-        assert_eq!(kind.inputs(), &[] as &[&str]);
+        // One data socket: a 3D Material that replaces the flat colour. It is
+        // not an image input, so it has no mask slot and no thumbnail.
+        assert_eq!(kind.inputs(), &["Material"] as &[&str]);
         assert_eq!(kind.image_input_count(), 0);
         assert_eq!(kind.mask_slot(), usize::MAX);
         assert!(!kind.shows_source_thumbnail());
