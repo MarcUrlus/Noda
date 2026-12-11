@@ -6066,5 +6066,14 @@ all 215 checksums and its `--selftest` reproduced the unchanged PNG hash.
 
 ### GitHub sync
 
-Pending final commit and release refresh. The repository must remain private
-and the release draft unpublished until explicit user confirmation.
+Main trunk commit `416e86b` was mirrored into the clean lightweight GitHub
+import as `d2dcba9` and pushed to private `MarcUrlus/Noda` `master`. The draft
+release `v2026.12.11` was refreshed from `PUBLIC_RELEASE_NOTES.md`; its previous
+keyboard-shortcuts ZIP was removed and
+`Noda-Portable-2026-12-11-shortcuts-material-viewport.zip` was uploaded. GitHub
+reports the asset digest as
+`sha256:988da8607d20a3cf65e103eff320c3de552a2a15ad62de9c93fe95976490ed6a`,
+matching the local ZIP. The API confirms the repository is private, the release
+is still a draft and `published_at` is null. The release URL remains an
+untagged draft URL until publication; the draft's configured tag is
+`v2026.12.11`. It stays unpublished until explicit user confirmation.
