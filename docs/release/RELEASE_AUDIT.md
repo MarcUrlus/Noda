@@ -6150,4 +6150,18 @@ shortcut sheet, and has an LF-only `SHA256SUMS.txt` without BOM or CR. A clean
 extraction passed all 215 checksums and its `--selftest` reproduced the unchanged
 PNG hash.
 
-GitHub sync is recorded after the mirror push.
+### GitHub sync
+
+Main trunk commit `de060d7` was mirrored into the clean lightweight GitHub
+import as `fbcfe6c` and pushed to private `MarcUrlus/Noda` `master`; the remote
+tip was verified as `fbcfe6ca8bbbdd0dd27ff51e7174fad13807d10b`. The draft
+release `v2026.12.11` was refreshed from `PUBLIC_RELEASE_NOTES.md`: the previous
+`Noda-Portable-2026-12-11-shortcuts-material-viewport.zip` was removed and
+`Noda-Portable-2026-12-11-3d-names-uv.zip` uploaded. The first delete attempt
+used the nested release-asset endpoint and returned 404; the documented
+top-level asset endpoint returned 204 and left exactly one asset. GitHub reports
+the asset digest as
+`sha256:b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233`,
+matching the local ZIP. The API confirms the repository is private, the release
+is still a draft and `published_at` is null. It remains unpublished until
+explicit user confirmation.
