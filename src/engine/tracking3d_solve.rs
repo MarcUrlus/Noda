@@ -1,4 +1,4 @@
-//! Graph-facing camera solver for the `Camera Tracker 3D` node.
+//! Graph-facing camera solver for the `3D Camera Tracker` node.
 //!
 //! The pure maths lives in [`super::tracking3d`] and the tracker sampling in
 //! [`super::tracking3d_adapter`]. This module is the thin orchestration layer:
@@ -1347,7 +1347,7 @@ pub fn solve_camera_tracker_with_progress(
         return Err("solver node no longer exists".into());
     };
     if solver.kind != NodeKind::CameraTracker3D {
-        return Err("selected node is not a Camera Tracker 3D".into());
+        return Err("selected node is not a 3D Camera Tracker".into());
     }
     let settings = CameraSolveSettings::from_node(solver, fmt);
     let tracker_ids = collect_upstream_trackers(graph, solver_id);
@@ -1358,7 +1358,7 @@ pub fn solve_camera_tracker_with_progress(
             return Err("target camera no longer exists".into());
         };
         if camera.kind != NodeKind::Camera3D {
-            return Err("CAM input is not a Camera 3D".into());
+            return Err("CAM input is not a 3D Camera".into());
         }
         let baked = eval_node(camera, graph, fmt, settings.frame_start as f32);
         intrinsics_from_camera_node(&baked, fmt)

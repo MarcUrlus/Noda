@@ -28,7 +28,7 @@ recomputing unchanged branches. The cache is keyed by
 `(node, frame, width, height)`.
 
 There is no separate 3D document: a scene is a **reading of the graph**.
-`Scanline Render` consults a `Scene 3D` hub that gathers the camera, planes,
+`Scanline Render` consults a `3D Scene` hub that gathers the camera, planes,
 lights and transforms. The result becomes an ordinary RGBA image again and can
 feed any 2D node.
 
@@ -200,21 +200,21 @@ change.
 
 ### 4.3 Build a 3D scene
 
-1. Create `Scene 3D` and attach a `Camera 3D` to its CAM socket.
-2. Add `Card 3D`, `Light 3D`, `Model 3D`, `Text 3D`, `Particle 3D` and/or
-   `Projector 3D` to the Object sockets.
-3. Use `Transform 3D` as a parent pivot and `Material 3D` as a PBR override
+1. Create `3D Scene` and attach a `3D Camera` to its CAM socket.
+2. Add `3D Card`, `3D Light`, `3D Model`, `3D Text`, `3D Particles` and/or
+   `3D Projector` to the Object sockets.
+3. Use `Transform 3D` as a parent pivot and `3D Material` as a PBR override
    for a model.
 4. Feed the hub into the Scene input of `Scanline Render`. Its image can then
    pass through any 2D node.
 
-On `Camera 3D`, `Projector 3D`, `Card 3D`, `Text 3D`, `Light 3D`, `Model 3D`
-and `Particle 3D`, the Translate and Rotate drawers have no **Link X/Y**.
-The Scale drawer — Size for Card 3D — carries a **Lock Scale** checkbox instead,
+On `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model`
+and `3D Particles`, the Translate and Rotate drawers have no **Link X/Y**.
+The Scale drawer — Size for 3D Card — carries a **Lock Scale** checkbox instead,
 also available in the 3D viewport toolbar. Locking it makes the scale slider and
 gizmo inert, while typed values remain editable.
 
-The 3D view offers **Textured** and **Lit** toggles. Cards, Text 3D objects
+The 3D view offers **Textured** and **Lit** toggles. Cards, 3D Text objects
 and models show their colour plate, while scene lights tint and attenuate
 surfaces; the wireframe is still drawn over the preview so editing handles stay
 readable. Final output is still rendered by `Scanline Render`.
@@ -769,15 +769,16 @@ above.
 
 #### `Model3D`
 
-- **Role:** Import a GLB, glTF, OBJ, FBX or Alembic model with a Material 3D override.
+- **Role:** Import a GLB, glTF, OBJ, FBX or Alembic model with a 3D Material override.
 - **Sockets:** `Material`
 - **Settings:** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Model › Visible`.
 
 #### `Material3D`
 
-- **Role:** Reusable PBR material for 3D objects.
+- **Role:** Reusable PBR material for 3D objects. It applies to the mesh imported by `Model3D`, not to `Card3D`, `Text3D` or `Particle3D`.
 - **Sockets:** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (top to bottom; `DISP` is the bottom socket)
 - **Settings:** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **UV:** images are sampled with the mesh's interpolated UVs (`TEXCOORD_0` for glTF, `vt` for OBJ, `LayerElementUV` for FBX or `uv` for Alembic). `COLOR` supplies the albedo RGBA, `METAL` and `ROUGH` use its luma, `A` uses its luma as a per-texel alpha cutoff and `DISP` is sampled at each vertex UV to move the mesh before projection. Filtering is nearest-texel with repeat wrapping; a mesh without UVs reads `(0, 0)` and returns one constant texel.
 
 #### `Text3D`
 

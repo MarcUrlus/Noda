@@ -57,7 +57,7 @@ pub struct Bend {
 }
 
 impl Bend {
-    /// A flat card. This is the default for every card, including Text 3D.
+    /// A flat card. This is the default for every card, including 3D Text.
     pub const OFF: Bend = Bend {
         angle: 0.0,
         axis: BendAxis::X,

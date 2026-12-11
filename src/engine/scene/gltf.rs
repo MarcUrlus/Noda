@@ -470,7 +470,7 @@ fn material_at(gltf: &Gltf, sources: &Sources, index: Option<usize>) -> PbrMater
         },
         base_color_texture: texture,
         // glTF packs metallic in B and roughness in G of one texture; the
-        // per-channel plates are a Material 3D feature, so imported models
+        // per-channel plates are a 3D Material feature, so imported models
         // keep their scalar factors here.
         metallic_texture: None,
         roughness_texture: None,

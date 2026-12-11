@@ -69,7 +69,7 @@ pub struct TextStyle {
     pub texture_h: usize,
 }
 
-/// Generate the premultiplied text plate for a compiled Text 3D object.
+/// Generate the premultiplied text plate for a compiled 3D Text object.
 pub fn text_image(style: &TextStyle) -> Image {
     crate::engine::text::render(
         style.texture_w,
@@ -136,7 +136,7 @@ pub struct CompiledCamera {
     pub camera: Camera,
 }
 
-/// A camera-like object that carries a plate through the same Scene 3D hub.
+/// A camera-like object that carries a plate through the same 3D Scene hub.
 /// It is not drawn as geometry: the renderer uses its lens to project the
 /// plate onto every object in the compiled scene.
 #[derive(Clone, Debug)]
@@ -261,7 +261,7 @@ pub struct CompiledLight {
     pub link_targets: Vec<String>,
 }
 
-/// Image sockets of a Material 3D. The compiler only records which node feeds
+/// Image sockets of a 3D Material. The compiler only records which node feeds
 /// each channel; resolving them needs the graph and the current frame, which
 /// only the renderer has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -288,7 +288,7 @@ impl MaterialSources {
         .flatten()
     }
 
-    /// Read the five sockets off a Material 3D node.
+    /// Read the five sockets off a 3D Material node.
     pub fn from_material(node: &Node) -> Self {
         let slot = |i: usize| node.inputs.get(i).copied().flatten();
         MaterialSources {
@@ -308,7 +308,7 @@ pub struct CompiledModel {
     pub name: String,
     pub model: Arc<Model>,
     pub world: Mat4,
-    /// PBR override wired into Model 3D's Material socket. `None` keeps the
+    /// PBR override wired into 3D Model's Material socket. `None` keeps the
     /// material embedded in the imported file.
     pub material: Option<PbrMaterial>,
     /// Images feeding that material's channels. Kept as node ids because only
@@ -361,7 +361,7 @@ pub struct ScenePlan {
 impl ScenePlan {
     /// The camera to render through, or `None` when the scene has none.
     ///
-    /// A camera connected to a Scene 3D hub's CAM socket wins; otherwise the
+    /// A camera connected to a 3D Scene hub's CAM socket wins; otherwise the
     /// first camera found in the scene is used, which is what makes dropping a
     /// camera anywhere in a 3D branch work without extra wiring.
     pub fn active_camera(&self, preferred: Option<NodeId>) -> Option<&CompiledCamera> {
@@ -490,7 +490,7 @@ fn text_style(n: &Node) -> Option<(TextStyle, f32, f32)> {
     ))
 }
 
-/// Local placement of a Text 3D layer. `offset` pushes an extrusion layer
+/// Local placement of a 3D Text layer. `offset` pushes an extrusion layer
 /// backwards along the text's own normal before the node's scale is applied.
 pub fn text_world(n: &Node, parent: Mat4, width: f32, height: f32, offset: f32) -> Mat4 {
     let translate = vec3_param(n, "translate");
@@ -509,8 +509,8 @@ pub fn text_world(n: &Node, parent: Mat4, width: f32, height: f32, offset: f32) 
     parent * placement * layer
 }
 
-/// Build the PBR description carried by a Material 3D node. The node is a data
-/// source, so it never appears in the walk's geometry list; the Model 3D arm
+/// Build the PBR description carried by a 3D Material node. The node is a data
+/// source, so it never appears in the walk's geometry list; the 3D Model arm
 /// calls this when its Material socket is wired.
 pub fn material_from_node(n: &Node) -> PbrMaterial {
     let base = n.c("base_color");
@@ -623,7 +623,7 @@ pub fn compile(g: &Graph, scene_root: Option<NodeId>, camera_root: Option<NodeId
     compile_with_aspect(g, scene_root, camera_root, None)
 }
 
-/// Compile with a project aspect ratio. Passing `Some(aspect)` makes Card 3D
+/// Compile with a project aspect ratio. Passing `Some(aspect)` makes 3D Card
 /// nodes with Project Ratio enabled use that ratio instead of their Width knob.
 pub fn compile_with_aspect(
     g: &Graph,
@@ -833,7 +833,7 @@ fn walk(
             });
         }
         NodeKind::Projector3D => {
-            // Like a Camera 3D, a Projector 3D is a lens carried by the scene.
+            // Like a 3D Camera, a 3D Projector is a lens carried by the scene.
             // Its IMG plate is resolved by the renderer at the current frame;
             // compiling only the lens keeps this pass independent of pixels.
             let mut camera = camera_from_node(n);
@@ -1137,7 +1137,7 @@ mod tests {
         let scene = add(&mut g, NodeKind::Scene3D, "Scene");
         set(&mut g, rig, "translate_x", 4.0);
         // The projector's own transform is authored in exactly the same
-        // Translate / Rotate / Scale knobs as Camera 3D.
+        // Translate / Rotate / Scale knobs as 3D Camera.
         set(&mut g, projector, "translate_x", 2.0);
         set(&mut g, projector, "translate_z", -3.0);
         set(&mut g, projector, "rotate_z", 15.0);
@@ -1240,7 +1240,7 @@ mod tests {
         assert_eq!(plan.cards[0].node, card);
     }
 
-    /// A Scene 3D is the explicit gather point: every Object socket is read,
+    /// A 3D Scene is the explicit gather point: every Object socket is read,
     /// and a camera connected into the hub is available to the render.
     #[test]
     fn scene_hub_gathers_planes_transforms_and_cameras() {

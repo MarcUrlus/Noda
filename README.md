@@ -80,8 +80,8 @@ plugins and Custools entries use the same tiles with fallback initials, so
 every branch of the shelf grows together. The choice is
 saved in `%APPDATA%\Noda\preferences.json`, so sizes can be compared without a
 new build. These tiles are project artwork and introduce no new third-party
-licence. The Camera Tracker 3D tool uses its own `CameraTracker3D.png` tile
-instead of reusing the plain Camera 3D artwork, and the Light 3D tile uses the
+licence. The 3D Camera Tracker tool uses its own `CameraTracker3D.png` tile
+instead of reusing the plain 3D Camera artwork, and the 3D Light tile uses the
 latest supplied `Light3D.png`.
 
 The Parameters header is responsive: below 620 px the node name/class and the
@@ -204,8 +204,8 @@ ship with Noda.
 | --- | --- |
 | Menus (top, full width) | File / Edit / Tools / Viewers / Render / Workspace / Help. |
 | Node View (left column) | Noodles, thumbnails for sources, drag nodes, drag on empty space to marquee-select several nodes (`Shift` adds; a click or an empty marquee clears the selection), `F` frames the selection (or all nodes), drag an output port toward a node to connect — the noodle magnetically snaps to the nearest compatible input within 28 px and turns green, `Ctrl`+click a noodle to insert a Null, drag an existing node onto a noodle to insert it between the two linked nodes, `Alt`+click an input port or a noodle to unlink, right-click a node for its menu, right-click empty canvas for the **Add Tool** menu — a narrow single scrollable column with a search field that always reopens at its full size, dim category headers and every tool listed beneath its panel, each row spanning the full popup width so the scroll bar stays at the right edge (captions capped at 17 letters, then `...`), placing the chosen tool where you pointed, wheel to zoom, middle-drag (or Space+drag) to pan. The two small icons beside **Graph** switch noodles between curved and straight; hit-testing follows the chosen shape. Click the **▸** button on a node's title bar to send it to the active Viewer; double-click the node body does the same, while double-clicking the node title opens an in-place name editor (Enter or focus loss commits, Escape cancels, duplicates gain a numeric suffix, and expression references are rewritten). Keys `1`-`9` show that numbered Viewer node, creating it from the current selection when the slot is empty. `Fit` frames the whole tree. Ports are colour-coded and rearranged for vertical flow: Foreground/A/Source on the left, Background/B on top, Mask/Matte on the right, Output at the bottom. |
-| Viewers (top right) | The Viewer shows the camera image; right-click inside the 3D view to choose **1 view**, **2 views** or **4 views**, with the four panes arranged like the Maya reference (`top -Y`, `persp`, `front -Z`, `side -X`). Selecting a `Scene 3D` node opens the 3D view and uses that hub as the scene root; activating the 3D tab when the project has no hub creates one automatically with a `Camera 3D` already attached to its CAM socket, and repeated activation reuses the existing pair. In Viewer mode a pane renders the viewed node. `A` shows alpha, `LUT` toggles the display transform, `Fit` / `1:1`, exposure (stops), gamma and the **View:** menu that picks the OpenColorIO display and view transform. Click the `Exp` or `Y` label to reset exposure to 0 EV or gamma to 1.0. While colour management is on, the `LUT` and gamma controls are disabled because the view transform owns the encoding. The Viewers menu selects the interaction proxy and the **GPU Preview (shader chain)** switch; the status bar appends `GPU` while a GPU frame is on screen. Wheel zooms, drag pans, and inspector parameter edits keep the current zoom/pan instead of refitting the image. The logical full frame format (for example `1920 × 1080`) is captioned just above the image's upper-right corner, outside the frame, even while a proxy is displayed. The status bar probes the pixel under the cursor and shows render progress. With a `Roto` node selected, the viewer shows shape controls and an editable mask overlay; with a `Ramp` selected it shows draggable start/end handles; with a tracker selected it shows a track-specific toolbar (add/remove, pixel pattern/search width × height, track backward/forward, clear, AutoKey) and numbered track points or planar corners that can be dragged in the image. |
-| Tools (bottom middle) | Nine categories (Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX) with the native operator set, now including Material 3D, plus installed OFX effects. Click a tile to add a node at the centre of the node view, or right-click empty canvas there to open the same set as one narrow, searchable, category-grouped column with full-width rows and captions capped at 17 letters and drop a tool where you point. All 85 mapped tool PNGs in `assets/` are wired to their native tools; the remaining Natron-style tools and OFX entries use the two-letter fallback until artwork is added. The OFX category has a name/identifier filter and collapsible Vendor / Type / Flat folders. |
+| Viewers (top right) | The Viewer shows the camera image; right-click inside the 3D view to choose **1 view**, **2 views** or **4 views**, with the four panes arranged like the Maya reference (`top -Y`, `persp`, `front -Z`, `side -X`). Selecting a `3D Scene` node opens the 3D view and uses that hub as the scene root; activating the 3D tab when the project has no hub creates one automatically with a `3D Camera` already attached to its CAM socket, and repeated activation reuses the existing pair. In Viewer mode a pane renders the viewed node. `A` shows alpha, `LUT` toggles the display transform, `Fit` / `1:1`, exposure (stops), gamma and the **View:** menu that picks the OpenColorIO display and view transform. Click the `Exp` or `Y` label to reset exposure to 0 EV or gamma to 1.0. While colour management is on, the `LUT` and gamma controls are disabled because the view transform owns the encoding. The Viewers menu selects the interaction proxy and the **GPU Preview (shader chain)** switch; the status bar appends `GPU` while a GPU frame is on screen. Wheel zooms, drag pans, and inspector parameter edits keep the current zoom/pan instead of refitting the image. The logical full frame format (for example `1920 × 1080`) is captioned just above the image's upper-right corner, outside the frame, even while a proxy is displayed. The status bar probes the pixel under the cursor and shows render progress. With a `Roto` node selected, the viewer shows shape controls and an editable mask overlay; with a `Ramp` selected it shows draggable start/end handles; with a tracker selected it shows a track-specific toolbar (add/remove, pixel pattern/search width × height, track backward/forward, clear, AutoKey) and numbered track points or planar corners that can be dragged in the image. |
+| Tools (bottom middle) | Nine categories (Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX) with the native operator set, now including 3D Material, plus installed OFX effects. Click a tile to add a node at the centre of the node view, or right-click empty canvas there to open the same set as one narrow, searchable, category-grouped column with full-width rows and captions capped at 17 letters and drop a tool where you point. All 85 mapped tool PNGs in `assets/` are wired to their native tools; the remaining Natron-style tools and OFX entries use the two-letter fallback until artwork is added. The OFX category has a name/identifier filter and collapsible Vendor / Type / Flat folders. |
 | Parameters (bottom right) | Inspector generated from the selected node's typed parameters: **Controls** come first, followed by node-specific sections, then **Mask**, with **Inputs** last. Thin, long sliders sit beside each numeric field with a five-stop graduation strip underneath, alongside four-decimal drag values, colour pickers and combo boxes. Every image node also has a **Strength** control; shader-backed color/layer nodes add **Accelerate Preview** under **Performance**. Tracker nodes add Track Backward / Forward / Both buttons. The `Script`, `Project` and `Info` tabs live here too. |
 | Timeline + status bar (bottom, full width) | From the window edge upward: a slim empty margin, the status line ("Noda — a nodal float compositor in Rust…", pixel probe and render info), then the playback transport, current frame, frame ruler and render progress. The `F` / `TC` toggle swaps the current-frame field and ruler between absolute frames and SMPTE timecode; in `TC` mode the field is editable (`00:01:02:12`). The timeline shows a read-only summary of resolution/FPS/range; press `B` with no node selected to edit them in Project Settings. A green start marker and a red end marker on the ruler can be dragged to set an in/out sub-range inside the project range: playback loops in that range, `|<` and `>|` jump to its ends, `F` while over the timeline zooms the ruler to it, and **Reset** restores the full range. Thin orange vertical bars on the ruler summarise every key frame of the selected node(s); keys shared by several parameters collapse into one bar, distinct from the Dope Sheet's key tiles. |
 | Node View tabs | **Graph**, **Dope Sheet** and **Curve Editor** share the node panel; animation editors are no longer always visible. Both animation editors have a scrollable **NODES** column on the left listing every node, including FileIn/FileOut — click one to select it and show its channels; animated nodes carry a blue dot. The Dope Sheet adds a draggable blue in/out bar per node; the Curve Editor uses a Fusion-style channel tree and gridded plot. Filter channels by X/Y/Z or R/G/B/A, double-click a track or press `K` to add keys, drag keys, right-click for interpolation, drag Bezier handles, and use the **Time scale** tool to retime keys around the current frame. `A` toggles between Graph and the last animation editor. |
@@ -309,7 +309,7 @@ src/
   app.rs           panels, menus, actions, undo/redo history, playback, render queue, save/open
   script.rs        native expression parser, Python/PyO3 bridge, console UI
   model/
-    node.rs        NodeKind (88 node kinds including OFX, Scene 3D, Light 3D, Projector 3D, Model 3D, Material 3D, Text 3D, Particle 3D, Normalize and Backdrop), categories, typed inputs/defaults
+    node.rs        NodeKind (88 node kinds including OFX, 3D Scene, 3D Light, 3D Projector, 3D Model, 3D Material, 3D Text, 3D Particles, Normalize and Backdrop), categories, typed inputs/defaults
     param.rs       Value/Param/Control model, key storage and edits
     anim.rs        Interp/Keyframe data model and frame evaluation
     time.rs        frame ↔ SMPTE formatting, parsing and Text template tokens
@@ -338,7 +338,7 @@ src/
   ui/
     theme.rs       palette, egui style and embedded UI font
     viewer.rs      viewer, checkerboard, zoom/pan, pixel probe, mask and ramp overlay editing
-    viewport3d.rs  dedicated 3D viewport: orbit camera, look-through, grid, card picking, textured cards with wire overlay, Projector 3D plate preview, translate/rotate/scale gizmos in Local or Global space
+    viewport3d.rs  dedicated 3D viewport: orbit camera, look-through, grid, card picking, textured cards with wire overlay, 3D Projector plate preview, translate/rotate/scale gizmos in Local or Global space
     graphview.rs   node canvas, curved/straight noodles, coloured ports, magnetic input/output snapping, reverse mask-dot dragging, multi-node drag, Backdrop frames, foldable source thumbnails, Ctrl-click Null insertion, drop-on-noodle node insertion, shake-to-disconnect gesture, Alt-click unlink, context menu
     grouping.rs    closed Backdrop groups: G_ tiles, open/close arrow, frozen membership, boundary ports
     params.rs      auto-generated inspector with 8-decimal fields and graduated inline sliders
@@ -663,7 +663,7 @@ src/
   follow a planar-tracked surface. Comp-node layers and true tablet-pressure
   input are still outside the native implementation.
 
-  The Roto inspector now uses the same foldable **drawers** as Camera 3D:
+  The Roto inspector now uses the same foldable **drawers** as 3D Camera:
   **Items**, **Planar Track**, the paint-tool section, **Active Item**,
   **Transform** and **Output & Motion Blur** each have a triangle and a faint
   title, keep their open/closed state per node, and explain themselves in a
@@ -802,7 +802,7 @@ src/
     A sheet with two tiles or more is **built incrementally when it feeds the
     Viewer directly**: one tile is rendered per frame, so the sheet fills in
     cell by cell while the viewer shows a `CONTACT SHEET Building` card with a
-    `done/total` bar, the same card used for the Camera 3D solve. Sources land
+    `done/total` bar, the same card used for the 3D Camera solve. Sources land
     in the renderer cache as they arrive, so the final cached render is cheap.
     Any graph edit, frame change or format change restarts the build; a sheet
     sitting under another operator uses the normal synchronous render.
@@ -1198,7 +1198,7 @@ src/
   error, match strength, held frames and stop events produce a per-track
   **confidence** in `[0, 1]`. The score appears in each `trackN` hover label and
   in the selected-track readout, and is written into the existing point keys
-  without adding a curve-editor channel. A downstream **Camera Tracker 3D**
+  without adding a curve-editor channel. A downstream **3D Camera Tracker**
   uses that confidence as the weight of the corresponding 2D observation, so
   weak tracks can still contribute but cannot dominate a camera solve; hand-made
   tracks keep neutral weight `1.0`. The behaviour is specified clean-room in
@@ -1355,9 +1355,9 @@ intrinsic size — including when the source is larger than the default FHD
 project — whether you view the node directly or through downstream `Viewer`,
 `Null`, `Transform` or `Merge` nodes. Only nodes that actually generate
 project-format pixels (such as Background or Reformat) follow the project
-format. A still wired into the `IMG` socket of a `Camera 3D` or `Projector 3D`
+format. A still wired into the `IMG` socket of a `3D Camera` or `3D Projector`
 is a viewing plate, not the composited image: the search for the intrinsic size
-stops at the camera, so a `Scene 3D` behind a camera reports the project format
+stops at the camera, so a `3D Scene` behind a camera reports the project format
 even when the camera carries an 864 × 648 background. During a proxy preview the
 decoded frame is downscaled for display like
 every other node — on cache hits as well as first decode — and the cached
@@ -1682,8 +1682,8 @@ node-wide checkbox in the grey **Controls** row instead. Both float and
 integer axes are supported. When enabled, dragging either axis moves both axes
 by the same amount, clamped to the parameter range; keyed and expression-driven
 axes are re-keyed accordingly. Unchecking it restores independent axis editing.
-The placed 3D objects — Camera 3D, Projector 3D, Card 3D, Text 3D, Light 3D,
-Model 3D and Particle 3D — are the exception: their Translate and Rotate drawers
+The placed 3D objects — 3D Camera, 3D Projector, 3D Card, 3D Text, 3D Light,
+3D Model and 3D Particles — are the exception: their Translate and Rotate drawers
 have no Link X/Y. Their Scale/Size drawer carries a **Lock Scale** checkbox
 instead, also available in the 3D viewport toolbar. The lock makes the scale
 slider and gizmo inert while leaving typed values editable.
@@ -2211,7 +2211,7 @@ composition.
 The design decision behind it is that **a scene is a reading of the graph**,
 not a second document. There is no separate world, no second undo stack and no
 extra save format. `ScanlineRender` has exactly one input, **Scene**, which
-always points at a `Scene 3D` hub. That hub owns the camera on its **CAM** slot
+always points at a `3D Scene` hub. That hub owns the camera on its **CAM** slot
 and gathers the objects; the compiler walks upstream from the hub, carrying a
 transform stack the way Nuke's `Axis` does, collects the cards and cameras it
 finds, and rasterises them. A camera can be placed under a `Transform 3D` on
@@ -2228,19 +2228,19 @@ All eleven live in the **3D** shelf category.
 
 | Node | Inputs | Purpose |
 | --- | --- | --- |
-| **Camera 3D** (`Camera3D`, aliases `camera`, `cam`) | **IMG** (optional backdrop) | Placed camera with a lens and clipping range. |
-| **Projector 3D** (`Projector3D`, aliases `projector3d`, `projector`, `project`) | **IMG** | Camera-like projector that lays a 2D plate onto every object in the scene. |
-| **Light 3D** (`Light3D`, aliases `light`, `pointlight`, `directlight`) | none | Point, direct, ambient, rectangular area or spot light with CPU/GPU shadows and light linking. |
-| **Card 3D** (`Card3D`, aliases `card`, `plane3d`) | **IMG** | Textured, subdivided plane object with Blender-style Bend. |
-| **Scene 3D** (`Scene3D`, aliases `scene`, `merge3d`) | **CAM**, **Object 1…N** | Gathers planes, transforms, cameras and lights into one scene. |
+| **3D Camera** (`Camera3D`, aliases `camera`, `cam`) | **IMG** (optional backdrop) | Placed camera with a lens and clipping range. |
+| **3D Projector** (`Projector3D`, aliases `projector3d`, `projector`, `project`) | **IMG** | Camera-like projector that lays a 2D plate onto every object in the scene. |
+| **3D Light** (`Light3D`, aliases `light`, `pointlight`, `directlight`) | none | Point, direct, ambient, rectangular area or spot light with CPU/GPU shadows and light linking. |
+| **3D Card** (`Card3D`, aliases `card`, `plane3d`) | **IMG** | Textured, subdivided plane object with Blender-style Bend. |
+| **3D Scene** (`Scene3D`, aliases `scene`, `merge3d`) | **CAM**, **Object 1…N** | Gathers planes, transforms, cameras and lights into one scene. |
 | **Transform 3D** (`Transform3D`, aliases `axis`, `transform3`) | **Input** | Parent transform applied to the geometry inside it. |
-| **Model 3D** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
-| **Material 3D** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
-| **Text 3D** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable 3D text object with size, spacing and extrusion; fonts come from every installed face. Open work item alongside Particle 3D. |
-| **Particle 3D** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
-| **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a Scene 3D through the hub's CAM camera. |
+| **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
+| **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
+| **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable 3D text object with size, spacing and extrusion; fonts come from every installed face. Open work item alongside 3D Particles. |
+| **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
+| **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a 3D Scene through the hub's CAM camera. |
 
-**Camera 3D** carries **Translate X/Y/Z**, **Rotate X/Y/Z**, a uniform **Scale**,
+**3D Camera** carries **Translate X/Y/Z**, **Rotate X/Y/Z**, a uniform **Scale**,
 **Focal Length (mm)**, **Film Back (mm)**, **Projection**
 (`Perspective` / `Orthographic`), **Ortho Height**, **Near Clip** and **Far
 Clip**. The lens is modelled the way a real camera is: the horizontal field of
@@ -2259,10 +2259,10 @@ any distance, which is what makes an orthographic view useful for lining up a
 2D-style card stack. Switching the projection therefore does not leave the view
 at an arbitrary zoom.
 
-**Projector 3D** is the Fusion/Nuke-style camera projector. It carries the same
+**3D Projector** is the Fusion/Nuke-style camera projector. It carries the same
 translate, rotate, scale, lens, clipping and projection knobs as a camera, plus
 **Enabled** and **Opacity**, and takes its plate through an **IMG** socket. Add
-it to a `Scene 3D` hub like any other object; the compiler resolves the plate
+it to a `3D Scene` hub like any other object; the compiler resolves the plate
 from the graph and the renderer projects each receiver's world position through
 the projector lens into plate UVs. The plate is composited over the surface with
 premultiplied source-over blending, so **Opacity** controls how much of the
@@ -2274,7 +2274,7 @@ in the viewport, and a warning is logged when more than one is enabled. A
 projector without a readable IMG plate contributes nothing and reports a
 renderer note. `Comps/3D Projector.noda` is the reference comp.
 
-A **Card 3D** is the scene's **plane object**: a textured quad carrying a
+A **3D Card** is the scene's **plane object**: a textured quad carrying a
 picture into 3D space, like an image plane in Fusion. It carries **Translate
 X/Y/Z**, **Rotate X/Y/Z**, **Width** and **Height** in world units, **Project
 Ratio**, **Subdivisions X/Y**, **Opacity** and **Double Sided**. With **Project
@@ -2289,14 +2289,14 @@ derived from the card's size along the bent axis, so a wider card bends over a
 wider arc. Zero angle keeps the flat, single-quad path; a non-zero angle makes
 the renderer, viewport wireframe and picking all use the deformed mesh. The
 **IMG** input is an **image**: connect a
-`Background`, `File In` or any 2D image node there. A `Material 3D` belongs to
-`Model 3D`'s **Material** socket and evaluates to a blank image if wired into
+`Background`, `File In` or any 2D image node there. A `3D Material` belongs to
+`3D Model`'s **Material** socket and evaluates to a blank image if wired into
 a card's IMG socket. The texture is sampled with the origin at the bottom-left, so
 an image's top row lands at the top of the card. Cards are single-sided by default and are culled when seen from behind;
 **Double Sided** renders both faces with the texture mirrored on the back, the
 same way a Nuke card behaves.
 
-**Text 3D** is the Blender-inspired text object. **Text** holds the editable
+**3D Text** is the Blender-inspired text object. **Text** holds the editable
 body (newlines make multiple lines), and **Font** accepts the same installed-face
 selector string as the 2D Text node; an empty selector uses the bundled
 Eurofurence face. **Size** is in world units, while **Resolution (px/unit)** sets
@@ -2308,11 +2308,11 @@ rig scales it. **Character Spacing**, **Line Spacing**, **Align**
 and **Bevel** brightens the outermost copy to soften the edge. The plane's width
 and height are derived from the text canvas and its resolution, so the object is
 already framed around the glyphs. It carries the same **Translate/Rotate/Scale**
-knobs as `Model 3D`, and its gizmo writes those knobs rather than Width/Height.
+knobs as `3D Model`, and its gizmo writes those knobs rather than Width/Height.
 Selection, wireframe display and the universal Mask/Strength rule do not apply
 to it: it is a scene object, not an image operator.
 
-**Particle 3D** is a deterministic CPU emitter. Effect Craft's simulation
+**3D Particles** is a deterministic CPU emitter. Effect Craft's simulation
 behaviour was studied — a fixed 60 Hz step, seeded per-particle randomness, an
 ellipsoidal producer, continuous birth rate, gravity with exponential resistance
 and small sprite shapes — and reimplemented clean-room in
@@ -2331,10 +2331,10 @@ every particle. **Max Particles** bounds the buffer.
 The emitter inherits parent transforms from `Transform 3D` nodes above it and
 has the same Translate/Scale knobs and gizmo as other scene objects.
 
-**Scene 3D** is the explicit gather node, modelled on Fusion's 3D merge. Its
+**3D Scene** is the explicit gather node, modelled on Fusion's 3D merge. Its
 **CAM** socket is slot 0 and holds the camera used by the render; the
 **Object 1…N** sockets collect plane objects, `Transform 3D` branches, lights
-and other `Scene 3D` hubs, so one node says what belongs to the shot. Objects
+and other `3D Scene` hubs, so one node says what belongs to the shot. Objects
 are deliberately untyped: the compiler classifies each one by its node kind,
 which is safer than a special lamp socket type — no socket-type conversion can
 break an existing comp, and a light can still sit under a `Transform 3D`. The
@@ -2356,7 +2356,7 @@ scale gizmos: three arrows, three rings, a centre box for uniform scale and
 three per-axis scale boxes on the arrows. The X axis is pure red, Y pure green
 and Z pure blue, both on the gizmo and on the grid.
 
-**Light 3D** is a scene element rather than an image operator. Its **Type**
+**3D Light** is a scene element rather than an image operator. Its **Type**
 selects `Point`, `Direct`, `Ambient`, `Area` or `Spot`; each type has a matching
 icon in `3DIcons/` that the viewport draws at the light's position. It carries
 **Colour**, **Intensity** and **Range**, plus the usual translate, rotate and
@@ -2399,12 +2399,12 @@ everything except them. **Linked Objects** accepts comma- or semicolon-separated
 node names or numeric node ids, for example `Hero Cube, 21`.
 
 Lights are compiled alongside cards and cameras and are only consumed by the
-PBR mesh path in the final image; plane cards, Text 3D and Particle 3D remain
+PBR mesh path in the final image; plane cards, 3D Text and 3D Particles remain
 unlit there so existing comps render exactly as before. The editing viewport
 separately uses their colour and falloff as a `Lit` preview for textured and
 filled objects; it does not change `Scanline Render` output.
 
-**Model 3D** loads a model from the path in its inspector (the `…` button opens
+**3D Model** loads a model from the path in its inspector (the `…` button opens
 a file dialog). Its translate, rotate and non-uniform scale knobs place the
 model, and **Visible** removes it from the scene without disconnecting it.
 
@@ -2416,7 +2416,7 @@ Five formats are read, chosen by extension by `scene/import.rs`:
 | `.gltf` | same, plus external `.bin` buffers and sibling image files | same | yes |
 | `.obj` | `v`/`vt`/`vn`/`f`, one part per `o`/`g`/`usemtl` run | `.mtl`: `Kd`, `Ke`, `Ns`, `d`/`Tr`, `map_Kd` | no |
 | `.fbx` | `Geometry` polygons, per-polygon material split, layer normals and UVs | `DiffuseColor`, `EmissiveColor`, `ShininessExponent`, `TransparencyFactor` | yes |
-| `.abc` | `AbcGeom_PolyMesh_v1` faces fanned to triangles, normals rebuilt when the file has none | none (the file has no material schema); use a Material 3D override | yes |
+| `.abc` | `AbcGeom_PolyMesh_v1` faces fanned to triangles, normals rebuilt when the file has none | none (the file has no material schema); use a 3D Material override | yes |
 
 Everything outside that table is out of scope on purpose: skinning, morphing,
 Draco, KTX2, sparse accessors, NURBS geometry, Alembic points/curves/cameras and
@@ -2462,11 +2462,11 @@ regenerated by `tools/make_3d_samples.py`; it has no third-party asset or
 licence attached. The icon meshes in `3DIcons/` are Blender OBJ exports and
 double as the OBJ loader's reference file.
 
-Its **Material** socket accepts a `Material 3D`: when wired, that node overrides
+Its **Material** socket accepts a `3D Material`: when wired, that node overrides
 the material embedded in the imported file, so one mesh can be re-shaded
 without editing the asset.
 
-**Material 3D** is a reusable data node with a **Material Type** control
+**3D Material** is a reusable data node with a **Material Type** control
 (`PBR`, `Unlit`, `Emission`) so other material families can be added later. Its
 PBR controls are **Base Colour**, **Metallic**, **Roughness**, **Alpha Cutoff**,
 **Emissive** and **Double Sided**. `Comps/3D Material.noda` wires a blue PBR
@@ -2491,6 +2491,17 @@ per-texel alpha threshold, so wiring one can add a cut-out to a material that
 had no cutoff. Disconnecting the socket gives the control back, with its value
 untouched. The 3D viewport preloads the same plates and tints the model with the
 average of the COLOR plate, so its preview does not turn white.
+
+3D Material is evaluated on the mesh carried by **3D Model**, not on 3D Cards,
+3D Text or 3D Particles. The renderer samples each connected plate with the
+mesh's interpolated UV: the importers read the first UV set — glTF
+`TEXCOORD_0`, OBJ `vt`, FBX `LayerElementUV` or Alembic `uv` — and the raster
+interpolates those UVs perspective-correctly before sampling. COLOR supplies
+the texel RGBA, METAL and ROUGH use its luma, A uses its luma as the per-texel
+alpha cutoff, and DISP is sampled at each vertex UV to move the mesh before
+projection. Sampling is nearest-texel with repeat wrapping; there is no UV
+transform, tiling control or alternate UV-set selector yet. A mesh without UVs
+falls back to `(0, 0)`, so a plate reads as one constant texel.
 
 The **DISP** socket starts the displacement prototype. Connect a black
 or white image — a `Background`, `File In`, `Noise`, or any other 2D image source
@@ -2538,7 +2549,7 @@ rest of the graph consumes.
 The GPU backend runs transforms, depth testing, premultiplied blending, card
 texturing (including Bend), imported GLB triangles, the same Cook-Torrance BRDF,
 point/direct/ambient/area/spot lights, light-linking masks and the first enabled
-Projector 3D plate. It also reproduces
+3D Projector plate. It also reproduces
 the CPU ray shadows: world-space GLB triangles are uploaded as a WGSL storage
 buffer, each light carries cast/softness/bias/node-id in its uniform block, and
 the shader uses the same four deterministic hashed taps so soft shadows keep a
@@ -2566,7 +2577,7 @@ checker plate projected across the two card objects.
 
 `engine/scene/compile.rs` walks upstream from **Scene** with a transform stack
 and a visited set, so a shared card is counted once and a cycle terminates
-instead of recursing forever (depth is also capped at 512). A `Scene 3D` hub is
+instead of recursing forever (depth is also capped at 512). A `3D Scene` hub is
 transparent to that walk except that it fans out to all of its Object sockets
 and can reset the inherited transform. It finds plane objects, lights and
 models through ordinary 2D nodes — a card behind a `Grade`, `Null`, `Merge` or a
@@ -2617,9 +2628,9 @@ first camera in the scene when none is selected; with no camera at all it falls
 back to orbit and keeps the editing grid. Two panes default to `top -Y` and
 `persp`; four follow the supplied Maya reference — `top -Y` top-left, `persp`
 top-right, `front -Z` bottom-left and `side -X` bottom-right. Building a solve
-validation scene selects the solved `Camera 3D` and sets the first pane to
+validation scene selects the solved `3D Camera` and sets the first pane to
 `cam`, so the result can be checked from the solved camera immediately. Image panes share
-the active Viewer's display settings and overlay tools. **Selecting a `Scene 3D`
+the active Viewer's display settings and overlay tools. **Selecting a `3D Scene`
 node switches the first pane to 3D and uses that hub as the scene root**; the
 `Scanline Render` node remains the image producer shown in the Viewer.
 
@@ -2633,17 +2644,17 @@ with one division per unit and 21 boundary lines on each axis: `persp` and
 the same floor instead of resizing it, and the world origin is always one of
 the grid lines. All 3D objects
 are drawn in **wireframe** by default. The **Textured** checkbox is on by
-default: `Card 3D`, `Text 3D` and `Model 3D` show their colour plates underneath
+default: `3D Card`, `3D Text` and `3D Model` show their colour plates underneath
 the same wireframe, so the grid and selection handles stay editable on top of
 the picture. Other objects remain wireframe-only unless the general **Fill**
 checkbox is enabled. The neighbouring **Lit** checkbox applies the scene's
-`Light 3D` colour, direction and falloff to those textured and filled previews;
+`3D Light` colour, direction and falloff to those textured and filled previews;
 shadows are omitted because this is a placement preview, not the final render.
 Card textures are capped at 512 px in the viewport so a 4K plate does not stall
 interaction; the render still samples the full-resolution image.
 
 The **Projection** checkbox is on by default. When the scene has an enabled
-`Projector 3D` with a readable **IMG** plate, the viewport samples that plate
+`3D Projector` with a readable **IMG** plate, the viewport samples that plate
 onto every card in card UV space and draws it over the card's own plate, using
 the same lens, aspect, clip range and opacity as `Scanline Render`. This is a
 placement preview of what the card receives, not a second renderer: the final
@@ -2663,12 +2674,12 @@ quads are exported as paired triangles; the viewport joins coplanar adjacent
 pairs back into a single four-edge outline, so the exported diagonal is not
 drawn as if it were model geometry. Imported GLB models use the same quad-aware
 wireframe, while non-planar triangle pairs keep their original edges.
-`Camera 3D` itself uses the compact 150×34 node body shared with `Transform 3D`
-and `Card 3D`, not the tall 150×96 File In thumbnail box. It remains classified
+`3D Camera` itself uses the compact 150×34 node body shared with `Transform 3D`
+and `3D Card`, not the tall 150×96 File In thumbnail box. It remains classified
 as a source for rendering, but `NodeKind::shows_source_thumbnail()` keeps the
 graph presentation and thumbnail generation on the scene-node path.
 
-When a `Scene 3D` is selected, clicking a card, model, camera/light icon or
+When a `3D Scene` is selected, clicking a card, model, camera/light icon or
 transform marker inside that scene selects the corresponding node without
 losing the pinned scene root, and its gizmo appears in that same frame. Cards,
 cameras, lights and models each show three translation arrows, three rotation
@@ -2710,7 +2721,7 @@ normal speed, for final alignment. The same modifier slows the 3D transform
 sliders. Position, rotation and scale sliders now use a fixed units-per-pixel
 travel instead of stretching a ±10000 range across the inspector width, so a
 pixel is a predictable small change; type in the numeric field for a large
-jump. `Camera 3D` and `Projector 3D` both expose **Translate**, **Rotate** and
+jump. `3D Camera` and `3D Projector` both expose **Translate**, **Rotate** and
 **Scale** groups, and the projector writes the same compiled lens transform a
 camera does.
 
@@ -2742,8 +2753,8 @@ instead of the whole graph. Node drags, gizmo edits, timeline scrubbing and
 slider drags therefore stay responsive even with 8K plates in the comp.
 
 **Every 3D parameter uses the normal animation workflow.** The inspector gives
-`Camera 3D`, `Light 3D`, `Card 3D`, `Text 3D`, `Particle 3D`, `Model 3D`,
-`Material 3D`, `Transform 3D` and `Scene 3D` the same key square, **Key All**,
+`3D Camera`, `3D Light`, `3D Card`, `3D Text`, `3D Particles`, `3D Model`,
+`3D Material`, `Transform 3D` and `3D Scene` the same key square, **Key All**,
 **Clear Keys**, **AutoKey**, expression menu and dope-sheet/curve-editor
 channels as a 2D node. The scene compiler and the viewport both read a snapshot
 with keys and expressions evaluated at the current frame, so an animated camera
@@ -2751,7 +2762,7 @@ or rig is visible in the 3D pane and produces the same moving picture in
 `Scanline Render`. Gizmo drags also honour **AutoKey**: moving a handle writes a
 key at the playhead on the knob it edits, just as a 2D viewer handle does. The
 toolbar shows the current AutoKey state so this is never a hidden behaviour.
-A `Particle 3D` emitter is marked by a generated wireframe **sphere** icon; its
+A `3D Particles` emitter is marked by a generated wireframe **sphere** icon; its
 live particles are drawn as small squares, filled with the IMG plate when one is
 connected.
 
@@ -2762,15 +2773,15 @@ images in premultiplied linear light. It is off by default, so existing comps
 and the deterministic self-test are unchanged.
 
 `Comps/3D Cards.noda` is the reference comp: two Background-fed cards under a
-`Transform 3D`, one of them rotated in Y, gathered by a **Scene 3D** hub whose
+`Transform 3D`, one of them rotated in Y, gathered by a **3D Scene** hub whose
 CAM socket holds a 42 mm camera, then rendered through a `Scanline Render` with
 3×3 anti-aliasing. `Comps/3D Scene.noda` is the same shot without the 2D Merge:
 both plane branches go straight into the hub.
 `Comps/3D Lighting.noda` adds a point and a direct light to that hub to check
 the icon meshes in the viewport, `Comps/3D Model.noda` renders the generated
 brass cube with a point and an ambient light through the PBR path, and
-`Comps/3D Material.noda` overrides that GLB material with a blue `Material 3D`.
-`Comps/3D Projector.noda` adds a checkerboard plate and a `Projector 3D` to the
+`Comps/3D Material.noda` overrides that GLB material with a blue `3D Material`.
+`Comps/3D Projector.noda` adds a checkerboard plate and a `3D Projector` to the
 card scene, so the viewer shows the projected pattern over the cards while the
 unlit back card remains visible outside the projector frustum.
 
@@ -2856,7 +2867,7 @@ next is built:
    regressions cover these cases, including an end-to-end solve of a
    synthetic camera move from tracker keys.
 3. **Solve node (done).** `engine::tracking3d_solve` implements the
-   `Camera Tracker 3D` node. Its Tracks socket accepts one or more upstream
+   `3D Camera Tracker` node. Its Tracks socket accepts one or more upstream
    `Tracking2D` nodes, even through routing nodes, and its CAM socket accepts
    the target `Camera3D`. The node's controls choose the project range or a
    custom range, the RANSAC inlier threshold, sample count, refinement passes
@@ -2883,7 +2894,7 @@ rays and refinement all use each track's 2D confidence weight. `Survey Points`
 is a JSON table of project-frame measurements; six or more points per frame
 anchor the reconstruction in metric space and switch the inspector badge from
 `ARBITRARY SCALE` to `METRIC · survey anchored`. Malformed or out-of-range
-survey tables are rejected before any camera key is written. `Camera 3D`
+survey tables are rejected before any camera key is written. `3D Camera`
 exposes `k1/k2/k3`, `p1/p2` and principal point: observations and surveys are
 undistorted before solving, and the overlay is redistorted for display. A
 zero-coefficient lens remains an exact pinhole identity.
@@ -2922,7 +2933,7 @@ relative to each other.
 
 ### Unified Camera Tracker UX
 
-`Camera Tracker 3D` is now the single node for the whole matchmove workflow;
+`3D Camera Tracker` is now the single node for the whole matchmove workflow;
 a separate `Tracking 2D` still loads and solves in existing projects, but it
 is no longer required for a new camera solve. The inspector keeps four
 remembered tabs, one per node, in this order:
@@ -3034,7 +3045,7 @@ count and the source tracker/point for each cloud point. Points are cleared
 when another project is opened.
 
 **Build Validation Scene** turns a finished solve into a checkable 3D branch in
-one click: a new `Scene 3D` takes the solved `Camera 3D` in CAM, a bundled
+one click: a new `3D Scene` takes the solved `3D Camera` in CAM, a bundled
 reference cube sits at the centroid of the solved cloud (scaled to its spread),
 and a `Scanline Render` is ready to send to a Viewer. The builder is idempotent
 from the artist's point of view — it reports a clear error until the tracker has
@@ -3287,7 +3298,7 @@ clean release build, self-test, crash-test and a headless render of
 ## Maximal UI optimisation: bounded Roto and Viewer-scoped invalidation
 
 The second UX wave targeted `MHC_V01.noda`, a 4K comp with 14 Bezier Roto
-shapes and an unconnected 3D branch. Moving a Card 3D still rebuilt the 2D
+shapes and an unconnected 3D branch. Moving a 3D Card still rebuilt the 2D
 Viewer, and every Roto edit rasterised all 14 shapes over the entire frame.
 
 `Viewport3D::is_interacting()` now joins the 2D graph in the continuous
@@ -3524,7 +3535,7 @@ acceptable, above it is poor.
 
 ## Camera Tracker inspector: layout and legibility
 
-The explanatory text in the Camera Tracker 3D panel was set at 9 pt, which was
+The explanatory text in the 3D Camera Tracker panel was set at 9 pt, which was
 unreadable at the inspector's default scale. It went to 18 pt, which then read
 as oversized and pushed the paragraphs over the whole panel, so it settled at
 **13 pt** (`CAM_TRACKER_TEXT`) with headings at 14 pt — above the app's 11.5 pt
@@ -3581,9 +3592,9 @@ limited to its useful band; the numeric field accepts and keeps any authored
 value. A headless inspector test types `2.0`, repaints three times and checks
 that the parameter is still `2.0`.
 
-## Camera 3D backdrop and FBX import
+## 3D Camera backdrop and FBX import
 
-Camera 3D can now carry two authoring aids that stay inside the node instead
+3D Camera can now carry two authoring aids that stay inside the node instead
 of becoming scene objects.
 
 **Backdrop.** `Show Background`, `Background Image`, `Background Opacity` and
@@ -3595,7 +3606,7 @@ before the grid and every scene object, and it is never added to the compiled
 scene: it cannot be picked, moved with a gizmo, or rendered by Scanline Render.
 A failed decode is cached so a missing file does not retry on every repaint.
 
-Camera 3D also has an **IMG** socket. Wire any comp branch into it to use that
+3D Camera also has an **IMG** socket. Wire any comp branch into it to use that
 node's current frame as a live backdrop instead of the still from Parameters;
 the plate is rendered at the same proxy scale as the Viewer and animated nodes
 follow the playhead. While IMG is connected, `Show Background` and
@@ -3605,7 +3616,7 @@ and `Plate Distance` still apply in both modes. The connected plate is as much
 a viewing aid as the still: it is not part of the compiled scene and cannot be
 rendered by Scanline Render.
 
-**FBX import.** `Import FBX…` sits just under the Camera 3D header. It reads
+**FBX import.** `Import FBX…` sits just under the 3D Camera header. It reads
 both ASCII and binary FBX 7.x files with a dependency-free
 reader, selects the first animated camera (or the first camera if none is
 animated), and replaces the camera node's transform, focal-length and film-back
@@ -3621,9 +3632,9 @@ animation are ignored. Z-up files are converted with `(x, y, z) → (x, z, -y)`,
 and Euler rotation components are mapped directly rather than rebuilt from a
 DCC's full rotation stack.
 
-## Scene 3D node graph tile
+## 3D Scene node graph tile
 
-The `Scene 3D` hub now grows with its socket list in the node graph. It uses
+The `3D Scene` hub now grows with its socket list in the node graph. It uses
 one 20 px row per object socket plus the CAM row, so a fresh two-object hub is
 150×60 and a five-object hub is 150×120 — the tall tile from the supplied
 reference, with the left-edge object dots evenly spaced and a title strip that
@@ -3633,7 +3644,7 @@ This is graph presentation only: scene compilation and rendering are unchanged.
 
 ## Parameter drawers
 
-The Camera 3D Parameters panel follows the target artist layout: **Import
+The 3D Camera Parameters panel follows the target artist layout: **Import
 FBX…** sits directly below the header, **Translate**, **Rotate** and **Scale**
 stay open, and **Lens**, **Distortion** and **Backdrop** start folded. Click a
 group title or its triangle to expand or collapse it; the state is remembered
@@ -3667,16 +3678,16 @@ their header row, so linking a move never drags the scale with it. Nodes whose
 linkable pair sits outside any group, such as Corner Pin's four corners, keep a
 single node-wide toggle in the **Controls** row.
 
-## Temporary Camera Tracker 3D distribution gate
+## Temporary 3D Camera Tracker distribution gate
 
-This build intentionally disables **Camera Tracker 3D** while that solver is
+This build intentionally disables **3D Camera Tracker** while that solver is
 being fixed. It is no longer offered in the shelf, the Add Tool menu or the
 node creation menu, and the script console refuses `CameraTracker3D(...)`.
 Auto Track, Solve, validation-scene and solve-export actions also refuse to run
 on a tracker left in an older project, with a clear status message.
 
-Every other tool stays active, including **Camera 3D**, FBX import, backdrop
-plates, Scene 3D, cards, lights, models, projectors and Scanline Render. The
+Every other tool stays active, including **3D Camera**, FBX import, backdrop
+plates, 3D Scene, cards, lights, models, projectors and Scanline Render. The
 tracker definition stays in the model so saved projects still load. A
 development build can restore the solver by flipping
 `CAMERA_TRACKER_3D_ENABLED` in `src/model/node.rs` back to `true`.

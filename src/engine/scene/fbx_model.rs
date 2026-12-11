@@ -1,7 +1,7 @@
 //! FBX mesh, material and transform-animation import.
 //!
 //! [`crate::engine::fbx`] decodes the container (binary 7.x and ASCII) into a
-//! generic record tree; this module interprets the parts a Model 3D needs:
+//! generic record tree; this module interprets the parts a 3D Model needs:
 //!
 //! * `Objects/Geometry` — control points, polygon indices, normals, UVs and
 //!   per-polygon material assignment.
@@ -1029,7 +1029,7 @@ mod tests {
         std::fs::write(&path, ascii_fbx(&body, "C: \"OO\",200,100\n")).unwrap();
 
         let first = super::super::import::load_model(&path).expect("FBX should load from disk");
-        // The file stem names the model, so a Scene 3D include/exclude list can
+        // The file stem names the model, so a 3D Scene include/exclude list can
         // match it before the user renames the node.
         assert_eq!(first.name, "cube");
         let second = super::super::import::load_model(&path).expect("second load");

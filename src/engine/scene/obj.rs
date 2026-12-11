@@ -1,8 +1,8 @@
-//! Wavefront OBJ + MTL import for Model 3D.
+//! Wavefront OBJ + MTL import for 3D Model.
 //!
 //! [`super::mesh::parse_obj`] already reads the geometry used by the node
 //! icons, but it produces one anonymous mesh and knows nothing about
-//! materials. A Model 3D needs more: separate drawable parts per object and
+//! materials. A 3D Model needs more: separate drawable parts per object and
 //! per material, so a model can keep the colours its author assigned, and a
 //! `.mtl` library read from next to the `.obj`.
 //!

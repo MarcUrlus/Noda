@@ -212,19 +212,19 @@ pub struct Viewport3D {
     pub show_frustums: bool,
     /// Draw camera and light icons from the embedded OBJ meshes.
     pub show_icons: bool,
-    /// Triangulated Camera Tracker 3D points shown in the viewport.
+    /// Triangulated 3D Camera Tracker points shown in the viewport.
     pub solve_points: Vec<SolvePointMarker>,
     pub show_solve_points: bool,
     pub show_solve_point_labels: bool,
     /// Gizmo axis space: object-local or scene-global.
     transform_space: TransformSpace,
-    /// Card 3D objects show their IMG plate in the viewport; other objects
+    /// 3D Card objects show their IMG plate in the viewport; other objects
     /// remain wireframe-only unless Fill is enabled.
     pub show_card_textures: bool,
-    /// Apply the scene's Light 3D objects to textured and filled surfaces.
+    /// Apply the scene's 3D Light objects to textured and filled surfaces.
     /// The wireframe stays untinted so objects remain readable while editing.
     pub show_lighting: bool,
-    /// Sample the active Projector 3D plate onto the cards in the viewport.
+    /// Sample the active 3D Projector plate onto the cards in the viewport.
     /// This is a placement preview, not a replacement for ScanlineRender.
     pub show_projection: bool,
     /// Right-click multi-view layout.
@@ -304,7 +304,7 @@ pub enum Handle {
 }
 
 /// What the gizmo edits. Cards keep their width/height; a Transform 3D and a
-/// Model 3D write per-axis scale knobs; cameras and lights have one uniform
+/// 3D Model write per-axis scale knobs; cameras and lights have one uniform
 /// Scale knob. A picked camera is edited directly, while a picked Transform 3D
 /// edits the rig that owns the camera connected to its Input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -868,7 +868,7 @@ pub fn show(
 
     if scene.plan.cards.is_empty() && scene.plan.models.is_empty() {
         let text = if scene.plan.cameras.is_empty() {
-            "No 3D nodes — add a Card 3D and a Camera 3D, then wire them into a Scanline Render"
+            "No 3D nodes — add a 3D Card and a 3D Camera, then wire them into a Scanline Render"
         } else {
             "No cards in this scene"
         };
@@ -1121,11 +1121,11 @@ fn toolbar(
         ui.checkbox(&mut state.show_grid, "Grid");
         ui.checkbox(&mut state.show_filled, "Fill");
         ui.checkbox(&mut state.show_card_textures, "Textured")
-            .on_hover_text("Show Card 3D, Text 3D and model colour plates under the wireframe");
+            .on_hover_text("Show 3D Card, 3D Text and model colour plates under the wireframe");
         ui.checkbox(&mut state.show_lighting, "Lit")
-            .on_hover_text("Apply the scene's Light 3D objects to the textured and filled preview");
+            .on_hover_text("Apply the scene's 3D Light objects to the textured and filled preview");
         ui.checkbox(&mut state.show_projection, "Projection")
-            .on_hover_text("Preview the active Projector 3D plate directly on the cards");
+            .on_hover_text("Preview the active 3D Projector plate directly on the cards");
         ui.checkbox(&mut state.show_frustums, "Cameras");
         ui.checkbox(&mut state.show_icons, "Icons");
         if let Some(id) = state.selected {
@@ -1149,7 +1149,7 @@ fn toolbar(
         }
         if !state.solve_points.is_empty() {
             ui.checkbox(&mut state.show_solve_points, "Track Points")
-                .on_hover_text("Show the triangulated Camera Tracker 3D point cloud");
+                .on_hover_text("Show the triangulated 3D Camera Tracker point cloud");
             ui.checkbox(&mut state.show_solve_point_labels, "Point IDs")
                 .on_hover_text("Label each point with its solver track and source tracker point");
         }
@@ -1421,7 +1421,7 @@ fn convex_quad(points: &[Vec3], q: [usize; 4]) -> bool {
     true
 }
 
-/// Approximate the raster renderer's Light 3D response for the editing
+/// Approximate the raster renderer's 3D Light response for the editing
 /// viewport. Shadows are intentionally omitted: this is a placement preview,
 /// not a second renderer, but colour, direction and falloff follow the same
 /// rules so a lit card or model reads the same way in both views.
@@ -1434,7 +1434,7 @@ fn viewport_light_rgb(
     if !enabled || lights.is_empty() {
         return [1.0, 1.0, 1.0];
     }
-    // A low neutral fill keeps back faces legible; it is not a Light 3D.
+    // A low neutral fill keeps back faces legible; it is not a 3D Light.
     let mut rgb = [0.18, 0.18, 0.18];
     for light in lights {
         let (direction, weight) = match light.kind {
@@ -1823,7 +1823,7 @@ fn point_in_triangle(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
 }
 
 /// Pick an imported mesh by projecting its triangles. Models are real geometry,
-/// so clicking the silhouette should select the Model 3D node, not just its
+/// so clicking the silhouette should select the 3D Model node, not just its
 /// origin.
 fn pick_model(
     plan: &ScenePlan,
@@ -2347,7 +2347,7 @@ fn camera_plate_source(node: &crate::model::Node) -> Option<crate::model::NodeId
     node.inputs.first().copied().flatten()
 }
 
-/// Draw each enabled Camera 3D backdrop as a flat plate in front of its lens.
+/// Draw each enabled 3D Camera backdrop as a flat plate in front of its lens.
 fn draw_camera_backdrops(
     state: &mut Viewport3D,
     painter: &egui::Painter,
@@ -2501,8 +2501,8 @@ fn card_axis(card: &crate::engine::scene::CompiledCard, i: usize) -> Vec3 {
 
 impl GizmoFrame {
     fn from_card(card: &CompiledCard, graph: &Graph) -> Self {
-        // A Text 3D compiles to one or more card layers, but its knobs are the
-        // same translate/rotate/scale knobs as a Model 3D, not Width/Height.
+        // A 3D Text compiles to one or more card layers, but its knobs are the
+        // same translate/rotate/scale knobs as a 3D Model, not Width/Height.
         let is_text = graph
             .node(card.node)
             .map(|n| n.kind == NodeKind::Text3D)

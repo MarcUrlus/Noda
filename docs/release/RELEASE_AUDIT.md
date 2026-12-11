@@ -6077,3 +6077,77 @@ matching the local ZIP. The API confirms the repository is private, the release
 is still a draft and `published_at` is null. The release URL remains an
 untagged draft URL until publication; the draft's configured tag is
 `v2026.12.11`. It stays unpublished until explicit user confirmation.
+
+## 3D node naming and Material UV batch — 2026-12-11
+
+### Request and decisions
+
+The user asked for more correct English display names: **3D Camera**, **3D
+Card**, **3D Projector**, **3D Material**, **3D Scene**, **3D Light**, **3D
+Text** and **3D Particles**, while **Transform 3D** and **Scanline Render** keep
+their names. The user then confirmed that **Model 3D** should become **3D
+Model** and the disabled legacy **Camera Tracker 3D** should become **3D Camera
+Tracker**. The same request asked whether Material interprets mesh UVs.
+
+The answer is yes for meshes carried by 3D Model, and no for 3D Card, 3D Text or
+3D Particles. Serialized `class_name()` values were deliberately left unchanged
+so saved projects and scripts stay valid; old class spellings and the new `3D
+...` spellings are both accepted by `NodeKind::from_class()`. Project schema
+version 23 renames only untouched default node names once, preserving custom
+names.
+
+### Implementation
+
+- `src/model/node.rs` changed `display_name()` and shelf labels to the new
+  names, added the new `3D ...` aliases next to the legacy aliases, and added
+  `three_d_display_names_use_the_3d_prefix()` plus an expanded
+  `three_d_script_names_resolve()`.
+- `src/model/project.rs` moved `PROJECT_VERSION` to 23 and added
+  `migrate_three_d_display_name()`, which checks node kind and a numeric suffix
+  before renaming. `legacy_three_d_default_names_are_migrated_once()` verifies
+  exact names, suffixed defaults, custom names and idempotence.
+- Comments and active strings in `src/app.rs`, `src/engine/`, `src/model/` and
+  `src/ui/` were propagated to the new labels. Intentional historical
+  compatibility aliases and migration source names were left in place.
+- README, both manuals, draft public notes and portable version notes were
+  updated. README and the manuals now document first-UV-set sampling,
+  perspective-correct interpolation, per-channel semantics, nearest-texel
+  repeat wrapping and the lacking UV transform/tiling/alternate-set controls.
+- The canonical shortcut sheet was unchanged and still passes
+  `scripts/check_shortcuts.py`; packaging still copies both manuals and the
+  sheet into every ZIP.
+
+### Validation
+
+```text
+git diff --check                                                    PASS
+python -m py_compile check_shortcuts.py / package_portable.py       PASS
+python scripts/check_shortcuts.py                                   OK: 28 core bindings, 5 sections,
+                                                                       2 replacement rows, 2 retired bindings absent
+cargo check --all-targets                                           PASS
+cargo test --lib                                                    1157 passed, 0 failed, 5 ignored
+cargo test --bin noda                                               2 passed, 0 failed
+cargo bench --bench interaction                                     status: pass, full_frame_render_ms 87.05
+cargo build --release --bin noda                                    PASS
+dist/Noda-Portable/noda.exe --selftest                              PASS
+```
+
+The first three targeted rename and migration tests also passed before the full
+suite. Incremental compilation lock warnings were environmental and did not
+affect results. The self-test PNG hash stayed
+`5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`.
+
+```text
+dist/Noda-Portable/noda.exe
+                           1058a15f7895637998aa30c318dc71543556d0d19ff3b49156671dc710a3d516
+dist/Noda-Portable-2026-12-11-3d-names-uv.zip
+                           b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
+```
+
+Packaging reported 215 checksummed files and 216 ZIP entries. The archive uses
+slash-only paths with no directory entries, contains both manuals and the
+shortcut sheet, and has an LF-only `SHA256SUMS.txt` without BOM or CR. A clean
+extraction passed all 215 checksums and its `--selftest` reproduced the unchanged
+PNG hash.
+
+GitHub sync is recorded after the mirror push.

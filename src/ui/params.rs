@@ -53,7 +53,7 @@ fn node_has_drawers(kind: NodeKind) -> bool {
     )
 }
 
-/// Camera 3D folds Clipping into Lens and FBX Import into Backdrop so the
+/// 3D Camera folds Clipping into Lens and FBX Import into Backdrop so the
 /// compact panel matches the artist's mental model rather than raw metadata.
 fn camera3d_group(key: &str) -> &'static str {
     match key {
@@ -574,7 +574,7 @@ fn link_xy_checkbox(ui: &mut egui::Ui, node: NodeId, scope: &str, help: &str) {
     }
 }
 
-/// Material 3D drives one PBR channel per image socket. The socket sits in the
+/// 3D Material drives one PBR channel per image socket. The socket sits in the
 /// drawer of the parameter it replaces, so DISP lives with Displacement
 /// rather than opening a group of its own.
 /// Both the 2D Text node and the 3D text object use the same system font
@@ -595,7 +595,7 @@ fn material_socket_for_key(key: &str) -> Option<usize> {
     }
 }
 
-/// Inspector name of a Material 3D socket. The graph caption stays uppercase
+/// Inspector name of a 3D Material socket. The graph caption stays uppercase
 /// and short; the panel spells the channel out.
 fn material_socket_label(slot: usize) -> &'static str {
     match slot {
@@ -625,7 +625,7 @@ fn material_socket_help(slot: usize) -> &'static str {
 
 /// The value cell of an input row: a picker over the nodes that may feed this
 /// socket, plus a disconnect button. Shared by the generic Inputs section and
-/// the Material 3D channel rows.
+/// the 3D Material channel rows.
 fn input_socket_cell(
     ui: &mut egui::Ui,
     node_id: NodeId,
@@ -665,7 +665,7 @@ fn input_socket_cell(
     });
 }
 
-/// One Material 3D channel row, drawn inside its drawer.
+/// One 3D Material channel row, drawn inside its drawer.
 fn material_socket_row(
     ui: &mut egui::Ui,
     node: &Node,
@@ -2095,7 +2095,7 @@ fn edit_vec2_component(
 
 const CAM_TRACKER_TABS: [&str; 4] = ["Track", "Camera", "Solve", "Export"];
 
-/// Body text size for the Camera Tracker 3D inspector, in scaled points.
+/// Body text size for the 3D Camera Tracker inspector, in scaled points.
 ///
 /// 9 pt was unreadable, so it went to 18 pt, which then read as oversized and
 /// pushed the explanatory paragraphs over the whole panel. 13 pt is the
@@ -2110,7 +2110,7 @@ fn camera_tracker_tab_id(node: NodeId) -> egui::Id {
     egui::Id::new(("camera_tracker_tab", node))
 }
 
-/// Whether the Camera Tracker 3D inspector shows a parameter on a given tab.
+/// Whether the 3D Camera Tracker inspector shows a parameter on a given tab.
 ///
 /// `reference` is deliberately excluded on every tab. It belongs to the 2D
 /// tracker, which reads it to pick the untracked base frame; the 3D solve
@@ -2308,7 +2308,7 @@ fn apply_fbx_camera(node: &mut Node, camera: &crate::engine::fbx::FbxCameraImpor
     }
 }
 
-/// Camera 3D's FBX import, promoted beside the header so it no longer hides
+/// 3D Camera's FBX import, promoted beside the header so it no longer hides
 /// at the bottom of a long parameter list. It writes real keys onto the
 /// camera's existing transform and lens channels.
 fn camera3d_fbx_controls(
@@ -2459,7 +2459,7 @@ fn camera_tracker_export_controls(
             egui::Button::new("Build Validation Scene").small(),
         )
         .on_hover_text(
-            "Create a Scene 3D with the solved camera, a reference cube and a Scanline Render",
+            "Create a 3D Scene with the solved camera, a reference cube and a Scanline Render",
         )
         .clicked()
     {
@@ -3614,7 +3614,7 @@ pub fn show(
             let key = node.params[i].key.clone();
             let intensity_row = node.kind == NodeKind::Light3D && key == "intensity";
             let scale_slider_locked = node.b("lock_scale") && scale_lock_guards(node, &key);
-                        // A Material 3D channel fed by an image greys its own
+                        // A 3D Material channel fed by an image greys its own
                         // control out: the plate owns that channel.
                         let channel_source = if node.kind == NodeKind::Material3D {
                             material_socket_for_key(&key)
@@ -4938,9 +4938,9 @@ pub fn show(
                 ui.add_space(3.0);
             }
 
-            // ---- Scene 3D objects ------------------------------------
+            // ---- 3D Scene objects ------------------------------------
             if node.kind == NodeKind::Scene3D {
-                theme::section_label(ui, "Scene 3D");
+                theme::section_label(ui, "3D Scene");
                 ui.label(
                     RichText::new(
                         "CAM selects the lens; every other socket is an object. \
@@ -5385,7 +5385,7 @@ pub fn show(
             }
 
             // ---- inputs ------------------------------------------------
-            // A Material 3D draws its sockets inside the drawer of the channel
+            // A 3D Material draws its sockets inside the drawer of the channel
             // each one drives, so the flat list would only duplicate them.
             let flat_inputs = if node.kind == NodeKind::Material3D {
                 0
@@ -5918,7 +5918,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
         crate::ui::theme::install(&ctx);
-        let mut node = Node::new(1, NodeKind::Light3D, "Light 3D1".into(), [0.0, 0.0]);
+        let mut node = Node::new(1, NodeKind::Light3D, "3D Light1".into(), [0.0, 0.0]);
         if let Some(p) = node.param_mut("intensity") {
             p.value = Value::Float(500.0);
         }

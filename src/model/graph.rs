@@ -21,7 +21,7 @@ pub const CONTACT_MIN_INPUTS: usize = 1;
 /// enough sockets for one beauty clip plus a full layer list.
 pub const CONTACT_MAX_INPUTS: usize = 64;
 
-/// A Scene 3D hub gathers plane objects, transforms and cameras. Like Fusion's
+/// A 3D Scene hub gathers plane objects, transforms and cameras. Like Fusion's
 /// 3D merge it has no fixed object count, but the graph needs a bound for both
 /// the socket layout and the inspector controls. Slot 0 is the dedicated CAM
 /// socket: it has a stable index so growing the object list can never move a
@@ -31,12 +31,12 @@ pub const SCENE_MAX_INPUTS: usize = 16;
 pub const SCENE_CAM_SLOT: usize = 0;
 pub const SCENE_OBJECT_START: usize = 1;
 
-/// Model 3D has one data socket: the Material 3D used to override the GLB's
+/// 3D Model has one data socket: the 3D Material used to override the GLB's
 /// own metallic/roughness material. Keeping the index named means the compiler
 /// and scripting never need to know the socket's visual position.
 pub const MODEL_MATERIAL_SLOT: usize = 0;
 
-/// Material 3D's five data sockets. Each one is an optional image that drives
+/// 3D Material's five data sockets. Each one is an optional image that drives
 /// one channel of the PBR material; the matching parameter is greyed out while
 /// an image is connected. The indexes are stable so saved projects keep their
 /// wiring when a channel is added.
@@ -45,7 +45,7 @@ pub const MATERIAL_COLOR_SLOT: usize = 1;
 pub const MATERIAL_METAL_SLOT: usize = 2;
 pub const MATERIAL_ROUGH_SLOT: usize = 3;
 pub const MATERIAL_CUTOFF_SLOT: usize = 4;
-/// How many sockets a Material 3D always has.
+/// How many sockets a 3D Material always has.
 pub const MATERIAL_INPUT_COUNT: usize = 5;
 
 /// A collapsed Backdrop stops being a frame and becomes a single node box, the
@@ -240,7 +240,7 @@ impl Node {
         }
     }
 
-    /// Input captions in slot order. Switch, ContactSheet and Scene 3D
+    /// Input captions in slot order. Switch, ContactSheet and 3D Scene
     /// captions follow their live slot count; all other kinds use the static
     /// definition.
     pub fn input_labels(&self) -> Vec<String> {
@@ -264,7 +264,7 @@ impl Node {
     }
 
     /// Resize a variadic input list. Switch clamps its selector to the new
-    /// range; Scene 3D and ContactSheet have no selector, only growing slots.
+    /// range; 3D Scene and ContactSheet have no selector, only growing slots.
     fn set_variadic_inputs(&mut self, count: usize) -> bool {
         let (min, max) = match self.kind {
             NodeKind::Switch => (SWITCH_MIN_INPUTS, SWITCH_MAX_INPUTS),
@@ -299,7 +299,7 @@ impl Node {
         self.set_variadic_inputs(count)
     }
 
-    /// Resize a Scene 3D hub's object list. Returns true when anything changed.
+    /// Resize a 3D Scene hub's object list. Returns true when anything changed.
     pub fn set_scene_inputs(&mut self, count: usize) -> bool {
         if self.kind != NodeKind::Scene3D {
             return false;
@@ -339,7 +339,7 @@ impl Node {
             [150.0, (20.0 * (objects + 1.0)).max(34.0)]
         } else if self.kind == NodeKind::Material3D {
             // Five data sockets share the left edge, so the tile grows one row
-            // per socket exactly like a Scene 3D hub. Height sits with the
+            // per socket exactly like a 3D Scene hub. Height sits with the
             // displacement controls, the other four drive PBR channels.
             let sockets = self.inputs.len().max(1) as f32;
             [150.0, (20.0 * sockets).max(34.0)]
@@ -751,7 +751,7 @@ impl Graph {
             return Err("no such input".into());
         }
         target.inputs[slot] = Some(from);
-        // Wiring an object into a Scene 3D hub always leaves one fresh spare
+        // Wiring an object into a 3D Scene hub always leaves one fresh spare
         // object socket behind. CAM is excluded so the camera index stays
         // stable no matter how many objects are added.
         if target.kind == NodeKind::Scene3D

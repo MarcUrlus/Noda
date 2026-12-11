@@ -62,7 +62,7 @@ pub enum Action {
     ShakeDisconnect(NodeId),
     /// Add (+) or remove (-) one Switch input, clamped to 2..10.
     SwitchInput(NodeId, i32),
-    /// Add (+) or remove (-) one Scene 3D Object socket, clamped to 2..16.
+    /// Add (+) or remove (-) one 3D Scene Object socket, clamped to 2..16.
     SceneInput(NodeId, i32),
     /// Toggle the selected node's bypass flag (B).
     ToggleBypass(NodeId),
@@ -74,9 +74,9 @@ pub enum Action {
     AutoTrack(NodeId),
     /// Create a keyed Transform node for matchmove or stabilisation.
     TrackTransformNode(NodeId, TrackExportKind),
-    /// Solve Camera Tracker 3D and write the move to its CAM target.
+    /// Solve 3D Camera Tracker and write the move to its CAM target.
     SolveCameraTracker(NodeId),
-    /// Build a Scene 3D with the solved camera and a reference cube.
+    /// Build a 3D Scene with the solved camera and a reference cube.
     BuildSolveValidationScene(NodeId),
     /// Cancel the background camera solve, if one is running.
     CancelCameraSolve,

@@ -111,16 +111,48 @@ impl Format {
 /// 19: `wiggle_amount` changed from a normalised fraction to output pixels.
 ///     Old values are converted with the smaller project dimension and the
 ///     expression now divides the control by `min(width, height)`.
-/// 21: Scene 3D gained a dedicated CAM slot 0, its Object sockets moved to
+/// 21: 3D Scene gained a dedicated CAM slot 0, its Object sockets moved to
 ///     1…N and gain a new spare whenever one is connected; Scanline Render was
 ///     reduced to its single Scene socket. Old renders move their Camera link
 ///     to the upstream hub's CAM socket, or get a hub when they had none.
-/// 22: Model 3D gained a Material socket and Card 3D gained project-ratio and
-///     subdivision controls. The generic socket pass pads old Model 3D nodes
+/// 22: 3D Model gained a Material socket and 3D Card gained project-ratio and
+///     subdivision controls. The generic socket pass pads old 3D Model nodes
 ///     with an empty Material input; the new params use their defaults.
-pub const PROJECT_VERSION: u32 = 22;
+/// 23: 3D node display names changed from "Camera 3D" to "3D Camera" and so on.
+///     Nodes still using an untouched legacy default name are renamed once;
+///     user-written names are left alone.
+pub const PROJECT_VERSION: u32 = 23;
 
-/// Find the first Scene 3D hub upstream of `root`, including `root` itself.
+/// Rename only default 3D node names such as `Camera 3D` or `Camera 3D12`.
+/// A custom name that merely contains the old words is deliberately preserved.
+fn migrate_three_d_display_name(node: &mut Node) {
+    const RENAMES: &[(NodeKind, &str, &str)] = &[
+        (NodeKind::CameraTracker3D, "Camera Tracker 3D", "3D Camera Tracker"),
+        (NodeKind::Camera3D, "Camera 3D", "3D Camera"),
+        (NodeKind::Card3D, "Card 3D", "3D Card"),
+        (NodeKind::Projector3D, "Projector 3D", "3D Projector"),
+        (NodeKind::Material3D, "Material 3D", "3D Material"),
+        (NodeKind::Scene3D, "Scene 3D", "3D Scene"),
+        (NodeKind::Light3D, "Light 3D", "3D Light"),
+        (NodeKind::Text3D, "Text 3D", "3D Text"),
+        (NodeKind::Particle3D, "Particle 3D", "3D Particles"),
+        (NodeKind::Model3D, "Model 3D", "3D Model"),
+    ];
+    let Some((_, old, new)) = RENAMES.iter().find(|(kind, old, _)| {
+        *kind == node.kind
+            && (node.name == *old
+                || node
+                    .name
+                    .strip_prefix(old)
+                    .is_some_and(|suffix| suffix.chars().all(|c| c.is_ascii_digit())))
+    }) else {
+        return;
+    };
+    let suffix = node.name.strip_prefix(old).unwrap_or("");
+    node.name = format!("{new}{suffix}");
+}
+
+/// Find the first 3D Scene hub upstream of `root`, including `root` itself.
 /// Used once at load time to migrate legacy Camera sockets.
 fn upstream_scene_hub(g: &Graph, root: Option<NodeId>) -> Option<NodeId> {
     let root = root?;
@@ -641,6 +673,7 @@ impl Project {
                 migrate_transform_node(node);
                 migrate_grid_warp_wiggle_v18(node);
                 migrate_grid_warp_wiggle_to_pixels(node, &project.format, project.loaded_version);
+                migrate_three_d_display_name(node);
             }
             // Text used to store its font as an index into a hard-coded list.
             // Convert that index to the closest installed face before the
@@ -704,13 +737,13 @@ impl Project {
                 node.params
                     .retain(|p| !matches!(p.key.as_str(), "animate" | "speed"));
             }
-            // Scene 3D's slot 0 became CAM. Shift the old object slots right
+            // 3D Scene's slot 0 became CAM. Shift the old object slots right
             // so their connections survive; the second migration pass fills
             // the CAM socket from the renderer's old Camera link.
             if legacy_project && node.kind == NodeKind::Scene3D {
                 node.inputs.insert(0, None);
             }
-            // The fourth Light 3D type was renamed from Planar to Area when it
+            // The fourth 3D Light type was renamed from Planar to Area when it
             // became a real rectangular emitter. Index 3 keeps its meaning, so
             // update the saved option list in place and let the generic schema
             // pass preserve the value instead of resetting it to Point.
@@ -1040,7 +1073,7 @@ impl Project {
                 }
             }
         }
-        // Scene 3D now owns the camera and Scanline Render owns exactly one
+        // 3D Scene now owns the camera and Scanline Render owns exactly one
         // Scene socket. Move the old Camera link onto the upstream hub's CAM
         // socket; a render that had no hub gets one so the camera is not lost.
         for (render, scene_src, camera) in legacy_scanline {
@@ -1067,7 +1100,7 @@ impl Project {
                     final_scene = Some(id);
                     project
                         .load_notes
-                        .push("Scanline Render gained a Scene 3D hub for its camera".into());
+                        .push("Scanline Render gained a 3D Scene hub for its camera".into());
                     id
                 }
             };
@@ -1470,6 +1503,45 @@ mod tests {
             .graph
             .add_node(NodeKind::FileIn, [0.0, 0.0]);
         assert_eq!(with_file_in.graph.node(id).unwrap().i("seq_start"), 0);
+    }
+
+    #[test]
+    fn legacy_three_d_default_names_are_migrated_once() {
+        let mut node = Node::new(
+            1,
+            NodeKind::Camera3D,
+            "Camera 3D12".into(),
+            [0.0, 0.0],
+        );
+        migrate_three_d_display_name(&mut node);
+        assert_eq!(node.name, "3D Camera12");
+        migrate_three_d_display_name(&mut node);
+        assert_eq!(node.name, "3D Camera12");
+
+        for (kind, old, expected) in [
+            (NodeKind::CameraTracker3D, "Camera Tracker 3D", "3D Camera Tracker"),
+            (NodeKind::Card3D, "Card 3D2", "3D Card2"),
+            (NodeKind::Projector3D, "Projector 3D", "3D Projector"),
+            (NodeKind::Material3D, "Material 3D7", "3D Material7"),
+            (NodeKind::Scene3D, "Scene 3D", "3D Scene"),
+            (NodeKind::Light3D, "Light 3D4", "3D Light4"),
+            (NodeKind::Text3D, "Text 3D", "3D Text"),
+            (NodeKind::Particle3D, "Particle 3D9", "3D Particles9"),
+            (NodeKind::Model3D, "Model 3D", "3D Model"),
+        ] {
+            let mut node = Node::new(1, kind, old.into(), [0.0, 0.0]);
+            migrate_three_d_display_name(&mut node);
+            assert_eq!(node.name, expected, "{old}");
+        }
+
+        let mut custom = Node::new(
+            1,
+            NodeKind::Camera3D,
+            "Camera 3D hero".into(),
+            [0.0, 0.0],
+        );
+        migrate_three_d_display_name(&mut custom);
+        assert_eq!(custom.name, "Camera 3D hero");
     }
 
     /// A project written by the build that saved detected sequences as bare
@@ -3130,14 +3202,14 @@ mod tests {
         assert_eq!(hub.kind, NodeKind::Scene3D);
         assert_eq!(hub.inputs[0], Some(cam));
         assert_eq!(hub.inputs[1], Some(card));
-        assert!(loaded.load_notes.iter().any(|n| n.contains("Scene 3D hub")));
+        assert!(loaded.load_notes.iter().any(|n| n.contains("3D Scene hub")));
     }
 
     #[test]
     fn legacy_model_3d_gains_an_empty_material_socket() {
         let mut project = Project::default();
         let model = project.graph.add_node(NodeKind::Model3D, [0.0, 0.0]);
-        // Pre-v22 Model 3D had no sockets at all.
+        // Pre-v22 3D Model had no sockets at all.
         project.graph.node_mut(model).unwrap().inputs = vec![];
 
         let path = write_legacy("legacy_model_material.slt", &project);

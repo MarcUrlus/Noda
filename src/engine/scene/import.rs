@@ -1,4 +1,4 @@
-//! One entry point for every model format Model 3D can open.
+//! One entry point for every model format 3D Model can open.
 //!
 //! Format dispatch lives here rather than in the node code so the parameter
 //! panel, the script console and any future batch tool all agree on which
@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use super::model::Model;
 
-/// Extensions Model 3D accepts, in the order the open dialog lists them.
+/// Extensions 3D Model accepts, in the order the open dialog lists them.
 pub const EXTENSIONS: &[&str] = &["glb", "gltf", "obj", "fbx", "abc"];
 
 /// Human-readable description of the formats above, for the open dialog and

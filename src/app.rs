@@ -797,7 +797,7 @@ fn connect_upstream_by_default(graph: &mut Graph, upstream: Option<NodeId>, to: 
     let Some(kind) = graph.node(to).map(|n| n.kind) else {
         return false;
     };
-    // Camera Tracker 3D has two data sockets, so its normal image-input count
+    // 3D Camera Tracker has two data sockets, so its normal image-input count
     // is zero. A newly created solver should still take the selected tracker
     // on its Tracks socket; the CAM socket stays free for the target camera.
     let slot = if kind == NodeKind::CameraTracker3D {
@@ -1085,7 +1085,7 @@ fn apply_picked_color(
 /// texture: the comp's colour management plus the viewer's exposure/gamma/channel.
 type DisplayKey = (engine::ocio::ColourSettings, (f32, f32, usize));
 
-/// Ensure the graph has a Scene 3D hub with a Camera 3D in its CAM socket.
+/// Ensure the graph has a 3D Scene hub with a 3D Camera in its CAM socket.
 /// `created` reports whether anything was added, so the UI can explain what
 /// happened without turning repeated 3D tab clicks into repeated edits.
 fn ensure_3d_base(graph: &mut Graph, at: [f32; 2]) -> Option<(NodeId, NodeId, bool)> {
@@ -1138,7 +1138,7 @@ fn ensure_3d_base(graph: &mut Graph, at: [f32; 2]) -> Option<(NodeId, NodeId, bo
 }
 
 /// Build a small, self-contained validation branch from a finished solve:
-/// the solved `Camera 3D` feeds a new `Scene 3D`, which owns a reference cube
+/// the solved `3D Camera` feeds a new `3D Scene`, which owns a reference cube
 /// placed at the centroid of the triangulated cloud. A `Scanline Render` is
 /// added so the branch can be sent to a Viewer immediately. The helper is
 /// pure graph mutation so it can be regression-tested without the UI.
@@ -1152,7 +1152,7 @@ fn build_solve_validation_scene_edit(
             .node(solver_id)
             .ok_or_else(|| "camera tracker no longer exists".to_string())?;
         if solver.kind != NodeKind::CameraTracker3D {
-            return Err("validation scene needs a Camera Tracker 3D".into());
+            return Err("validation scene needs a 3D Camera Tracker".into());
         }
     let camera_id = solver
         .inputs
@@ -1170,7 +1170,7 @@ fn build_solve_validation_scene_edit(
     if json.trim().is_empty() {
         return Err("solve once before building the validation scene".into());
     }
-    let camera_id = camera_id.ok_or("connect the solved Camera 3D to CAM")?;
+    let camera_id = camera_id.ok_or("connect the solved 3D Camera to CAM")?;
     let data = engine::tracking3d_export::decode_solve_data(&json)
         .ok_or_else(|| "stored solve data is unreadable".to_string())?;
 
@@ -1216,7 +1216,7 @@ fn build_solve_validation_scene_edit(
         "Track Validation Render",
         [base[0] + 260.0, base[1]],
     );
-    // Scene 3D keeps CAM at socket 0; CAMERA_SLOT is the solver's socket.
+    // 3D Scene keeps CAM at socket 0; CAMERA_SLOT is the solver's socket.
     let _ = graph.connect(camera_id, scene, 0);
     let _ = graph.connect(cube, scene, 1);
     let _ = graph.connect(scene, render, 0);
@@ -1239,7 +1239,7 @@ pub struct SlateApp {
     /// Scene hub pinned when the artist selected it, so clicking an object in
     /// the 3D view does not silently switch the viewport to another scene.
     pinned_scene: Option<NodeId>,
-    /// Frame the scene the first time a newly selected Scene 3D hub is drawn.
+    /// Frame the scene the first time a newly selected 3D Scene hub is drawn.
     frame_pending: bool,
     graph: graphview::GraphViewState,
     /// Internal node clipboard. Like Nuke, copied nodes are not text on the
@@ -2155,7 +2155,7 @@ impl SlateApp {
         // `renderer.clear()` here for every edit, which discarded every decoded
         // plate in the comp: one slider tick re-read all footage and looked
         // like a freeze. Only nodes that can reach the active Viewer are
-        // signed: a Card 3D translation on a disconnected 3D branch must not
+        // signed: a 3D Card translation on a disconnected 3D branch must not
         // serialise the Roto shape table or invalidate the 2D image.
         let sig_t = Instant::now();
         let (global_sig, node_sigs) = render_signatures(&self.project, view);
@@ -3335,11 +3335,11 @@ impl SlateApp {
             if node.kind == NodeKind::CameraTracker3D
                 && !NodeKind::CameraTracker3D.is_creatable()
             {
-                self.status = "Camera Tracker 3D is disabled in this build".into();
+                self.status = "3D Camera Tracker is disabled in this build".into();
                 return;
             }
             if !matches!(node.kind, NodeKind::Tracking2D | NodeKind::CameraTracker3D) {
-                self.status = "Auto Track needs a Tracking 2D or Camera Tracker 3D node".into();
+                self.status = "Auto Track needs a Tracking 2D or 3D Camera Tracker node".into();
                 return;
             }
             let Some(source) = node.inputs.first().copied().flatten() else {
@@ -3709,10 +3709,10 @@ impl SlateApp {
         self.dirty = true;
     }
 
-    /// Solve a Camera Tracker 3D node into its target Camera 3D.
+    /// Solve a 3D Camera Tracker node into its target 3D Camera.
     ///
     /// The solver writes ordinary per-frame keys, so the resulting camera can
-    /// be plugged straight into Scene 3D CAM and rendered. If CAM is empty we
+    /// be plugged straight into 3D Scene CAM and rendered. If CAM is empty we
     /// create a camera next to the solver; this makes the first solve useful
     /// without forcing the artist to build the target by hand.
     fn solve_camera_tracker(&mut self, id: NodeId, ctx: &egui::Context) {
@@ -3721,7 +3721,7 @@ impl SlateApp {
             return;
         }
         let Some(node) = self.project.graph.node(id) else {
-            self.status = "select a Camera Tracker 3D node first".into();
+            self.status = "select a 3D Camera Tracker node first".into();
             return;
         };
         let name = node.name.clone();
@@ -3744,7 +3744,7 @@ impl SlateApp {
             return;
         }
         if !NodeKind::CameraTracker3D.is_creatable() {
-            self.status = "Camera Tracker 3D is disabled in this build".into();
+            self.status = "3D Camera Tracker is disabled in this build".into();
             ctx.request_repaint();
             return;
         }
@@ -3758,7 +3758,7 @@ impl SlateApp {
         {
             id
         } else if cam_link.is_some() {
-            self.status = format!("{name}: CAM input must reach a Camera 3D node");
+            self.status = format!("{name}: CAM input must reach a 3D Camera node");
             return;
         } else {
             let new_id = self.project.graph.add_node(
@@ -3843,7 +3843,7 @@ impl SlateApp {
     /// Exporting is not a project edit, so it deliberately stays outside undo.
     fn build_solve_validation_scene(&mut self, id: NodeId) {
         if !NodeKind::CameraTracker3D.is_creatable() {
-            self.status = "Camera Tracker 3D is disabled in this build".into();
+            self.status = "3D Camera Tracker is disabled in this build".into();
             return;
         }
         let name = self.project.node_name(Some(id));
@@ -3873,15 +3873,15 @@ impl SlateApp {
 
     fn export_camera_solve(&mut self, id: NodeId, kind: CameraExportKind, ctx: &egui::Context) {
         if !NodeKind::CameraTracker3D.is_creatable() {
-            self.status = "Camera Tracker 3D is disabled in this build".into();
+            self.status = "3D Camera Tracker is disabled in this build".into();
             return;
         }
         let Some(node) = self.project.graph.node(id) else {
-            self.status = "select a Camera Tracker 3D node first".into();
+            self.status = "select a 3D Camera Tracker node first".into();
             return;
         };
         if node.kind != NodeKind::CameraTracker3D {
-            self.status = "exports are available on Camera Tracker 3D only".into();
+            self.status = "exports are available on 3D Camera Tracker only".into();
             return;
         }
         let name = node.name.clone();
@@ -4003,7 +4003,7 @@ impl SlateApp {
         Some(scene)
     }
 
-    /// Selecting a Scene 3D hub is what opens the 3D view: the hub stays pinned
+    /// Selecting a 3D Scene hub is what opens the 3D view: the hub stays pinned
     /// as the scene root even after an object inside it is picked, while
     /// Scanline Render stays the image producer.
     fn reveal_selected_scene(&mut self, id: NodeId) {
@@ -4261,7 +4261,7 @@ impl SlateApp {
                             format!("added {}", self.project.node_name(Some(id)))
                         };
                         // A node that is not in the active Viewer's upstream chain
-                        // changes no pixels. Creating a Card 3D used to set dirty
+                        // changes no pixels. Creating a 3D Card used to set dirty
                         // unconditionally, so merely dropping one on the canvas
                         // paid a full viewer + thumbnail rebuild. Only invalidate
                         // when the new node is actually part of the rendered image.
@@ -5780,7 +5780,7 @@ impl SlateApp {
     }
 
     /// The scene the 3D viewport should show. The pinned hub wins, then a
-    /// selected Scene 3D or Scanline Render, then the one feeding the Viewer.
+    /// selected 3D Scene or Scanline Render, then the one feeding the Viewer.
     fn scene_root(&self) -> Option<NodeId> {
         let g = &self.project.graph;
         for id in self.pinned_scene.into_iter().chain(self.project.selected) {
@@ -5801,16 +5801,16 @@ impl SlateApp {
 
     /// The dedicated 3D viewport. It draws the same scene `ScanlineRender`
     /// rasterises, using egui meshes, so what you move is what renders.
-    /// Selecting a Scene 3D node makes that node the scene root.
+    /// Selecting a 3D Scene node makes that node the scene root.
     fn scene_viewport(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, pane: usize) {
         let Some(root) = self.scene_root() else {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label("No Scene 3D in this project.");
+                ui.label("No 3D Scene in this project.");
                 ui.label(
                     egui::RichText::new(
-                        "Add a Scene 3D, wire a Card 3D into an Object input and a \
-                         Camera 3D into CAM, then render it with Scanline Render.",
+                        "Add a 3D Scene, wire a 3D Card into an Object input and a \
+                         3D Camera into CAM, then render it with Scanline Render.",
                     )
                     .weak()
                     .small(),
@@ -5818,7 +5818,7 @@ impl SlateApp {
             });
             return;
         };
-        // A Scene 3D root is already the scene; a Scanline Render still points
+        // A 3D Scene root is already the scene; a Scanline Render still points
         // at its Scene socket. In both cases CAM comes from the hub upstream.
         let scene_slot = self.project.graph.node(root).and_then(|n| {
             if n.kind == NodeKind::Scene3D {
@@ -5870,7 +5870,7 @@ impl SlateApp {
             }
         }
         // Resolve camera IMG plates at the same size as card plates. A
-        // connected Camera 3D draws this instead of its Parameters still, so
+        // connected 3D Camera draws this instead of its Parameters still, so
         // a whole comp tree can act as a live 3D backdrop.
         for cam in &plan.cameras {
             let Some(src) = scene_graph
@@ -8361,9 +8361,9 @@ fn upstream_of_kind(g: &Graph, from: NodeId, kind: NodeKind) -> Option<NodeId> {
 /// The FileIn that actually supplies the raster the viewer is showing, found
 /// walking upstream from `from`.
 ///
-/// This is deliberately not `upstream_of_kind(.., FileIn)`: a Camera 3D and a
-/// Projector 3D carry an IMG socket that is a viewing plate, not the image
-/// being composited. Walking through them made a 1920x1080 Scene 3D report the
+/// This is deliberately not `upstream_of_kind(.., FileIn)`: a 3D Camera and a
+/// 3D Projector carry an IMG socket that is a viewing plate, not the image
+/// being composited. Walking through them made a 1920x1080 3D Scene report the
 /// 864x648 still wired into its camera, in the viewer header and in the mask
 /// edit space. Those sockets are skipped here, so the answer is the plate of
 /// the chain — or nothing, which leaves the caller with the rendered size.
@@ -8464,7 +8464,7 @@ mod tests {
 
     #[test]
     fn a_camera_plate_is_not_the_viewer_size_source() {
-        // Viewer <- Scanline Render <- Scene 3D <- Camera 3D <- FileIn.
+        // Viewer <- Scanline Render <- 3D Scene <- 3D Camera <- FileIn.
         // The FileIn is the camera's background plate, so its 864x648 header
         // says nothing about the 1920x1080 frame the viewer is showing.
         let mut g = Graph::new();

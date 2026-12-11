@@ -197,7 +197,7 @@ pub fn adapt_tracker_node(
         track_count: track_offset,
         ..AdaptedTracks::default()
     };
-    // The unified Camera Tracker 3D stores its own 2D curve, so it can be
+    // The unified 3D Camera Tracker stores its own 2D curve, so it can be
     // adapted exactly like a standalone Tracking 2D node.
     if !matches!(node.kind, NodeKind::Tracking2D | NodeKind::CameraTracker3D) {
         return empty;

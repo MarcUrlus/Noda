@@ -9,7 +9,7 @@ use crate::ui::{params::auto_key_edit, theme};
 // ---------------------------------------------------------------------------
 // The Roto inspector is hand-written, so it does not go through the parameter
 // grid's drawer code. These helpers reuse the same fold marker and title style
-// as Camera 3D, with their own per-node state.
+// as 3D Camera, with their own per-node state.
 
 fn roto_drawer_id(node: NodeId, section: &str) -> egui::Id {
     egui::Id::new(("slate-roto-drawer", node, section.to_string()))

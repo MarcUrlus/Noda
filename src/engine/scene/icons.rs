@@ -35,7 +35,7 @@ pub enum IconKind {
     AmbientLight,
     PlanarLight,
     SpotLight,
-    /// A generated wireframe sphere marking a Particle 3D emitter.
+    /// A generated wireframe sphere marking the emitter of 3D Particles.
     Emitter,
 }
 
@@ -91,7 +91,7 @@ fn spot_icon_mesh() -> Mesh {
     mesh
 }
 
-/// A small wireframe sphere for Particle 3D. No supplied mesh exists, so the
+/// A small wireframe sphere for 3D Particles. No supplied mesh exists, so the
 /// emitter gets the same generated treatment as the Spot light icon.
 fn sphere_icon_mesh() -> Mesh {
     const RINGS: usize = 8;

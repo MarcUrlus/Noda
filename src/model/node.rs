@@ -557,12 +557,12 @@ pub enum NodeKind {
     /// Matchmoving solver that turns authored 2D tracks into keyed camera motion.
     CameraTracker3D,
     /// A camera-like object that projects its IMG plate onto every object in
-    /// the scene. Fusion/Nuke-style texture projection, carried by Scene 3D.
+    /// the scene. Fusion/Nuke-style texture projection, carried by 3D Scene.
     Projector3D,
     /// A light placed in the 3D scene: point, direct, ambient, area or spot.
     /// Its icon comes from the matching OBJ mesh or, for Spot, a generated cone.
     Light3D,
-    /// A textured quad in 3D space — the plane object of a Scene 3D. Its image
+    /// A textured quad in 3D space — the plane object of a 3D Scene. Its image
     /// output is its texture, so it can still be used as an ordinary 2D source.
     Card3D,
     /// Hub that gathers plane objects, transforms and cameras into one 3D
@@ -572,7 +572,7 @@ pub enum NodeKind {
     Transform3D,
     /// An imported model — `.glb`, `.gltf`, `.obj`, `.fbx` or `.abc` — with its
     /// own materials, placed as geometry in the 3D scene. Its Material input
-    /// accepts a Material 3D. FBX, glTF and Alembic models keep their animated
+    /// accepts a 3D Material. FBX, glTF and Alembic models keep their animated
     /// transforms.
     Model3D,
     /// Reusable material description for 3D objects. PBR is the first family;
@@ -870,17 +870,17 @@ impl NodeKind {
             NodeKind::ChannelsManager => "Channels Manager",
             NodeKind::DepthMap => "Depth Map Generator",
             NodeKind::NormalMap => "Normal Map Generator",
-            NodeKind::Camera3D => "Camera 3D",
-            NodeKind::CameraTracker3D => "Camera Tracker 3D",
-            NodeKind::Projector3D => "Projector 3D",
-            NodeKind::Light3D => "Light 3D",
-            NodeKind::Card3D => "Card 3D",
-            NodeKind::Scene3D => "Scene 3D",
+            NodeKind::Camera3D => "3D Camera",
+            NodeKind::CameraTracker3D => "3D Camera Tracker",
+            NodeKind::Projector3D => "3D Projector",
+            NodeKind::Light3D => "3D Light",
+            NodeKind::Card3D => "3D Card",
+            NodeKind::Scene3D => "3D Scene",
             NodeKind::Transform3D => "Transform 3D",
-            NodeKind::Model3D => "Model 3D",
-            NodeKind::Material3D => "Material 3D",
-            NodeKind::Text3D => "Text 3D",
-            NodeKind::Particle3D => "Particle 3D",
+            NodeKind::Model3D => "3D Model",
+            NodeKind::Material3D => "3D Material",
+            NodeKind::Text3D => "3D Text",
+            NodeKind::Particle3D => "3D Particles",
             NodeKind::ScanlineRender => "Scanline Render",
             other => other.class_name(),
         }
@@ -1098,7 +1098,7 @@ impl NodeKind {
             NodeKind::Card3D => "Textured plane object placed in 3D space",
             NodeKind::Scene3D => "Gathers 3D planes, transforms and cameras into one scene",
             NodeKind::Transform3D => "Parent transform for the 3D geometry inside it",
-            NodeKind::Model3D => "Import a GLB, glTF, OBJ, FBX or Alembic model with a Material 3D override",
+            NodeKind::Model3D => "Import a GLB, glTF, OBJ, FBX or Alembic model with a 3D Material override",
             NodeKind::Material3D => "Reusable PBR material for 3D objects",
             NodeKind::Text3D => "Editable 3D text with size, spacing and extrusion",
             NodeKind::Particle3D => "Deterministic particle emitter with gravity and sprite shapes",
@@ -1117,35 +1117,35 @@ impl NodeKind {
             // Null and Viewer pass the image through to their output.
             NodeKind::FileOut | NodeKind::Null => &["Input"],
             NodeKind::Backdrop => &[],
-            // A camera plugs into a Scene 3D hub's CAM slot. Its optional IMG
+            // A camera plugs into a 3D Scene hub's CAM slot. Its optional IMG
             // plate is a viewing backdrop drawn in front of the lens; it is
             // not scene geometry, so there is still no mask slot.
             NodeKind::Camera3D => &["IMG"],
             // Tracks is a data socket carrying 2D tracker curves; CAM is the
             // camera whose lens defines the model and whose keys are rewritten.
             NodeKind::CameraTracker3D => &["Tracks", "CAM"],
-            // Projector 3D is a camera with an image: the plate is projected
-            // through its lens onto every object carried by the same Scene 3D.
+            // 3D Projector is a camera with an image: the plate is projected
+            // through its lens onto every object carried by the same 3D Scene.
             NodeKind::Projector3D => &["IMG"],
             NodeKind::Light3D => &[],
             NodeKind::Text3D => &[],
             // An optional plate supplies each particle's colour and alpha.
             NodeKind::Particle3D => &["IMG"],
             // IMG is deliberately blunt: this socket takes an image to place
-            // on the plane, not a Material 3D description. Model 3D has the
+            // on the plane, not a 3D Material description. 3D Model has the
             // data socket named Material.
             NodeKind::Card3D => &["IMG"],
             // Slot 0 is CAM; Object 1…N are appended at runtime. Two objects
             // are the base alongside the camera.
             NodeKind::Scene3D => &["CAM", "Object 1", "Object 2"],
             NodeKind::Transform3D => &["Input"],
-            // A Material 3D is a data socket, not a second image buffer.
+            // A 3D Material is a data socket, not a second image buffer.
             NodeKind::Model3D => &["Material"],
             // HEIGHT is a data reference, not a compositing image input: the
             // renderer resolves it when building the displaced mesh. The four
             // PBR sockets work the same way, each one driving its own channel.
             NodeKind::Material3D => &["DISP", "COLOR", "METAL", "ROUGH", "A"],
-            // A renderer consumes exactly one Scene 3D. The camera comes from
+            // A renderer consumes exactly one 3D Scene. The camera comes from
             // that scene's CAM socket, so there is no Camera or Mask socket.
             NodeKind::ScanlineRender => &["Scene"],
             NodeKind::Viewer => &["A", "B"],
@@ -1195,7 +1195,7 @@ impl NodeKind {
             // Switch inputs are all image inputs; the count grows per node.
             // Viewer's two inputs are the A and B comparison buffers.
             NodeKind::Switch |             NodeKind::Viewer => self.inputs().len(),
-            // Camera 3D's IMG socket is a viewing plate, not a compositing
+            // 3D Camera's IMG socket is a viewing plate, not a compositing
             // input: the camera keeps its source classification below.
             NodeKind::Backdrop
             | NodeKind::Precomp
@@ -1204,7 +1204,7 @@ impl NodeKind {
             | NodeKind::Material3D
             | NodeKind::Text3D => 0,
             NodeKind::Camera3D => 1,
-            // Particle 3D's IMG socket feeds every sprite's colour and alpha.
+            // The IMG socket of 3D Particles feeds every sprite's colour and alpha.
             NodeKind::Particle3D => 1,
             // Cards, scene hubs and 3D transforms carry geometry without a
             // matte, so the first socket is their image/geometry socket.
@@ -1228,12 +1228,12 @@ impl NodeKind {
     /// other operator uses its first image input. Source nodes have no image
     /// input and therefore no default slot.
     pub fn default_input_slot(self) -> Option<usize> {
-        // Model 3D's Material socket is data, not an image, but it is still the
+        // 3D Model's Material socket is data, not an image, but it is still the
         // slot a newly created material should attach to.
         if self == NodeKind::Model3D {
             return Some(0);
         }
-        // A Camera 3D is created as a camera, not spliced into an existing
+        // A 3D Camera is created as a camera, not spliced into an existing
         // image chain: its IMG plate is an optional viewing aid, and creating
         // one from a selected image used to leave the camera unconnected.
         if self == NodeKind::Camera3D {
@@ -1324,9 +1324,9 @@ impl NodeKind {
     }
 
     /// Whether a node uses the tall 150×96 image-source body with a rendered
-    /// thumbnail. Camera, Model and Material 3D are data/scene nodes: they have
+    /// thumbnail. Camera, Model and 3D Material are data/scene nodes: they have
     /// no image input and no preview, so they use the compact body shared with
-    /// Transform 3D and Card 3D instead. This is deliberately separate from
+    /// Transform 3D and 3D Card instead. This is deliberately separate from
     /// `is_source()`, which the renderer still needs for image evaluation.
     pub fn shows_source_thumbnail(self) -> bool {
         self.is_source()
@@ -1468,10 +1468,14 @@ impl NodeKind {
         }
         // 3D vocabulary. "Axis" is Nuke's name for a parent transform and
         // "Card" is its name for a textured quad, so both are accepted.
-        if compact.eq_ignore_ascii_case("camera") || compact.eq_ignore_ascii_case("cam") {
+        if compact.eq_ignore_ascii_case("camera")
+            || compact.eq_ignore_ascii_case("cam")
+            || compact.eq_ignore_ascii_case("3dcamera")
+        {
             return Some(NodeKind::Camera3D);
         }
         if compact.eq_ignore_ascii_case("cameratracker3d")
+            || compact.eq_ignore_ascii_case("3dcameratracker")
             || compact.eq_ignore_ascii_case("cameratracker")
             || compact.eq_ignore_ascii_case("camsolver")
             || compact.eq_ignore_ascii_case("camera solve")
@@ -1481,29 +1485,42 @@ impl NodeKind {
         }
         if compact.eq_ignore_ascii_case("projector3d")
             || compact.eq_ignore_ascii_case("projector")
+            || compact.eq_ignore_ascii_case("3dprojector")
             || compact.eq_ignore_ascii_case("project")
         {
             return Some(NodeKind::Projector3D);
         }
         if compact.eq_ignore_ascii_case("light3d")
+            || compact.eq_ignore_ascii_case("3dlight")
             || compact.eq_ignore_ascii_case("light")
             || compact.eq_ignore_ascii_case("pointlight")
             || compact.eq_ignore_ascii_case("directlight")
         {
             return Some(NodeKind::Light3D);
         }
-        if compact.eq_ignore_ascii_case("card") || compact.eq_ignore_ascii_case("plane3d") {
+        if compact.eq_ignore_ascii_case("card")
+            || compact.eq_ignore_ascii_case("3dcard")
+            || compact.eq_ignore_ascii_case("plane3d")
+        {
             return Some(NodeKind::Card3D);
         }
-        if compact.eq_ignore_ascii_case("text3d") || compact.eq_ignore_ascii_case("text 3d") {
+        if compact.eq_ignore_ascii_case("text3d")
+            || compact.eq_ignore_ascii_case("3dtext")
+            || compact.eq_ignore_ascii_case("text 3d")
+        {
             return Some(NodeKind::Text3D);
         }
-        if compact.eq_ignore_ascii_case("particle3d") || compact.eq_ignore_ascii_case("particle") {
+        if compact.eq_ignore_ascii_case("particle3d")
+            || compact.eq_ignore_ascii_case("3dparticles")
+            || compact.eq_ignore_ascii_case("3dparticle")
+            || compact.eq_ignore_ascii_case("particle")
+        {
             return Some(NodeKind::Particle3D);
         }
         // Fusion calls its gather node a 3D merge; the Noda node is named
-        // Scene 3D, but both spellings resolve to the same hub.
+        // 3D Scene, but both spellings resolve to the same hub.
         if compact.eq_ignore_ascii_case("scene3d")
+            || compact.eq_ignore_ascii_case("3dscene")
             || compact.eq_ignore_ascii_case("scene")
             || compact.eq_ignore_ascii_case("merge3d")
         {
@@ -1513,6 +1530,7 @@ impl NodeKind {
             return Some(NodeKind::Transform3D);
         }
         if compact.eq_ignore_ascii_case("model3d")
+            || compact.eq_ignore_ascii_case("3dmodel")
             || compact.eq_ignore_ascii_case("model")
             || compact.eq_ignore_ascii_case("glb")
             || compact.eq_ignore_ascii_case("gltf")
@@ -1523,6 +1541,7 @@ impl NodeKind {
             return Some(NodeKind::Model3D);
         }
         if compact.eq_ignore_ascii_case("material3d")
+            || compact.eq_ignore_ascii_case("3dmaterial")
             || compact.eq_ignore_ascii_case("material")
             || compact.eq_ignore_ascii_case("pbr")
         {
@@ -3348,7 +3367,7 @@ mod tests {
     fn text3d_is_a_compact_scene_object_with_text_controls() {
         let kind = NodeKind::Text3D;
         assert_eq!(kind.class_name(), "Text3D");
-        assert_eq!(kind.display_name(), "Text 3D");
+        assert_eq!(kind.display_name(), "3D Text");
         assert_eq!(kind.category(), Category::ThreeD);
         assert_eq!(kind.inputs(), &[] as &[&str]);
         assert_eq!(kind.image_input_count(), 0);
@@ -3370,7 +3389,7 @@ mod tests {
     fn particle3d_exposes_a_deterministic_emitter() {
         let kind = NodeKind::Particle3D;
         assert_eq!(kind.class_name(), "Particle3D");
-        assert_eq!(kind.display_name(), "Particle 3D");
+        assert_eq!(kind.display_name(), "3D Particles");
         assert_eq!(kind.category(), Category::ThreeD);
         assert_eq!(kind.inputs(), &["IMG"] as &[&str]);
         assert_eq!(kind.image_input_count(), 1);
@@ -3409,7 +3428,7 @@ mod tests {
 
     #[test]
     fn camera_looks_like_a_transform_node_not_an_image_source() {
-        // The renderer still classifies Camera 3D as a source; only the graph
+        // The renderer still classifies 3D Camera as a source; only the graph
         // presentation uses the compact body instead of the thumbnail box.
         assert!(NodeKind::Camera3D.is_source());
         assert!(!NodeKind::Camera3D.shows_source_thumbnail());
@@ -3426,7 +3445,7 @@ mod tests {
     fn camera_tracker_3d_is_a_data_solver_with_tracks_and_camera_sockets() {
         let kind = NodeKind::CameraTracker3D;
         assert_eq!(kind.class_name(), "CameraTracker3D");
-        assert_eq!(kind.display_name(), "Camera Tracker 3D");
+        assert_eq!(kind.display_name(), "3D Camera Tracker");
         assert_eq!(kind.category(), Category::ThreeD);
         assert_eq!(kind.inputs(), &["Tracks", "CAM"]);
         assert_eq!(kind.image_input_count(), 0);
@@ -3525,7 +3544,7 @@ mod tests {
         assert_eq!(kind.mask_slot(), usize::MAX);
         assert_eq!(kind.default_input_slot(), Some(0));
         assert!(!kind.is_source());
-        assert_eq!(kind.display_name(), "Scene 3D");
+        assert_eq!(kind.display_name(), "3D Scene");
         assert_eq!(kind.class_name(), "Scene3D");
         assert!(kind.default_params().iter().any(|p| p.key == "inherit"));
         assert!(
@@ -3552,7 +3571,7 @@ mod tests {
         assert!(NodeKind::ALL.contains(&NodeKind::CameraTracker3D));
         assert!(!NodeKind::CameraTracker3D.is_creatable());
 
-        // Everything else in 3D, including Camera 3D, stays available.
+        // Everything else in 3D, including 3D Camera, stays available.
         assert!(NodeKind::Camera3D.is_creatable());
         assert!(NodeKind::Projector3D.is_creatable());
         assert!(NodeKind::Scene3D.is_creatable());
@@ -3575,7 +3594,7 @@ mod tests {
         assert_eq!(kind.inputs(), &["Scene"]);
         assert_eq!(kind.image_input_count(), 1);
         assert_eq!(kind.mask_slot(), usize::MAX);
-        // The camera lives on the Scene 3D hub's CAM socket, so the renderer's
+        // The camera lives on the 3D Scene hub's CAM socket, so the renderer's
         // only socket receives the scene itself.
         assert_eq!(kind.default_input_slot(), Some(0));
         assert!(
@@ -3704,7 +3723,7 @@ mod tests {
         ] {
             assert!(projector.iter().any(|p| p.key == key), "projector missing {key}");
         }
-        // Transform controls are grouped like Camera 3D so the inspector can
+        // Transform controls are grouped like 3D Camera so the inspector can
         // keep position, rotation and scale apart.
         for key in ["translate_x", "translate_y", "translate_z"] {
             assert_eq!(
@@ -3780,20 +3799,30 @@ mod tests {
         for (name, kind) in [
             ("Camera3D", NodeKind::Camera3D),
             ("Camera 3D", NodeKind::Camera3D),
+            ("3D Camera", NodeKind::Camera3D),
             ("camera", NodeKind::Camera3D),
             ("CameraTracker3D", NodeKind::CameraTracker3D),
             ("Camera Tracker 3D", NodeKind::CameraTracker3D),
+            ("3D Camera Tracker", NodeKind::CameraTracker3D),
             ("camsolver", NodeKind::CameraTracker3D),
             ("track3d", NodeKind::CameraTracker3D),
             ("Light3D", NodeKind::Light3D),
             ("Light 3D", NodeKind::Light3D),
+            ("3D Light", NodeKind::Light3D),
             ("light", NodeKind::Light3D),
             ("pointlight", NodeKind::Light3D),
             ("Card3D", NodeKind::Card3D),
+            ("Card 3D", NodeKind::Card3D),
+            ("3D Card", NodeKind::Card3D),
             ("card", NodeKind::Card3D),
             ("plane3d", NodeKind::Card3D),
+            ("Projector3D", NodeKind::Projector3D),
+            ("Projector 3D", NodeKind::Projector3D),
+            ("3D Projector", NodeKind::Projector3D),
+            ("projector", NodeKind::Projector3D),
             ("Scene3D", NodeKind::Scene3D),
             ("Scene 3D", NodeKind::Scene3D),
+            ("3D Scene", NodeKind::Scene3D),
             ("scene", NodeKind::Scene3D),
             ("merge3d", NodeKind::Scene3D),
             ("Transform3D", NodeKind::Transform3D),
@@ -3801,10 +3830,22 @@ mod tests {
             ("axis", NodeKind::Transform3D),
             ("Model3D", NodeKind::Model3D),
             ("Model 3D", NodeKind::Model3D),
+            ("3D Model", NodeKind::Model3D),
             ("model", NodeKind::Model3D),
             ("glb", NodeKind::Model3D),
             ("abc", NodeKind::Model3D),
             ("alembic", NodeKind::Model3D),
+            ("Material3D", NodeKind::Material3D),
+            ("Material 3D", NodeKind::Material3D),
+            ("3D Material", NodeKind::Material3D),
+            ("pbr", NodeKind::Material3D),
+            ("Text3D", NodeKind::Text3D),
+            ("Text 3D", NodeKind::Text3D),
+            ("3D Text", NodeKind::Text3D),
+            ("Particle3D", NodeKind::Particle3D),
+            ("Particle 3D", NodeKind::Particle3D),
+            ("3D Particles", NodeKind::Particle3D),
+            ("3D Particle", NodeKind::Particle3D),
             ("ScanlineRender", NodeKind::ScanlineRender),
             ("Scanline Render", NodeKind::ScanlineRender),
             ("render", NodeKind::ScanlineRender),
@@ -3816,6 +3857,27 @@ mod tests {
             let json = serde_json::to_string(&kind).unwrap();
             assert_eq!(serde_json::from_str::<NodeKind>(&json).unwrap(), kind);
             assert!(!kind.describe().is_empty());
+        }
+    }
+
+    #[test]
+    fn three_d_display_names_use_the_3d_prefix() {
+        for (kind, expected) in [
+            (NodeKind::Camera3D, "3D Camera"),
+            (NodeKind::CameraTracker3D, "3D Camera Tracker"),
+            (NodeKind::Card3D, "3D Card"),
+            (NodeKind::Projector3D, "3D Projector"),
+            (NodeKind::Light3D, "3D Light"),
+            (NodeKind::Scene3D, "3D Scene"),
+            (NodeKind::Model3D, "3D Model"),
+            (NodeKind::Material3D, "3D Material"),
+            (NodeKind::Text3D, "3D Text"),
+            (NodeKind::Particle3D, "3D Particles"),
+            (NodeKind::Transform3D, "Transform 3D"),
+            (NodeKind::ScanlineRender, "Scanline Render"),
+        ] {
+            assert_eq!(kind.display_name(), expected, "{}", kind.class_name());
+            assert_eq!(kind.shelf_label(), expected, "{}", kind.class_name());
         }
     }
 

@@ -75,7 +75,7 @@ pub const PROJECTION_OPTIONS: &[&str] = &["Perspective", "Orthographic"];
 /// A placed camera with a lens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
-    /// Accumulated `Transform3D` matrix above the Camera 3D node. The node's
+    /// Accumulated `Transform3D` matrix above the 3D Camera node. The node's
     /// own translate/rotate/scale still live in the fields below; `world()`
     /// composes them with this matrix. Keeping the parent separate means the
     /// inspector keeps showing the artist's own numbers while a rig moves the

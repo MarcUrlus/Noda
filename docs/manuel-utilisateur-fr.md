@@ -29,7 +29,7 @@ LRU borné évite de recalculer les branches inchangées. Le cache est indexé p
 `(node, frame, largeur, hauteur)`.
 
 Il n’existe pas de « scène 3D » séparée : une scène est une **lecture du
-graphe**. `Scanline Render` consulte un `Scene 3D`, lequel rassemble caméra,
+graphe**. `Scanline Render` consulte un `3D Scene`, lequel rassemble caméra,
 plans, lumières et transformations. Le résultat redevient une image RGBA
 ordinaire, consommable par n’importe quel node 2D.
 
@@ -206,17 +206,17 @@ La liste complète et maintenue des raccourcis est
 
 ### 4.3 Monter une scène 3D
 
-1. Créer `Scene 3D` ; y brancher un `Camera 3D` sur CAM.
-2. Ajouter `Card 3D`, `Light 3D`, `Model 3D`, `Text 3D`, `Particle 3D` et/ou
-   `Projector 3D` sur les entrées Object.
-3. Utiliser `Transform 3D` comme pivot parent et `Material 3D` comme surcharge
+1. Créer `3D Scene` ; y brancher un `3D Camera` sur CAM.
+2. Ajouter `3D Card`, `3D Light`, `3D Model`, `3D Text`, `3D Particles` et/ou
+   `3D Projector` sur les entrées Object.
+3. Utiliser `Transform 3D` comme pivot parent et `3D Material` comme surcharge
    PBR d’un modèle.
 4. Brancher le hub sur l’entrée Scene de `Scanline Render`. L’image obtenue
    peut ensuite passer par n’importe quel node 2D.
 
-Sur `Camera 3D`, `Projector 3D`, `Card 3D`, `Text 3D`, `Light 3D`, `Model 3D` et
-`Particle 3D`, les tiroirs Translate et Rotate n’ont pas de case **Link X/Y**.
-Le tiroir Scale — ou Size pour Card 3D — porte une case **Lock Scale**,
+Sur `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model` et
+`3D Particles`, les tiroirs Translate et Rotate n’ont pas de case **Link X/Y**.
+Le tiroir Scale — ou Size pour 3D Card — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
 
@@ -777,15 +777,16 @@ haut.
 
 #### `Model3D`
 
-- **Rôle :** Importer un modèle GLB, glTF, OBJ, FBX ou Alembic avec remplacement par un Material 3D.
+- **Rôle :** Importer un modèle GLB, glTF, OBJ, FBX ou Alembic avec remplacement par un 3D Material.
 - **Connecteurs :** `Material`
 - **Réglages :** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Model › Visible`.
 
 #### `Material3D`
 
-- **Rôle :** Matériau PBR réutilisable pour les objets 3D.
+- **Rôle :** Matériau PBR réutilisable pour les objets 3D. Il s’applique au maillage importé par `Model3D`, pas aux `Card3D`, `Text3D` ou `Particle3D`.
 - **Connecteurs :** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (de haut en bas ; `DISP` est l’entrée du bas)
 - **Réglages :** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **UV :** les images sont échantillonnées avec les UV interpolés du maillage (`TEXCOORD_0` glTF, `vt` OBJ, `LayerElementUV` FBX ou `uv` Alembic). `COLOR` donne l’albedo, `METAL` et `ROUGH` utilisent sa luminance, `A` sert de seuil alpha par texel et `DISP` déplace les sommets à leur UV. Le filtrage est au texel le plus proche avec répétition ; sans UV, l’image est lue en `(0, 0)`.
 
 #### `Text3D`
 

@@ -53,7 +53,7 @@ pub struct CardInstance {
     pub texture: Option<Arc<Image>>,
     /// Multiplied into all four channels, because the colour is premultiplied.
     pub opacity: f32,
-    /// Linear RGB tint. Extruded Text 3D layers darken this for depth.
+    /// Linear RGB tint. Extruded 3D Text layers darken this for depth.
     pub tint: [f32; 3],
     /// Draw both faces instead of culling the back one.
     pub double_sided: bool,

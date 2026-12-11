@@ -2774,7 +2774,7 @@ impl Renderer {
                 // static value even though 2D parameters animated correctly.
                 let scene_graph = crate::script::eval_graph(g, fmt, frame as f32);
                 // The renderer has one Scene socket only: the camera is the
-                // CAM input of the Scene 3D hub feeding that socket.
+                // CAM input of the 3D Scene hub feeding that socket.
                 let camera_root = scene::scene_camera(&scene_graph, scene_root);
                 let scene_aspect = fmt.width as f32 / fmt.height.max(1) as f32;
                 let plan = scene::compile_with_aspect(
@@ -2839,7 +2839,7 @@ impl Renderer {
                     for (index, part) in model.model.parts.iter().enumerate() {
                         let mut material =
                             model.material.clone().unwrap_or_else(|| part.material.clone());
-                        // Material 3D is a data node, so the compiler can only
+                        // 3D Material is a data node, so the compiler can only
                         // carry its sockets as node ids. Resolve them here
                         // where the graph and current frame are available.
                         if let (Some(src), Some(disp)) =
@@ -4069,7 +4069,7 @@ fn load_image(path: &str, premultiply: bool, force_linear: bool) -> Result<Image
     load_image_scaled(path, premultiply, force_linear, None)
 }
 
-/// Decode a still for display-only overlays such as the Camera 3D backdrop.
+/// Decode a still for display-only overlays such as the 3D Camera backdrop.
 /// The image is premultiplied like FileIn output, so callers can reuse
 /// `Image::to_rgba8_display` and get the same colour pipeline as a card plate.
 pub fn load_still(path: &str) -> Result<Image, String> {
@@ -4450,7 +4450,7 @@ mod tests {
         let img = Renderer::new().render(&g, render, 1, &fmt).unwrap();
         assert_eq!((img.w, img.h), (160, 90));
         let opaque = img.px.iter().filter(|p| p[3] > 0.01).count();
-        assert!(opaque > 0, "Text 3D must rasterise visible glyphs");
+        assert!(opaque > 0, "3D Text must rasterise visible glyphs");
     }
 
     #[test]
@@ -4472,7 +4472,7 @@ mod tests {
         let img = Renderer::new().render(&g, render, 24, &fmt).unwrap();
         assert_eq!((img.w, img.h), (160, 90));
         let opaque = img.px.iter().filter(|p| p[3] > 0.01).count();
-        assert!(opaque > 0, "Particle 3D must rasterise visible sprites");
+        assert!(opaque > 0, "the 3D Particles node must rasterise visible sprites");
     }
 
     #[test]
@@ -4673,7 +4673,7 @@ mod tests {
         assert!(r.log.iter().all(|m| !m.contains("no Camera3D")));
     }
 
-    /// The Projector 3D comp must survive a round trip and visibly replace the
+    /// The 3D Projector comp must survive a round trip and visibly replace the
     /// card's own colours with the checker plate through the projector lens.
     #[test]
     fn projector_reference_comp_loads_and_renders() {

@@ -131,11 +131,11 @@ pub struct PbrMaterial {
     pub alpha_cutoff: Option<f32>,
     /// Decoded base-colour texture, sampled in linear space.
     pub base_color_texture: Option<Arc<Image>>,
-    /// Per-texel metallic, driven by Material 3D's METAL socket.
+    /// Per-texel metallic, driven by 3D Material's METAL socket.
     pub metallic_texture: Option<Arc<Image>>,
-    /// Per-texel roughness, driven by Material 3D's ROUGH socket.
+    /// Per-texel roughness, driven by 3D Material's ROUGH socket.
     pub roughness_texture: Option<Arc<Image>>,
-    /// Per-texel alpha cutoff, driven by Material 3D's CO socket.
+    /// Per-texel alpha cutoff, driven by 3D Material's CO socket.
     pub cutoff_texture: Option<Arc<Image>>,
     /// Height-driven vertex displacement. `None` keeps the original geometry.
     pub displacement: Option<Displacement>,

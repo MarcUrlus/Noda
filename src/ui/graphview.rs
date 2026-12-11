@@ -597,7 +597,7 @@ fn clamp_header_height(value: f32, available: f32) -> f32 {
     crate::util::clamp_f32(value, 12.0, available.max(0.0))
 }
 
-/// Preferred title-strip height in graph space. Scene 3D is a socket hub, so
+/// Preferred title-strip height in graph space. 3D Scene is a socket hub, so
 /// its header grows with the tile instead of staying a thin 21 px ribbon; a
 /// default scene keeps the usual compact strip.
 fn header_height_world(n: &Node) -> f32 {
@@ -745,7 +745,7 @@ fn input_side(label: &str) -> PortSide {
     }
 }
 
-/// Material 3D keeps its stored socket order for project compatibility, but
+/// 3D Material keeps its stored socket order for project compatibility, but
 /// the graph draws DISP last: alpha first, then the PBR channels, displacement
 /// at the bottom where it reads as the final modifier.
 fn material_visual_rank(i: usize) -> Option<usize> {
@@ -813,7 +813,7 @@ fn port_out_world(n: &Node) -> Pos2 {
 }
 
 fn port_caption(n: &Node, i: usize) -> String {
-    // Speck, SpeckColor and Material 3D have many differently named inputs.
+    // Speck, SpeckColor and 3D Material have many differently named inputs.
     // Their captions must name the actual socket; collapsing them all to "IN"
     // makes the node impossible to wire correctly.
     if matches!(
@@ -1217,7 +1217,7 @@ fn port_color(node: &Node, slot: usize) -> Color32 {
         "Foreground" | "A" | "Source" => theme::PORT_FOREGROUND,
         "Background" | "B" => theme::PORT_BACKGROUND,
         "Mask" | "Matte" => theme::PORT_MASK,
-        // The camera socket of a Scene 3D hub is data, not another object.
+        // The camera socket of a 3D Scene hub is data, not another object.
         "CAM" => Color32::from_rgb(255, 214, 92),
         _ => theme::PORT,
     }
@@ -2023,9 +2023,9 @@ pub fn show(
                 }
             }
 
-            // Camera, Model and Material 3D are data/scene nodes with no image
+            // Camera, Model and 3D Material are data/scene nodes with no image
             // to preview. They keep the compact body used by Transform 3D and
-            // Card 3D rather than showing an empty black thumbnail square.
+            // 3D Card rather than showing an empty black thumbnail square.
             if n.kind.shows_source_thumbnail() && !n.preview_collapsed {
                 if let Some(t) = thumbs.get(&n.id) {
                     let pad = 5.0 * zoom;
@@ -3190,7 +3190,7 @@ mod tests {
         let node = Node::new(
             1,
             NodeKind::Material3D,
-            "Material 3D".into(),
+            "3D Material".into(),
             [0.0, 0.0],
         );
         let captions: Vec<_> = (0..node.inputs.len())

@@ -3,7 +3,7 @@
 //! `gltf`, `obj` and `fbx_model` all end up here: a [`Model`] is a flat list of
 //! drawable [`ModelPart`]s, each carrying a mesh, a material and the world
 //! transform it sits at when the file is at rest. Keeping one type means the
-//! rasteriser, the viewport and the Material 3D override never need to know
+//! rasteriser, the viewport and the 3D Material override never need to know
 //! which format a model came from.
 //!
 //! Animation is optional and deliberately simple. A file that animates is a

@@ -972,7 +972,7 @@ fn paint_roto_tool_cursor(painter: &egui::Painter, tool: usize, p: Pos2) {
 
 /// A Fusion-style progress card over the plate while a long computation runs.
 /// The stage name makes it obvious that Noda is computing, not hung. Shared by
-/// the Camera 3D solve and the incremental ContactSheet build.
+/// the 3D Camera solve and the incremental ContactSheet build.
 fn paint_compute_progress(
     painter: &egui::Painter,
     img_rect: Rect,

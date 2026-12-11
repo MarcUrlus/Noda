@@ -5,18 +5,18 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-shortcuts-material-viewport.zip`
+Asset: `Noda-Portable-2026-12-11-3d-names-uv.zip`
 
 SHA-256:
 
 ```text
-988da8607d20a3cf65e103eff320c3de552a2a15ad62de9c93fe95976490ed6a
+b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-2ae11100be34b1170e5d97006cc0e18512d56570e7169af3378007fc3e667932
+1058a15f7895637998aa30c318dc71543556d0d19ff3b49156671dc710a3d516
 ```
 
 ## Quick start
@@ -38,7 +38,7 @@ SHA-256:
   constant.
 - Roto layer drawers, clearer stacked Items and a ContactSheet progress card.
 - Light intensity slider travel 1–5 with a slider-only lock checkbox.
-- Viewer size now follows the image chain instead of a Camera 3D backdrop.
+- Viewer size now follows the image chain instead of a 3D Camera backdrop.
 - Curve Editor axes use fixed RGB colours: X/R pure red, Y/G pure green, Z/B
   pure blue, including keys and Bezier handles. Scalar parameters named for an
   axis (`Translate X`, `Rotate Z`, `X Scale`, `radius_y`) follow their axis
@@ -50,18 +50,30 @@ SHA-256:
 - Placed 3D objects no longer show Link X/Y on Translate/Rotate; their
   Scale/Size drawer and 3D toolbar carry a **Lock Scale** checkbox that disables
   the slider and gizmo while typed values stay editable.
-- Particle 3D uses a sphere emitter icon, draws particles as small squares and
+- 3D Particles uses a sphere emitter icon, draws particles as small squares and
   accepts an optional IMG plate for particle colour and alpha. It remains an
   open work item on the main trunk.
 - Transform 2D has a dedicated **Motion Blur** drawer with Natron-style
   shutter, offset and sample controls.
-- Material 3D sockets are now `A`, `COLOR`, `METAL`, `ROUGH`, `DISP` from top
+- 3D Material sockets are now `A`, `COLOR`, `METAL`, `ROUGH`, `DISP` from top
   to bottom; stored socket indices stay compatible with existing projects.
-- The 3D viewport can show colour plates on cards, Text 3D objects and models
-  under the wireframe, with a **Lit** toggle that previews Light 3D colour and
+- The 3D viewport can show colour plates on cards, 3D Text objects and models
+  under the wireframe, with a **Lit** toggle that previews 3D Light colour and
   falloff without changing final `Scanline Render` output.
-- Text 3D remains a real scene object and shares the installed-font catalogue
-  with the 2D Text node. It joins Particle 3D as an open main-trunk work item.
+- 3D Text remains a real scene object and shares the installed-font catalogue
+  with the 2D Text node. It joins 3D Particles as an open main-trunk work item.
+- The 3D nodes now use the clearer English display names **3D Camera**, **3D
+  Card**, **3D Projector**, **3D Material**, **3D Scene**, **3D Light**, **3D
+  Text**, **3D Particles**, **3D Model** and **3D Camera Tracker**; **Transform
+  3D** and **Scanline Render** keep their existing names. Class identifiers and
+  script aliases stay compatible, and old projects migrate their untouched
+  default node names once.
+- 3D Material samples the first UV set of meshes imported through 3D Model:
+  glTF `TEXCOORD_0`, OBJ `vt`, FBX `LayerElementUV` or Alembic `uv`. UVs are
+  interpolated perspective-correctly; `COLOR` is albedo, `METAL` and `ROUGH`
+  use luma, `A` is a per-texel alpha cutoff and `DISP` displaces vertices.
+  Sampling is nearest-texel with repeat wrapping; there is no UV transform,
+  tiling control or alternate-UV-set selector yet.
 - Both user manuals ship in `docs/`: `manuel-utilisateur-fr.md` and
   `user-manual-en.md`.
 - A canonical bilingual `docs/KEYBOARD-SHORTCUTS.md` sheet ships in every ZIP.

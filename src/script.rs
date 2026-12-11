@@ -2627,7 +2627,7 @@ mod tests {
         assert_eq!(last.kind, LogKind::Error);
         assert!(last.text.contains("disabled in this build"));
 
-        // Camera 3D and the rest of 3D remain available in this build.
+        // 3D Camera and the rest of 3D remain available in this build.
         state.execute("Cam = Camera3D()", &mut project);
         assert_eq!(
             project.graph.by_name("Cam").unwrap().kind,
