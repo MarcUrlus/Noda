@@ -5854,3 +5854,82 @@ the asset digest as
 `sha256:109d7db9be46a09e03bdf7ce78974843b1f7f38f3aff9f884eb8b4f4b6671d69`,
 matching the local ZIP. The repository remains private and the release remains
 unpublished until explicit confirmation.
+
+## 3D scale lock, Particle 3D and Transform motion blur — 2026-12-11
+
+### Request and behaviour
+
+The user asked to remove Link X/Y beside Translate and Rotate on Camera 3D,
+Projector 3D, Card 3D, Text 3D, Light 3D and Model 3D, and to add a persistent
+**Lock Scale** checkbox beside Scale — Size for Card 3D — both in the inspector
+and in the 3D viewport. Particle 3D was also included: the emitter must use a
+sphere icon, particles must read as small squares, and an image must be able to
+supply particle colour and alpha. Particle work remains an open main-trunk
+project. Finally, Transform 2D gained a Natron-style Motion Blur drawer.
+
+`ui::params::xy_link_supported()` now excludes all seven placed 3D object kinds.
+`node_has_scale_lock()` and `scale_lock_guards()` drive a drawer-header checkbox
+that disables scale sliders while leaving numeric entry editable. In
+`ui::viewport3d`, `GizmoFrame.scale_locked` hides and blocks the uniform and
+axis scale handles, and the toolbar offers the same checkbox for the selected
+object. The state is stored as a normal `lock_scale` boolean parameter.
+
+`scene::icons::IconKind::Emitter` emits a generated UV sphere mesh. The sprite
+default is now `Square`, and each live particle is painted as a small square in
+the viewport. `CompiledEmitter.texture_source` records the first IMG input and
+the renderer uses that plate's RGB and alpha when present, otherwise the
+generated sprite. `engine::transform2d_motion_blur()` samples keyed transform
+values across the shutter interval and averages premultiplied linear warps; it
+is off by default so existing comps and the deterministic self-test are
+unchanged.
+
+### Tests added
+
+`placed_3d_objects_use_scale_lock_instead_of_link_xy`,
+`locked_scale_removes_the_gizmo_scale_handle`,
+`particle_emitter_icon_is_a_sphere`, and
+`transform_motion_blur_streaks_keyed_translation`. The focused regression
+suite and the full library suite pass.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1150 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 76.49)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            214 files OK, LF only, no BOM, no CR
+ZIP entries                                        215, slash-only, no directories, both manuals included
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           06a722fc6cd9f7526427d447e5f23b3bcf61a08f4d0e31252030d7a253984fa6
+dist/Noda-Portable-2026-12-11-scale-lock-motion-blur.zip
+                           b7158097eec3c854a5f256416e3ec55a12228195ae0801bf4e1a0573712a9d7c
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+The first benchmark run of the previous session was a cold-cache outlier; this
+release run passed on the first attempt. The repeated incremental-directory
+lock warnings are environmental noise and did not affect compilation or tests.
+
+### GitHub sync
+
+Main trunk commit `3b62db6` was mirrored into the clean lightweight GitHub
+import as `1076473` and pushed to private `MarcUrlus/Noda` `master`. The draft
+release `v2026.12.11` was refreshed from `PUBLIC_RELEASE_NOTES.md`; its previous
+semantic-axis ZIP was removed and
+`Noda-Portable-2026-12-11-scale-lock-motion-blur.zip` was uploaded. GitHub
+reports the asset digest as
+`sha256:b7158097eec3c854a5f256416e3ec55a12228195ae0801bf4e1a0573712a9d7c`,
+matching the local ZIP. The GET-by-tag endpoint does not list draft releases,
+so the draft was located through the authenticated releases list before it was
+patched. The repository remains private and the release remains unpublished
+until explicit confirmation.
