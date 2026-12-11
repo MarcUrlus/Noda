@@ -6451,9 +6451,9 @@ deterministic 2D path is untouched by the text work.
 
 ```text
 dist/Noda-Portable/noda.exe
-                           018d483ea0907c8b3d5681c424fc3ad08278f6d17e38d5541a6a11d57efc5b40
+                           91d38aaec184cc5b45e43691e5117fc09c0698fa7d504ec497ec953032d90fc6
 dist/Noda-Portable-2026-12-11-3d-names-uv-mesh-text.zip
-                           f009216e70ad669198b2c029d8e14f1e30322f4d9869160be747b565411bc434
+                           dee9788abe48a63beffa1c6437d5f69448181e3fb4f33c73ca661b9e250fc757
 ```
 
 Packaging reported 215 checksummed files and 216 ZIP entries, no directory
@@ -6485,3 +6485,72 @@ window is recorded as a regression. Recorded clean-window figures for this batch
 are `graph_eval_p95_ms` 104.73–113.55 and `full_frame_render_ms` 87.53–95.64,
 both under the 120 ms target. A stable figure needs an idle machine or an
 averaged/median metric; the target values in `targets.toml` were left unchanged.
+
+## 3D Text bevel direction — 2026-12-11
+
+### Report
+
+The user reported that the bevel was inverted: *« Le Bevel de texte fonctionne à
+l'enver. Il devrait bisauter les bords vers l'extérieur et il semble le faire
+vers l'intérieur. »*
+
+The report was correct. The wall stack was
+
+```text
+(outline, 0) → (inset, −bevel) → (inset, −(extrude−bevel)) → (outline, −extrude)
+```
+
+so the flat caps sat at the full outline and the body was *narrower* than them.
+The widest points of the solid were the cap edges, and the surface fell away
+inwards behind them: a groove cut into the side, which is what the user saw.
+
+### First attempt, and why it was wrong
+
+The first correction moved the inset to the caps — face shrunk, rim back out to
+the true outline. A unit test on the ring stack passed, but measuring the front
+cap area of an `O` showed the model was unsound:
+
+```text
+bevel=0.00  cap area = 0.21714
+bevel=0.04  cap area = 0.02202
+bevel=0.12  cap area = 0.32095
+```
+
+A glyph stroke is thin — the `O` stroke is about 0.08 — so insetting the face by
+0.04 consumes the whole ring, and by 0.12 the offset inverts and the counter
+closes into a solid disc. Insetting a face is simply the wrong model for text:
+there is no material to spare.
+
+### Final model
+
+The bevel now grows the rim *outwards* and leaves the face at its full size,
+which is how a curve bevel behaves in Blender:
+
+```text
+(outline, 0) → (grown, −bevel) → (grown, −(extrude−bevel)) → (outline, −extrude)
+```
+
+with `grown = offset_ring(ring, bevel, grow_left(ring, is_hole))`. Growing an
+outline only ever widens it, so the failure mode that destroyed the first attempt
+cannot occur. Growing the *material* into a counter does shrink that counter, so
+a bevel wider than a counter is detected by area sign or a 95% area loss and
+dropped for that contour, leaving a plain wall strip rather than a self-crossing
+ring.
+
+Verified three ways:
+
+- `bevel_widens_the_rim_past_the_outline` — the face equals the outline and the
+  rim is wider, one bevel behind it.
+- `bevel_leaves_the_face_untouched` — the front cap area of an `O` is identical
+  at bevel 0.04 and 0.12; this is the test the first attempt failed.
+- `wall_without_a_bevel_keeps_the_outline` — no bevel still yields one strip.
+- Rendering: an `I` viewed nearly edge-on now silhouettes as a barrel, widest at
+  mid-depth and tapering to both caps, where before it had notches. A large
+  bevel renders as a rounded outward rim with the `O` counter intact, and the
+  shipped comp `Comps/3D Text.noda` is unchanged.
+
+`cargo test --lib` reports 1177 passed, 0 failed, 5 ignored; `cargo test --bins`
+reports 2 passed. `noda.exe` and the archive were rebuilt after the fix, and the
+hash block in the validation section above was updated to the rebuilt artifacts
+so it describes what actually ships; its `1174` test count is the figure that
+batch was validated at, before these three tests were added.

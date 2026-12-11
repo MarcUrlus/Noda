@@ -543,6 +543,35 @@ fn extrude_contours(
         }
     }
 
+    // A bevel grows the rim *outwards* past the true outline and leaves the flat
+    // face at its full size. That is how a bevel on a curve reads: the edge is
+    // rounded outward, the silhouette swells, and the face you read head on is
+    // untouched. Insetting the face instead (the opposite arrangement) eats the
+    // stroke — a glyph stroke is thin, so a bevel of even a few hundredths
+    // consumes the whole counter and closes an 'O' into a disc.
+    let outsets: Vec<Option<Vec<[f32; 2]>>> = contours
+        .iter()
+        .enumerate()
+        .map(|(index, ring)| {
+            if bevel <= 1.0e-6 || extrude - bevel <= 1.0e-6 {
+                return None;
+            }
+            let grown = offset_ring(ring, bevel, grow_left(ring, depths[index] % 2 == 1))?;
+            // Growing an outline only ever widens it, but growing the material
+            // into a counter shrinks that counter: if the bevel is wider than
+            // the counter the ring inverts. Drop the bevel rather than emit a
+            // ring that crosses itself.
+            let original = signed_area(ring);
+            let grown_area = signed_area(&grown);
+            if grown_area.signum() != original.signum()
+                || grown_area.abs() < original.abs() * 0.05
+            {
+                return None;
+            }
+            Some(grown)
+        })
+        .collect();
+
     for (outer_index, outer) in contours.iter().enumerate() {
         if depths[outer_index] % 2 != 0 {
             continue;
@@ -598,24 +627,7 @@ fn extrude_contours(
     }
 
     for (index, ring) in contours.iter().enumerate() {
-        // A bevel pulls the wall inwards, i.e. the opposite of the bold growth
-        // direction. When the offset collapses (a glyph stroke thinner than
-        // twice the bevel) there is no room for a bevel ring, so the wall stays
-        // a plain quad strip.
-        let inset = if bevel > 1.0e-6 {
-            offset_ring(ring, bevel, !grow_left(ring, depths[index] % 2 == 1))
-        } else {
-            None
-        };
-        let rings: Vec<(Vec<[f32; 2]>, f32)> = match inset {
-            Some(inset) => vec![
-                (ring.clone(), 0.0),
-                (inset.clone(), -bevel),
-                (inset, -(extrude - bevel)),
-                (ring.clone(), -extrude),
-            ],
-            None => vec![(ring.clone(), 0.0), (ring.clone(), -extrude)],
-        };
+        let rings = wall_rings(ring, outsets[index].as_deref(), extrude, bevel);
 
         for pair in rings.windows(2) {
             let (a, za) = &pair[0];
@@ -649,6 +661,37 @@ fn extrude_contours(
                 );
             }
         }
+    }
+}
+
+/// The ring stack of one contour's side wall, ordered from the front cap to the
+/// back cap.
+///
+/// With a bevel the wall leaves the face at the true outline, swells outwards by
+/// the bevel over one bevel of depth, stays there through the body, and returns
+/// to the outline at the back cap. The face therefore keeps its full size and
+/// the edge rounds *outwards*, which is what a bevel on a curve looks like.
+///
+/// Tucking the wall inwards under the cap — the opposite arrangement — reads as
+/// a groove cut inwards, and insetting the face itself is worse still: a glyph
+/// stroke is thin, so the face collapses and a counter like an 'O' closes up.
+///
+/// When the offset collapses or the bevel would eat the whole extrusion, the
+/// wall stays a plain quad strip.
+fn wall_rings(
+    ring: &[[f32; 2]],
+    outset: Option<&[[f32; 2]]>,
+    extrude: f32,
+    bevel: f32,
+) -> Vec<(Vec<[f32; 2]>, f32)> {
+    match outset {
+        Some(outset) if bevel > 1.0e-6 && extrude - bevel > 1.0e-6 => vec![
+            (ring.to_vec(), 0.0),
+            (outset.to_vec(), -bevel),
+            (outset.to_vec(), -(extrude - bevel)),
+            (ring.to_vec(), -extrude),
+        ],
+        _ => vec![(ring.to_vec(), 0.0), (ring.to_vec(), -extrude)],
     }
 }
 
@@ -942,11 +985,126 @@ mod tests {
     fn bevel_adds_a_ring_to_the_wall() {
         let plain = build(&style("I", 0.4)).expect("plain");
         let mut bevelled_style = style("I", 0.4);
-        bevelled_style.bevel = 0.05;
+        // An 'I' stem is ~0.063 wide, so the bevel has to stay under half of
+        // that or the offset inverts and the bevel is (correctly) dropped.
+        bevelled_style.bevel = 0.02;
         let bevelled = build(&bevelled_style).expect("bevel");
         assert!(
             bevelled.vertices.len() > plain.vertices.len(),
             "a bevel must split the wall into two rings"
         );
+
+        // And it must round outwards: the flat face is the narrow ring and the
+        // widest point is the rim, one bevel behind it.
+        let width_at = |mesh: &Mesh, target: f32| {
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for vertex in &mesh.vertices {
+                if (vertex.position.z - target).abs() > 1.0e-4 {
+                    continue;
+                }
+                min = min.min(vertex.position.x);
+                max = max.max(vertex.position.x);
+            }
+            max - min
+        };
+        let cap = width_at(&bevelled, 0.0);
+        let rim = width_at(&bevelled, -bevelled_style.bevel);
+        assert!(
+            cap > 0.0 && rim > cap + 1.0e-4,
+            "the cap ({cap}) must be narrower than the rim ({rim})"
+        );
     }
+
+    /// The bevel must round the rim *outwards*: the face keeps its full size and
+    /// the silhouette swells past the true outline. The opposite arrangement
+    /// tucks the wall under the cap and reads as a groove cut inwards.
+    #[test]
+    fn bevel_widens_the_rim_past_the_outline() {
+        let square = vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+        // A square is CCW, so `grow_left` is false and `true` shrinks it.
+        let outset = offset_ring(&square, 0.1, false).expect("outset");
+        let rings = wall_rings(&square, Some(&outset), 0.4, 0.1);
+        assert_eq!(rings.len(), 4, "front shoulder, body, back shoulder");
+
+        let width = |ring: &[[f32; 2]]| {
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for point in ring {
+                min = min.min(point[0]);
+                max = max.max(point[0]);
+            }
+            max - min
+        };
+
+        // The face is the true outline, untouched, at the front plane.
+        assert!((rings[0].1 - 0.0).abs() < 1.0e-6);
+        assert!((width(&rings[0].0) - width(&square)).abs() < 1.0e-4);
+
+        // One bevel deep the rim has swelled outwards, and the body stays there.
+        assert!((rings[1].1 + 0.1).abs() < 1.0e-6);
+        assert!(
+            width(&rings[1].0) > width(&square) + 1.0e-4,
+            "the rim must swell past the outline, got {} vs {}",
+            width(&rings[1].0),
+            width(&square)
+        );
+        assert!(width(&rings[2].0) > width(&square) + 1.0e-4);
+
+        // And the back cap returns to the outline.
+        assert!((rings[3].1 + 0.4).abs() < 1.0e-6);
+        assert!((width(&rings[3].0) - width(&square)).abs() < 1.0e-4);
+    }
+
+    /// Without a bevel the wall must stay a single quad strip at the outline.
+    #[test]
+    fn wall_without_a_bevel_keeps_the_outline() {
+        let square = vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+        let rings = wall_rings(&square, None, 0.4, 0.0);
+        assert_eq!(rings.len(), 2);
+        assert_eq!(rings[0].0, square);
+        assert_eq!(rings[1].0, square);
+        assert!((rings[0].1 - 0.0).abs() < 1.0e-6);
+        assert!((rings[1].1 + 0.4).abs() < 1.0e-6);
+    }
+
+    /// A bevel must never touch the face. Insetting the face used to eat the
+    /// stroke: an 'O' went from a ring to a sliver at bevel 0.04 and to a solid
+    /// disc at 0.12. The face area has to be identical with and without a bevel.
+    #[test]
+    fn bevel_leaves_the_face_untouched() {
+        let cap_area = |mesh: &Mesh| {
+            let mut total = 0.0f64;
+            for triangle in mesh.indices.chunks_exact(3) {
+                let point: Vec<_> = triangle
+                    .iter()
+                    .map(|index| mesh.vertices[*index as usize].position)
+                    .collect();
+                if !point.iter().all(|p| p.z.abs() < 1.0e-4) {
+                    continue;
+                }
+                let double = (point[1].x - point[0].x) * (point[2].y - point[0].y)
+                    - (point[2].x - point[0].x) * (point[1].y - point[0].y);
+                total += (double as f64).abs() * 0.5;
+            }
+            total
+        };
+
+        let plain = build(&style("O", 0.3)).expect("plain");
+        let face = cap_area(&plain);
+        assert!(face > 0.0, "the 'O' must have a face");
+
+        for bevel in [0.04f32, 0.12] {
+            let mut st = style("O", 0.3);
+            st.bevel = bevel;
+            let bevelled = build(&st).expect("bevel");
+            let got = cap_area(&bevelled);
+            assert!(
+                (got - face).abs() < 1.0e-4,
+                "a bevel must not reshape the face: bevel {bevel} gave {got}, plain {face}"
+            );
+        }
+    }
+
+
 }

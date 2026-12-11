@@ -2318,8 +2318,11 @@ selector uses the bundled Eurofurence face. **Size** is in world units.
 origin in every alignment mode, and **Align** distributes the shorter lines
 inside that block, so the object always sits on its own pivot. **Bold** widens
 the outline with a mitre-limited offset, and **Underline** adds a bar under each
-line. **Extrude** gives the mesh depth, and **Bevel** splits each side wall into
-two rings with a rounded shoulder. A glyph's holes stay open at any extrusion
+line. **Extrude** gives the mesh depth, and **Bevel** rounds the rim *outwards*:
+the flat face keeps its full size and the wall swells past the outline by the
+bevel amount over one bevel of depth before settling back at the far cap. A
+bevel wider than a counter is dropped for that contour rather than closing the
+hole. A glyph's holes stay open at any extrusion
 depth: the caps are triangulated with their inner contours and the hole walls
 face into the void.
 
