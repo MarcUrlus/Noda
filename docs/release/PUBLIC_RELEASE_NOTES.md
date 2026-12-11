@@ -5,18 +5,18 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-public.zip`
+Asset: `Noda-Portable-2026-12-11-axis-colors.zip`
 
 SHA-256:
 
 ```text
-3d679fabd1267008209629e92c4c94b3eeaad39b5d0e882b28010124175cca53
+824fa0b01541e6aba2b093df2af439c802e2e5349596e8b2600e525fa7b94cbb
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-880f95f037d851c775d72a82579b7764334ecdaffe70e6f091bcd9a9537b83b1
+1a533a6a975f2ba855ea58d9e18f2f7265513716df8c33c8f3a6164e37c3ae2a
 ```
 
 ## Quick start
@@ -38,6 +38,8 @@ SHA-256:
 - Roto layer drawers, clearer stacked Items and a ContactSheet progress card.
 - Light intensity slider travel 1–5 with a slider-only lock checkbox.
 - Viewer size now follows the image chain instead of a Camera 3D backdrop.
+- Curve Editor axes use fixed RGB colours: X/R pure red, Y/G pure green, Z/B
+  pure blue, including keys and Bezier handles.
 - Both user manuals ship in `docs/`: `manuel-utilisateur-fr.md` and
   `user-manual-en.md`.
 

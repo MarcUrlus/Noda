@@ -1597,7 +1597,9 @@ mask points. It has two views:
 * **Curve Editor** — a Fusion-style editor: a hierarchical channel tree and
   text filter on the left, and a single dark green gridded plot on the right
   with value labels, coloured curves, square keys, an orange playhead and
-  orange guides on the selected key. Hover a key for an `x: frame, y: value`
+  orange guides on the selected key. Curve colours are fixed by axis: X/R is
+  pure red, Y/G is pure green and Z/B is pure blue, including keys and Bezier
+  handles. Hover a key for an `x: frame, y: value`
   readout. Selecting a Bezier key reveals its two handles, which can be
   dragged to reshape the segment and therefore change the timing/rhythm
   between keys. Double-clicking the plot adds a key to the selected channel.

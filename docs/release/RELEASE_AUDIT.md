@@ -5684,3 +5684,46 @@ A draft release `v2026.12.11` was created with
 The release is **not published** and the repository is **not public**; both
 remain private until explicit confirmation. `scripts/create_github_release.py`
 reuses cached Git credentials and never prints the token.
+
+## Fixed RGB axis curves — 2026-12-11
+
+The Curve Editor no longer cycles a decorative palette for vector channels.
+`ui::anim::channel_color()` maps the logical component axis to fixed colours:
+X/R `255,0,0`, Y/G `0,255,0`, Z/B `0,0,255`. Curve strokes, channel labels,
+square keys and Bezier handles all use that colour with no opacity reduction,
+so an X curve stays pure red throughout. Non-axis channels (Text, alpha and
+the legacy node dot) keep their previous palette.
+
+Both manuals and the README document the rule. The portable notes were
+updated and the package was rebuilt; the source ZIP and polished draft release
+still need to be synchronised with the private GitHub repository.
+
+### Tests added
+
+`ui::anim` (1: pure RGB mapping for Vec2/Color components and for Roto point
+X/Y/Feather channels built through `channels()`).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1144 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 87.78)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            214 files OK, LF only, no BOM
+ZIP entries                                        215, both manuals included
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           1a533a6a975f2ba855ea58d9e18f2f7265513716df8c33c8f3a6164e37c3ae2a
+dist/Noda-Portable-2026-12-11-axis-colors.zip
+                           824fa0b01541e6aba2b093df2af439c802e2e5349596e8b2600e525fa7b94cbb
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```

@@ -427,6 +427,22 @@ const CHANNEL_COLORS: [Color32; 6] = [
     Color32::from_rgb(160, 160, 230),
 ];
 
+/// Axis colours are fixed in the animation editors: X/R is pure red, Y/G is
+/// pure green and Z/B is pure blue. Other scalar channels keep the legacy
+/// palette so they remain distinguishable without claiming an axis.
+const AXIS_X_COLOR: Color32 = Color32::from_rgb(255, 0, 0);
+const AXIS_Y_COLOR: Color32 = Color32::from_rgb(0, 255, 0);
+const AXIS_Z_COLOR: Color32 = Color32::from_rgb(0, 0, 255);
+
+fn channel_color(value: &Value, component: usize) -> Color32 {
+    match value.component_axis(component) {
+        1 => AXIS_X_COLOR,
+        2 => AXIS_Y_COLOR,
+        3 => AXIS_Z_COLOR,
+        _ => CHANNEL_COLORS[component % CHANNEL_COLORS.len()],
+    }
+}
+
 /// Decimal places in the key-value editor. Stored values stay f32.
 const KEY_VALUE_DECIMALS: usize = 4;
 
@@ -463,7 +479,7 @@ fn channels(project: &Project, filter: Option<usize>) -> Vec<Channel> {
                     node_name: node.name.clone(),
                     key: param.key.clone(),
                     label,
-                    color: CHANNEL_COLORS[c % CHANNEL_COLORS.len()],
+                    color: channel_color(&param.value, c),
                     component: c,
                 });
             }
@@ -2166,12 +2182,11 @@ fn show_curve(
             let v = param.value_at(f).component(ch.component);
             pts.push(Pos2::new(fx, value_to_y(v, lo, hi, plot.top(), plot.height())));
         }
-        let alpha = if is_selected { 255 } else { 190 };
         p.add(egui::Shape::line(
             pts,
             Stroke::new(
                 if is_selected { 2.0_f32 } else { 1.2_f32 },
-                Color32::from_rgba_unmultiplied(ch.color.r(), ch.color.g(), ch.color.b(), alpha),
+                ch.color,
             ),
         ));
 
@@ -2227,9 +2242,9 @@ fn show_curve(
                         let hy = value_to_y(
                             key_v_mix(value, next_v, out[1]), lo, hi, plot.top(), plot.height(),
                         );
-                        p.line_segment([Pos2::new(kx, ky), Pos2::new(hx, hy)], Stroke::new(1.0_f32, Color32::from_rgb(150, 220, 140)));
+                        p.line_segment([Pos2::new(kx, ky), Pos2::new(hx, hy)], Stroke::new(1.0_f32, ch.color));
                         let hsel = st.handle.as_ref().map(|h| h.0 == ch.node && h.1 == ch.key && h.2 == ki && !h.3).unwrap_or(false);
-                        draw_handle(p, Pos2::new(hx, hy), Color32::from_rgb(150, 220, 140), hsel);
+                        draw_handle(p, Pos2::new(hx, hy), ch.color, hsel);
                     }
                 }
                 // The incoming handle drives the previous segment, so it is
@@ -2243,9 +2258,9 @@ fn show_curve(
                     let hy = value_to_y(
                         key_v_mix(prev_v, value, incoming[1]), lo, hi, plot.top(), plot.height(),
                     );
-                    p.line_segment([Pos2::new(kx, ky), Pos2::new(hx, hy)], Stroke::new(1.0_f32, Color32::from_rgb(120, 190, 240)));
+                    p.line_segment([Pos2::new(kx, ky), Pos2::new(hx, hy)], Stroke::new(1.0_f32, ch.color));
                     let hsel = st.handle.as_ref().map(|h| h.0 == ch.node && h.1 == ch.key && h.2 == ki && h.3).unwrap_or(false);
-                    draw_handle(p, Pos2::new(hx, hy), Color32::from_rgb(120, 190, 240), hsel);
+                    draw_handle(p, Pos2::new(hx, hy), ch.color, hsel);
                 }
             }
         }
@@ -2923,6 +2938,34 @@ mod tests {
             .collect();
         assert_eq!(y_only.len(), 2);
         assert_eq!(y_only[0].label, "Points P1 Y");
+    }
+
+    #[test]
+    fn axis_channels_are_pure_red_green_blue() {
+        assert_eq!(channel_color(&Value::Vec2([0.0, 0.0]), 0), AXIS_X_COLOR);
+        assert_eq!(channel_color(&Value::Vec2([0.0, 0.0]), 1), AXIS_Y_COLOR);
+        let colour = Value::Color([0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(channel_color(&colour, 0), AXIS_X_COLOR);
+        assert_eq!(channel_color(&colour, 1), AXIS_Y_COLOR);
+        assert_eq!(channel_color(&colour, 2), AXIS_Z_COLOR);
+        assert_ne!(channel_color(&colour, 3), AXIS_Z_COLOR);
+
+        let mut project = Project::default();
+        let id = project.graph.add_node(NodeKind::Roto, [0.0, 0.0]);
+        project.selected = Some(id);
+        let node = project.graph.node_mut(id).unwrap();
+        *node.param_mut("points").unwrap() = Param::points(
+            "points",
+            "Points",
+            vec![MaskPoint::new([0.2, 0.3], 0.05)],
+        );
+        let points: Vec<Channel> = channels(&project, None)
+            .into_iter()
+            .filter(|ch| ch.key == "points")
+            .collect();
+        assert_eq!(points[0].color, AXIS_X_COLOR);
+        assert_eq!(points[1].color, AXIS_Y_COLOR);
+        assert_eq!(points[2].color, AXIS_Z_COLOR);
     }
 }
 
