@@ -5695,8 +5695,8 @@ so an X curve stays pure red throughout. Non-axis channels (Text, alpha and
 the legacy node dot) keep their previous palette.
 
 Both manuals and the README document the rule. The portable notes were
-updated and the package was rebuilt; the source ZIP and polished draft release
-still need to be synchronised with the private GitHub repository.
+updated and the package was rebuilt. The lightweight GitHub source import and
+the draft release were then synchronised; see the next section.
 
 ### Tests added
 
@@ -5727,3 +5727,17 @@ dist/Noda-Portable-2026-12-11-axis-colors.zip
 extracted --selftest PNG
                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
 ```
+
+## GitHub draft release synchronized — 2026-12-11
+
+The main trunk commit `15a19c1` was mirrored into the clean lightweight GitHub
+import as commit `b372035` and pushed to `MarcUrlus/Noda` `master`. The
+repository remains private. The existing draft release `v2026.12.11` remains
+unpublished; its notes were refreshed from `PUBLIC_RELEASE_NOTES.md`, the old
+`Noda-Portable-2026-12-11-public.zip` asset was removed, and the new
+`Noda-Portable-2026-12-11-axis-colors.zip` asset was uploaded.
+
+GitHub reports the uploaded asset digest as
+`sha256:824fa0b01541e6aba2b093df2af439c802e2e5349596e8b2600e525fa7b94cbb`,
+matching the locally built ZIP. Public visibility and release publication are
+still deliberately deferred until explicit confirmation.
