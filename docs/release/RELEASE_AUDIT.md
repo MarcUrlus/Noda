@@ -5668,3 +5668,19 @@ dist/Noda-Portable-2026-12-11-public.zip
 extracted --selftest PNG
                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
 ```
+
+## GitHub upload — 2026-12-11
+
+The repository `MarcUrlus/Noda` was created **private**. An initial attempt to
+push the full local history (5 587 tracked files, about 4.9 GB of EXR, GLB, DLL
+and sample media) failed after 29 minutes with GitHub HTTP 500. The remote
+`master` therefore contains a clean source import instead: `src/`, `docs/`,
+`scripts/`, `.github/`, `assets/`, root build/licence files and sample comps
+smaller than 2 MB — 281 files, about 15 MB. Large media, logs, portable runtime
+files and generated archives stay local.
+
+A draft release `v2026.12.11` was created with
+`Noda-Portable-2026-12-11-public.zip` (71 728 512 bytes) as its single asset.
+The release is **not published** and the repository is **not public**; both
+remain private until explicit confirmation. `scripts/create_github_release.py`
+reuses cached Git credentials and never prints the token.
