@@ -139,7 +139,7 @@ viewer ne consomment pas d’historique.
 | Viewer | Image, alpha, LUT, exposition, gamma, vue OCIO, zoom/pan, sonde de pixel. Les onglets 3D proposent 1, 2 ou 4 vues et des gizmos. |
 | Tools | Tablette à neuf catégories : Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX. Clic droit dans le graphe ouvre la même liste dans un menu cherchant et groupé par catégorie. |
 | Parameters | Inspecteur du node sélectionné : Controls, sections propres, Mask, Inputs, Strength. Onglets Script, Project et Info. |
-| Timeline | Transport, frame courante, règle, marqueurs In/Out, progression de rendu. `P` sans sélection ouvre les réglages projet. |
+| Timeline | Transport, frame courante, règle, marqueurs In/Out, progression de rendu. `B` sans sélection ouvre les réglages projet. |
 
 Quatre workspaces sont disponibles via le menu **Workspace**. Chaque panneau
 peut être détaché dans une vraie fenêtre Windows, redimensionné, maximisé puis
@@ -163,10 +163,10 @@ mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | Nouveau / ouvrir / sauvegarder |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+C` / `Ctrl+V` | Copier / coller des nodes dans le presse-papiers interne |
-| `Alt+K` ou `Ctrl+Alt+K` | Créer une instance (clone à knobs partagés) du node sélectionné |
+| `Alt+I` | Créer une instance (clone à knobs partagés) du node sélectionné |
 | `Suppr` / `Backspace` | Supprimer la sélection |
 | `Espace` | Lecture / arrêt |
-| `P` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné |
+| `B` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné |
 | `F` | Cadrer la sélection, ou tous les nodes, ou la plage de la timeline |
 | `A` | Basculer Graph ↔ éditeur d’animation |
 | `K` | Keyer tous les paramètres du node sélectionné |
@@ -220,9 +220,14 @@ Le tiroir Scale — ou Size pour Card 3D — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
 
+La vue 3D propose **Textured** et **Lit**. Les plans, le texte 3D et les modèles
+montrent leur plaque de couleur, et les lumières de la scène colorent et
+atténuent les surfaces ; le wireframe reste dessiné par-dessus pour conserver
+les poignées d’édition. Le rendu final reste produit par `Scanline Render`.
+
 ### 4.4 Travailler avec les instances
 
-`Alt+K` crée une tuile séparée dont les knobs restent liés au node maître et
+`Alt+I` crée une tuile séparée dont les knobs restent liés au node maître et
 aux autres instances de la même famille. Les câbles d’entrée restent propres à
 chaque instance. Le badge ambre **I** identifie l’instance ; l’inspecteur
 propose **Detach** (équivalent Nuke Declone). Supprimer le maître rend les
@@ -779,12 +784,12 @@ haut.
 #### `Material3D`
 
 - **Rôle :** Matériau PBR réutilisable pour les objets 3D.
-- **Connecteurs :** `HEIGHT` · `COLOR` · `METAL` · `ROUGH` · `CO`
+- **Connecteurs :** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (de haut en bas ; `DISP` est l’entrée du bas)
 - **Réglages :** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
 
 #### `Text3D`
 
-- **Rôle :** Texte 3D éditable avec taille, espacement et extrusion.
+- **Rôle :** Objet 3D de texte éditable avec taille, espacement et extrusion ; la police peut être choisie parmi toutes les fontes installées sur l’ordinateur. Chantier ouvert avec `Particle3D`.
 - **Connecteurs :** aucun
 - **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Opacity`, `Options › Double Sided`.
 

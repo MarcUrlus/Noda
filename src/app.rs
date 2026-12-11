@@ -983,7 +983,7 @@ fn disconnect_shaken_node(graph: &mut Graph, id: NodeId) -> Option<String> {
     Some(format!("{} now feeds {}", upstream_name, downstream_names.join(", ")))
 }
 
-/// `P` toggles a node's effect without removing its graph links.
+/// `B` toggles a node's effect without removing its graph links.
 fn toggle_bypass(node: &mut Node) -> bool {
     node.bypass = !node.bypass;
     node.bypass
@@ -1030,6 +1030,26 @@ fn fullscreen_viewer_shortcut(modifier: bool, alt: bool, space_pressed: bool) ->
 /// Plain Space still toggles playback; any modifier belongs to another command.
 fn playback_shortcut(modifier: bool, alt: bool, space_pressed: bool) -> bool {
     space_pressed && !modifier && !alt
+}
+
+/// Alt+I creates an instance. Ctrl/Cmd+Alt+I is deliberately excluded so the
+/// old Ctrl+Alt+K combination cannot be reintroduced by accident.
+fn instance_shortcut(i: &egui::InputState) -> bool {
+    i.key_pressed(egui::Key::I)
+        && i.modifiers.alt
+        && !i.modifiers.command
+        && !i.modifiers.ctrl
+        && !i.modifiers.shift
+}
+
+/// B replaces P as the plain bypass toggle. Modified B belongs to text entry
+/// or other commands.
+fn bypass_shortcut(i: &egui::InputState) -> bool {
+    i.key_pressed(egui::Key::B)
+        && !i.modifiers.command
+        && !i.modifiers.ctrl
+        && !i.modifiers.alt
+        && !i.modifiers.shift
 }
 
 /// Write a viewer-sampled straight RGBA value into a colour swatch, respecting
@@ -2562,7 +2582,7 @@ impl SlateApp {
                 frame_target == FrameKeyTarget::DopeSheet,
                 frame_target == FrameKeyTarget::CurveEditor,
                 select_all_anim_keys,
-                i.key_pressed(egui::Key::P),
+                bypass_shortcut(i),
                 plain_create_node_kind(i),
                 !modifier
                     && !i.modifiers.alt
@@ -2587,7 +2607,7 @@ impl SlateApp {
                     && !i.modifiers.shift
                     && !alt
                     && i.key_pressed(egui::Key::V),
-                i.key_pressed(egui::Key::K) && alt && !i.modifiers.shift,
+                instance_shortcut(i),
             )
         });
         if undo {
@@ -2826,7 +2846,7 @@ impl SlateApp {
         }
         self.node_clipboard = copied;
         self.status = format!(
-            "copied {} node(s) — Ctrl+V to paste, Alt+K to make an instance",
+            "copied {} node(s) — Ctrl+V to paste, Alt+I to make an instance",
             self.node_clipboard.len()
         );
     }
@@ -4561,7 +4581,7 @@ impl SlateApp {
                             actions.push(Action::PasteNodes);
                             ui.close_menu();
                         }
-                        if ui.button("Create Instance    Alt+K").clicked() {
+                        if ui.button("Create Instance    Alt+I").clicked() {
                             let ids = if self.graph.selection.is_empty() {
                                 self.project.selected.into_iter().collect()
                             } else {
@@ -6686,9 +6706,9 @@ impl SlateApp {
                 for (k, v) in [
                     ("Ctrl+S / Ctrl+O / Ctrl+N", "save, open, new"),
                     ("Ctrl+C / Ctrl+V", "copy / paste graph nodes"),
-                    ("Alt+K / Ctrl+Alt+K", "create a node instance (clone)"),
+                    ("Alt+I", "create a node instance (clone)"),
                     ("Space", "play / stop"),
-                    ("P", "project settings"),
+                    ("B", "bypass / project settings"),
                     ("A", "graph / animation editors"),
                     ("F", "frame the selected nodes"),
                     ("F over timeline", "frame the in/out range"),
@@ -9055,6 +9075,42 @@ mod tests {
     }
 
     #[test]
+    fn alt_i_creates_an_instance_and_ctrl_alt_i_does_not() {
+        assert!(instance_shortcut(&key_input(
+            egui::Key::I,
+            egui::Modifiers::ALT
+        )));
+        assert!(!instance_shortcut(&key_input(
+            egui::Key::I,
+            egui::Modifiers::ALT | egui::Modifiers::CTRL
+        )));
+        assert!(!instance_shortcut(&key_input(
+            egui::Key::K,
+            egui::Modifiers::ALT
+        )));
+        assert!(!instance_shortcut(&key_input(
+            egui::Key::I,
+            egui::Modifiers::NONE
+        )));
+    }
+
+    #[test]
+    fn plain_b_toggles_bypass_and_p_does_not() {
+        assert!(bypass_shortcut(&key_input(
+            egui::Key::B,
+            egui::Modifiers::NONE
+        )));
+        assert!(!bypass_shortcut(&key_input(
+            egui::Key::B,
+            egui::Modifiers::CTRL
+        )));
+        assert!(!bypass_shortcut(&key_input(
+            egui::Key::P,
+            egui::Modifiers::NONE
+        )));
+    }
+
+    #[test]
     fn plain_t_creates_a_transform_node() {
         assert_eq!(
             plain_create_node_kind(&key_input(egui::Key::T, egui::Modifiers::NONE)),
@@ -9095,7 +9151,7 @@ mod tests {
     }
 
     #[test]
-    fn p_toggles_bypass_without_changing_links() {
+    fn b_toggles_bypass_without_changing_links() {
         let mut g = Graph::new();
         let source = g.add_node(NodeKind::Background, [0.0, 0.0]);
         let grade = g.add_node(NodeKind::Grade, [100.0, 0.0]);

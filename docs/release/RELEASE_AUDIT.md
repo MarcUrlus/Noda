@@ -5984,3 +5984,87 @@ the asset digest as
 `sha256:126a4a1e1089bd7b40a8d86366802c09110b6c37ad986ceafd5da95b49d2ceff`,
 matching the local ZIP. The repository remains private and the release remains
 unpublished until explicit confirmation.
+
+## Shortcut, Material 3D, viewport and Text 3D batch — 2026-12-11
+
+### Request and decisions
+
+The user asked for four related changes on the main trunk: replace `Alt+K` and
+`Ctrl+Alt+K` with `Alt+I` for instances, replace `P` with `B` for bypass and the
+Project tab, rename Material 3D's `HEIGHT` to `DISP` at the bottom and `CO` to
+`A`, and make 3D objects visible with their textures and light response in the
+3D viewer. Text 3D was explicitly grouped with the open Particle 3D work item
+while remaining a true 3D object and gaining the installed-font catalogue.
+
+Stored Material 3D socket indices were deliberately kept unchanged: old comps
+still resolve their plates, while graph captions and visual rank now show `A`
+first and `DISP` last. Viewport lighting deliberately reproduces colour,
+direction, point/spot falloff and cone weighting but omits shadows; it is a
+placement preview, not a competing renderer. The final image still comes from
+`Scanline Render`.
+
+### Implementation
+
+- `src/app.rs` added `instance_shortcut()` and `bypass_shortcut()`. `Alt+I`
+  requires Alt without Ctrl/Cmd/Shift, so the retired Ctrl+Alt combinations
+  cannot trigger instance creation. Plain `B` replaces plain `P`. Status text,
+  context menu, in-app key legend and tests were updated.
+- `src/model/node.rs` changed Material 3D input captions to
+  `DISP/COLOR/METAL/ROUGH/A`, defaulted Text 3D's font to
+  `builtin:Eurofurence` and updated the node-definition tests.
+- `src/ui/graphview.rs` added `material_visual_rank()` so the stored `A` socket
+  is drawn first and `DISP` last, and added a regression test for both.
+- `src/ui/params.rs` generalised the installed-font picker to Text and Text3D,
+  relabelled the Material 3D socket rows as `A` and `DISP`, and updated the
+  inspector regression test.
+- `src/ui/viewport3d.rs` added `show_lighting`, a **Lit** toolbar toggle,
+  `viewport_light_rgb()` and textured, light-aware model rendering. Card plates
+  and fallback fills now use the same preview light contribution. Wireframe and
+  gizmos remain untinted.
+- `src/ui/mod.rs`, `src/ui/project_settings.rs` and `src/ui/timeline.rs` were
+  updated so active comments and the timeline hint no longer advertise `P`.
+- README, both manuals, the canonical shortcut sheet, packaging guard, draft
+  public notes and portable version notes were updated. Historical audit
+  sections were left intact because they describe earlier releases.
+
+### Validation
+
+The first complete library run exposed two stale tests, not runtime defects:
+`material_3d_sockets_sit_inside_their_drawers` still expected `Cutoff`/`Height`,
+and the new viewport-light test used a normal perpendicular to the direct
+light. Both expectations were corrected, then the full chain was rerun:
+
+```text
+python -m py_compile check_shortcuts.py / package_portable.py       PASS
+python scripts/check_shortcuts.py                                   OK: 28 core bindings, 5 sections,
+                                                                       2 replacement rows, 2 retired bindings absent
+git diff --check                                                    PASS
+cargo check --all-targets                                           PASS
+cargo test --lib                                                    1155 passed, 0 failed, 5 ignored
+cargo test --bin noda                                               2 passed, 0 failed
+cargo bench --bench interaction                                     status: pass, full_frame_render_ms 88.93
+cargo build --release --bin noda                                    PASS
+dist/Noda-Portable/noda.exe --selftest                              PASS
+```
+
+The reference PNG hash stayed
+`5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`.
+Repeated incremental-directory lock warnings are environmental noise and did
+not affect any compilation or test result.
+
+```text
+dist/Noda-Portable/noda.exe
+                           2ae11100be34b1170e5d97006cc0e18512d56570e7169af3378007fc3e667932
+dist/Noda-Portable-2026-12-11-shortcuts-material-viewport.zip
+                           988da8607d20a3cf65e103eff320c3de552a2a15ad62de9c93fe95976490ed6a
+```
+
+Portable packaging reported 215 checksummed files and 216 ZIP entries. The
+ZIP has slash-only paths, no directory entries, the three shipped documents,
+and an LF-only `SHA256SUMS.txt` without BOM or CR. The extracted archive passed
+all 215 checksums and its `--selftest` reproduced the unchanged PNG hash.
+
+### GitHub sync
+
+Pending final commit and release refresh. The repository must remain private
+and the release draft unpublished until explicit user confirmation.

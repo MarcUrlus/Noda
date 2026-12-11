@@ -207,9 +207,9 @@ ship with Noda.
 | Viewers (top right) | The Viewer shows the camera image; right-click inside the 3D view to choose **1 view**, **2 views** or **4 views**, with the four panes arranged like the Maya reference (`top -Y`, `persp`, `front -Z`, `side -X`). Selecting a `Scene 3D` node opens the 3D view and uses that hub as the scene root; activating the 3D tab when the project has no hub creates one automatically with a `Camera 3D` already attached to its CAM socket, and repeated activation reuses the existing pair. In Viewer mode a pane renders the viewed node. `A` shows alpha, `LUT` toggles the display transform, `Fit` / `1:1`, exposure (stops), gamma and the **View:** menu that picks the OpenColorIO display and view transform. Click the `Exp` or `Y` label to reset exposure to 0 EV or gamma to 1.0. While colour management is on, the `LUT` and gamma controls are disabled because the view transform owns the encoding. The Viewers menu selects the interaction proxy and the **GPU Preview (shader chain)** switch; the status bar appends `GPU` while a GPU frame is on screen. Wheel zooms, drag pans, and inspector parameter edits keep the current zoom/pan instead of refitting the image. The logical full frame format (for example `1920 × 1080`) is captioned just above the image's upper-right corner, outside the frame, even while a proxy is displayed. The status bar probes the pixel under the cursor and shows render progress. With a `Roto` node selected, the viewer shows shape controls and an editable mask overlay; with a `Ramp` selected it shows draggable start/end handles; with a tracker selected it shows a track-specific toolbar (add/remove, pixel pattern/search width × height, track backward/forward, clear, AutoKey) and numbered track points or planar corners that can be dragged in the image. |
 | Tools (bottom middle) | Nine categories (Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX) with the native operator set, now including Material 3D, plus installed OFX effects. Click a tile to add a node at the centre of the node view, or right-click empty canvas there to open the same set as one narrow, searchable, category-grouped column with full-width rows and captions capped at 17 letters and drop a tool where you point. All 85 mapped tool PNGs in `assets/` are wired to their native tools; the remaining Natron-style tools and OFX entries use the two-letter fallback until artwork is added. The OFX category has a name/identifier filter and collapsible Vendor / Type / Flat folders. |
 | Parameters (bottom right) | Inspector generated from the selected node's typed parameters: **Controls** come first, followed by node-specific sections, then **Mask**, with **Inputs** last. Thin, long sliders sit beside each numeric field with a five-stop graduation strip underneath, alongside four-decimal drag values, colour pickers and combo boxes. Every image node also has a **Strength** control; shader-backed color/layer nodes add **Accelerate Preview** under **Performance**. Tracker nodes add Track Backward / Forward / Both buttons. The `Script`, `Project` and `Info` tabs live here too. |
-| Timeline + status bar (bottom, full width) | From the window edge upward: a slim empty margin, the status line ("Noda — a nodal float compositor in Rust…", pixel probe and render info), then the playback transport, current frame, frame ruler and render progress. The `F` / `TC` toggle swaps the current-frame field and ruler between absolute frames and SMPTE timecode; in `TC` mode the field is editable (`00:01:02:12`). The timeline shows a read-only summary of resolution/FPS/range; press `P` with no node selected to edit them in Project Settings. A green start marker and a red end marker on the ruler can be dragged to set an in/out sub-range inside the project range: playback loops in that range, `|<` and `>|` jump to its ends, `F` while over the timeline zooms the ruler to it, and **Reset** restores the full range. Thin orange vertical bars on the ruler summarise every key frame of the selected node(s); keys shared by several parameters collapse into one bar, distinct from the Dope Sheet's key tiles. |
+| Timeline + status bar (bottom, full width) | From the window edge upward: a slim empty margin, the status line ("Noda — a nodal float compositor in Rust…", pixel probe and render info), then the playback transport, current frame, frame ruler and render progress. The `F` / `TC` toggle swaps the current-frame field and ruler between absolute frames and SMPTE timecode; in `TC` mode the field is editable (`00:01:02:12`). The timeline shows a read-only summary of resolution/FPS/range; press `B` with no node selected to edit them in Project Settings. A green start marker and a red end marker on the ruler can be dragged to set an in/out sub-range inside the project range: playback loops in that range, `|<` and `>|` jump to its ends, `F` while over the timeline zooms the ruler to it, and **Reset** restores the full range. Thin orange vertical bars on the ruler summarise every key frame of the selected node(s); keys shared by several parameters collapse into one bar, distinct from the Dope Sheet's key tiles. |
 | Node View tabs | **Graph**, **Dope Sheet** and **Curve Editor** share the node panel; animation editors are no longer always visible. Both animation editors have a scrollable **NODES** column on the left listing every node, including FileIn/FileOut — click one to select it and show its channels; animated nodes carry a blue dot. The Dope Sheet adds a draggable blue in/out bar per node; the Curve Editor uses a Fusion-style channel tree and gridded plot. Filter channels by X/Y/Z or R/G/B/A, double-click a track or press `K` to add keys, drag keys, right-click for interpolation, drag Bezier handles, and use the **Time scale** tool to retime keys around the current frame. `A` toggles between Graph and the last animation editor. |
-| Project tab (`P` with no selection) | A tab in the right-hand inspector for composition-level parameters: project name, save file path, resolution preset/size, frame rate, timeline In/Out or frame count, and colour management (OpenColorIO on/off, config file, working space, display and view). `Ctrl+S` writes to the path shown here. New projects use `*.noda`; `.slt`, `.slate`, `.shk`, `.cfp` and `.json` project files still open. |
+| Project tab (`B` with no selection) | A tab in the right-hand inspector for composition-level parameters: project name, save file path, resolution preset/size, frame rate, timeline In/Out or frame count, and colour management (OpenColorIO on/off, config file, working space, display and view). `Ctrl+S` writes to the path shown here. New projects use `*.noda`; `.slt`, `.slate`, `.shk`, `.cfp` and `.json` project files still open. |
 | Script tab | Command console (see below). |
 | Info tab | Project and node summary. |
 
@@ -281,10 +281,10 @@ size and maximized state are saved per workspace; close it with its **Close**
 button, the menu item or the native window close button.
 
 Keyboard: `Delete`/`Backspace` removes the selected node, `Ctrl+C` / `Ctrl+V`
-copies / pastes graph nodes, `Alt+K` (or `Ctrl+Alt+K`) creates an instance of
+copies / pastes graph nodes, `Alt+I` creates an instance of
 the selected node, `Space` toggles
 playback, `Ctrl+Space` toggles a fullscreen viewer with only the timeline below
-it and restores the workspace you were using, `P` toggles bypass on the selected node (or switches the inspector to
+it and restores the workspace you were using, `B` toggles bypass on the selected node (or switches the inspector to
 the Project tab when nothing is selected), `Shift+X` swaps the Foreground and
 Background inputs of a Merge/Under/ZCompose/Lightwrap node, and `M` / `V` / `O`
 / `G` / `T` add a Merge / Viewer / Roto / Grade / Transform node. `F` frames the selected nodes in the node
@@ -456,7 +456,7 @@ src/
   The clipboard is internal to Noda and holds the selected nodes' knobs and
   the links between them; links to nodes outside the copied set are kept when
   those nodes still exist. Multi-node copies keep their relative layout and
-  are centred on the graph cursor when pasted. `Alt+K` (also `Ctrl+Alt+K`)
+  are centred on the graph cursor when pasted. `Alt+I`
   creates an **instance** of the selection: a separate tile with its own
   position, name and input wires, but with knobs shared with the source.
   Instances carry an amber **I** badge; the inspector names the master and
@@ -1751,7 +1751,7 @@ editing the library updates every instance on reload. Saves are atomic and
 keep a `.custools.bak` backup. Invalid or future-version files are refused
 instead of silently altering the composition.
 
-Project-level settings live in the inspector's **Project** tab (`P`), not in
+Project-level settings live in the inspector's **Project** tab (`B`), not in
 the timeline toolbar. It edits the project name and save path, plus `format`:
 the resolution preset offers HD 720p, FHD 1080p, DCI 2K, UHD 4K, DCI 4K and
 UHD 8K; **Custom** keeps the current width/height, which can also be typed
@@ -2235,8 +2235,8 @@ All eleven live in the **3D** shelf category.
 | **Scene 3D** (`Scene3D`, aliases `scene`, `merge3d`) | **CAM**, **Object 1…N** | Gathers planes, transforms, cameras and lights into one scene. |
 | **Transform 3D** (`Transform3D`, aliases `axis`, `transform3`) | **Input** | Parent transform applied to the geometry inside it. |
 | **Model 3D** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
-| **Material 3D** (`Material3D`, aliases `material`, `pbr`) | **HEIGHT**, **COLOR**, **METAL**, **ROUGH**, **CO** | Reusable PBR material; one optional image per channel plus Height displacement. |
-| **Text 3D** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable text plate with size, spacing and extrusion. |
+| **Material 3D** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
+| **Text 3D** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable 3D text object with size, spacing and extrusion; fonts come from every installed face. Open work item alongside Particle 3D. |
 | **Particle 3D** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a Scene 3D through the hub's CAM camera. |
 
@@ -2399,8 +2399,10 @@ everything except them. **Linked Objects** accepts comma- or semicolon-separated
 node names or numeric node ids, for example `Hero Cube, 21`.
 
 Lights are compiled alongside cards and cameras and are only consumed by the
-PBR mesh path; plane cards, Text 3D and Particle 3D remain unlit so existing
-comps render exactly as before.
+PBR mesh path in the final image; plane cards, Text 3D and Particle 3D remain
+unlit there so existing comps render exactly as before. The editing viewport
+separately uses their colour and falloff as a `Lit` preview for textured and
+filled objects; it does not change `Scanline Render` output.
 
 **Model 3D** loads a model from the path in its inspector (the `…` button opens
 a file dialog). Its translate, rotate and non-uniform scale knobs place the
@@ -2478,19 +2480,19 @@ drives:
 | **COLOR** | Base Colour | under **Base Colour**, in **Surface** |
 | **METAL** | Metallic | under **Metallic**, in **Surface** |
 | **ROUGH** | Roughness | under **Roughness**, in **Surface** |
-| **CO** | Alpha Cutoff | under **Alpha Cutoff**, in **Surface** |
-| **HEIGHT** | Displacement | inside **Displacement**, after Direction |
+| **A** | Alpha Cutoff | under **Alpha Cutoff**, in **Surface** |
+| **DISP** | Displacement | inside **Displacement**, after Direction |
 
 A wired socket owns its channel: the matching control is drawn greyed and stops
 responding, and its title tooltip names the node driving it. **COLOR** supplies
 the albedo (the picker is neutralised to white so the plate is not tinted),
-**METAL** and **ROUGH** are read as luminance per texel, and **CO** supplies a
+**METAL** and **ROUGH** are read as luminance per texel, and **A** supplies a
 per-texel alpha threshold, so wiring one can add a cut-out to a material that
 had no cutoff. Disconnecting the socket gives the control back, with its value
 untouched. The 3D viewport preloads the same plates and tints the model with the
 average of the COLOR plate, so its preview does not turn white.
 
-The **HEIGHT** socket starts the Height-displacement prototype. Connect a black
+The **DISP** socket starts the displacement prototype. Connect a black
 or white image — a `Background`, `File In`, `Noise`, or any other 2D image source
 — then set **Displacement Scale** (world units, zero by default) and
 **Displacement Midlevel** (the grey level that means "no movement", 0.5 by
@@ -2631,12 +2633,14 @@ with one division per unit and 21 boundary lines on each axis: `persp` and
 the same floor instead of resizing it, and the world origin is always one of
 the grid lines. All 3D objects
 are drawn in **wireframe** by default. The **Textured** checkbox is on by
-default and applies to `Card 3D` only: its **IMG** plate is shown underneath
-the same subdivision wireframe, so the grid stays editable on top of the
-picture. Other objects remain wireframe-only unless the general **Fill**
-checkbox is enabled. Card textures are capped at 512 px in the viewport so a
-4K plate does not stall interaction; the render still samples the
-full-resolution image.
+default: `Card 3D`, `Text 3D` and `Model 3D` show their colour plates underneath
+the same wireframe, so the grid and selection handles stay editable on top of
+the picture. Other objects remain wireframe-only unless the general **Fill**
+checkbox is enabled. The neighbouring **Lit** checkbox applies the scene's
+`Light 3D` colour, direction and falloff to those textured and filled previews;
+shadows are omitted because this is a placement preview, not the final render.
+Card textures are capped at 512 px in the viewport so a 4K plate does not stall
+interaction; the render still samples the full-resolution image.
 
 The **Projection** checkbox is on by default. When the scene has an enabled
 `Projector 3D` with a readable **IMG** plate, the viewport samples that plate

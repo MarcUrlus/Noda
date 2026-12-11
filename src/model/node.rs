@@ -1144,7 +1144,7 @@ impl NodeKind {
             // HEIGHT is a data reference, not a compositing image input: the
             // renderer resolves it when building the displaced mesh. The four
             // PBR sockets work the same way, each one driving its own channel.
-            NodeKind::Material3D => &["HEIGHT", "COLOR", "METAL", "ROUGH", "CO"],
+            NodeKind::Material3D => &["DISP", "COLOR", "METAL", "ROUGH", "A"],
             // A renderer consumes exactly one Scene 3D. The camera comes from
             // that scene's CAM socket, so there is no Camera or Mask socket.
             NodeKind::ScanlineRender => &["Scene"],
@@ -3169,7 +3169,7 @@ impl NodeKind {
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 100.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::text("body", "Text", "NODA").group("Text"),
-                Param::text("font", "Font", "").group("Text"),
+                Param::text("font", "Font", "builtin:Eurofurence").group("Text"),
                 Param::float("size", "Size", 1.0, 0.01, 1000.0).group("Text"),
                 Param::int("resolution", "Resolution (px/unit)", 64, 8, 256).group("Text"),
                 Param::float("extrude", "Extrude", 0.0, 0.0, 100.0).group("Geometry"),
@@ -3359,6 +3359,10 @@ mod tests {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }
         assert!(!params.iter().any(|p| p.key == "strength"));
+        assert_eq!(
+            params.iter().find(|p| p.key == "font").unwrap().value.as_text(),
+            "builtin:Eurofurence"
+        );
         assert!(NodeKind::from_class("text3d").is_some());
     }
 
@@ -3604,7 +3608,7 @@ mod tests {
         // projects keep their displacement plate wired.
         assert_eq!(
             kind.inputs(),
-            &["HEIGHT", "COLOR", "METAL", "ROUGH", "CO"] as &[&str]
+            &["DISP", "COLOR", "METAL", "ROUGH", "A"] as &[&str]
         );
         assert_eq!(kind.inputs().len(), crate::model::graph::MATERIAL_INPUT_COUNT);
         assert_eq!(kind.image_input_count(), 0);

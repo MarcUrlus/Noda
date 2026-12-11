@@ -8,7 +8,10 @@ use egui::{
 
 use crate::model::custools;
 use crate::model::graph::NULL_NODE_SIZE;
-use crate::model::{Category, Graph, Node, NodeId, NodeKind};
+use crate::model::{
+    Category, Graph, Node, NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT,
+    MATERIAL_HEIGHT_SLOT, MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT,
+};
 use crate::ui::{grouping, theme, Action};
 
 /// Alt only suppresses a node drag when the pointer is over a port, where
@@ -742,6 +745,20 @@ fn input_side(label: &str) -> PortSide {
     }
 }
 
+/// Material 3D keeps its stored socket order for project compatibility, but
+/// the graph draws DISP last: alpha first, then the PBR channels, displacement
+/// at the bottom where it reads as the final modifier.
+fn material_visual_rank(i: usize) -> Option<usize> {
+    match i {
+        MATERIAL_CUTOFF_SLOT => Some(0),
+        MATERIAL_COLOR_SLOT => Some(1),
+        MATERIAL_METAL_SLOT => Some(2),
+        MATERIAL_ROUGH_SLOT => Some(3),
+        MATERIAL_HEIGHT_SLOT => Some(4),
+        _ => None,
+    }
+}
+
 fn input_port(n: &Node, i: usize) -> (PortSide, Pos2) {
     let r = world_rect(n);
     let labels = n.input_labels();
@@ -762,7 +779,12 @@ fn input_port(n: &Node, i: usize) -> (PortSide, Pos2) {
         .filter(|(_, l)| side_of(l) == side)
         .map(|(idx, _)| idx)
         .collect();
-    let rank = same_side.iter().position(|idx| *idx == i).unwrap_or(0);
+    let rank = if n.kind == NodeKind::Material3D {
+        material_visual_rank(i)
+            .unwrap_or_else(|| same_side.iter().position(|idx| *idx == i).unwrap_or(0))
+    } else {
+        same_side.iter().position(|idx| *idx == i).unwrap_or(0)
+    };
     let k = same_side.len().max(1) as f32;
     let pos = match side {
         PortSide::Top => Pos2::new(
@@ -2184,7 +2206,7 @@ pub fn show(
     painter.text(
         rect.left_bottom() + Vec2::new(7.0, -5.0),
         Align2::LEFT_BOTTOM,
-        "▸ on an image node sends it to Viewer · drag nodes/selection · Ctrl+C / Ctrl+V copy / paste · Alt+K create instance · drop a node on a noodle to insert it · drag a backdrop to move its group · drag its corner to resize · right-click to Backdrop Selection · F frames selection · drag output or mask dot to connect · Ctrl+click noodle to add Null · Alt+click port to unlink · J bookmarks · Ctrl+J add bookmark · wheel zoom",
+        "▸ on an image node sends it to Viewer · drag nodes/selection · Ctrl+C / Ctrl+V copy / paste · Alt+I create instance · drop a node on a noodle to insert it · drag a backdrop to move its group · drag its corner to resize · right-click to Backdrop Selection · F frames selection · drag output or mask dot to connect · Ctrl+click noodle to add Null · Alt+click port to unlink · J bookmarks · Ctrl+J add bookmark · wheel zoom",
         FontId::proportional(theme::scaled(9.0)),
         Color32::from_rgb(92, 92, 92),
     );
@@ -3161,6 +3183,25 @@ mod tests {
         assert!(menu_matches("blackmagic", &["com.blackmagic.renderer", "Fusion Renderer"]));
         assert!(!menu_matches("key", &["Transform"]));
         assert!(!menu_matches("unrelated", &["com.blackmagic.renderer", "Fusion Renderer"]));
+    }
+
+    #[test]
+    fn material_sockets_use_a_and_disp_with_disp_at_the_bottom() {
+        let node = Node::new(
+            1,
+            NodeKind::Material3D,
+            "Material 3D".into(),
+            [0.0, 0.0],
+        );
+        let captions: Vec<_> = (0..node.inputs.len())
+            .map(|i| port_caption(&node, i))
+            .collect();
+        assert_eq!(
+            captions,
+            vec!["DISP", "COLOR", "METAL", "ROUGH", "A"]
+        );
+        assert_eq!(material_visual_rank(MATERIAL_CUTOFF_SLOT), Some(0));
+        assert_eq!(material_visual_rank(MATERIAL_HEIGHT_SLOT), Some(4));
     }
 
     #[test]

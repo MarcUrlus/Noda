@@ -250,9 +250,9 @@ pub fn show(
 
         ui.separator();
         let range_label = if st.range.is_some() {
-            format!("{}-{} (P)  ·  sel {}-{}", fmt.start, fmt.end, in_frame, out_frame)
+            format!("{}-{} (B)  ·  sel {}-{}", fmt.start, fmt.end, in_frame, out_frame)
         } else {
-            format!("{}-{} (P)", fmt.start, fmt.end)
+            format!("{}-{} (B)", fmt.start, fmt.end)
         };
         ui.label(
             RichText::new(format!(

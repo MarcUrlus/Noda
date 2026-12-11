@@ -26,8 +26,7 @@ REQUIRED_TOKENS = (
     "Ctrl+Y",
     "Ctrl+C",
     "Ctrl+V",
-    "Alt+K",
-    "Ctrl+Alt+K",
+    "Alt+I",
     "Suppr",
     "Backspace",
     "Espace",
@@ -57,6 +56,18 @@ REQUIRED_SECTIONS = (
     "## Maintenance",
 )
 
+# Exact rows for shortcuts that replaced older bindings. Tokens alone are not
+# enough here because the removed combinations can survive in prose.
+REQUIRED_ROWS = (
+    "| `Alt+I` | Créer une instance du node sélectionné | Create an instance of the selected node |",
+    "| `B` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné | Bypass the selected node, or open the Project tab when nothing is selected |",
+)
+
+FORBIDDEN_TOKENS = (
+    "Alt+K",
+    "Ctrl+Alt+K",
+)
+
 
 def verify_shortcuts(root: Path = ROOT) -> None:
     sheet = root / "docs" / "KEYBOARD-SHORTCUTS.md"
@@ -66,20 +77,30 @@ def verify_shortcuts(root: Path = ROOT) -> None:
     text = sheet.read_text(encoding="utf-8")
     missing_tokens = [token for token in REQUIRED_TOKENS if token not in text]
     missing_sections = [section for section in REQUIRED_SECTIONS if section not in text]
+    missing_rows = [row for row in REQUIRED_ROWS if row not in text]
+    stale_tokens = [token for token in FORBIDDEN_TOKENS if token in text]
 
     package_script = (root / "scripts" / "package_portable.py").read_text(encoding="utf-8")
     if "KEYBOARD-SHORTCUTS.md" not in package_script:
         raise SystemExit("package_portable.py no longer includes the shortcut sheet")
 
-    if missing_tokens or missing_sections:
+    if missing_tokens or missing_sections or missing_rows or stale_tokens:
         details = []
         if missing_tokens:
             details.append("missing shortcuts: " + ", ".join(missing_tokens))
         if missing_sections:
             details.append("missing sections: " + ", ".join(missing_sections))
+        if missing_rows:
+            details.append("missing replacement rows: " + ", ".join(missing_rows))
+        if stale_tokens:
+            details.append("removed shortcuts still documented: " + ", ".join(stale_tokens))
         raise SystemExit("; ".join(details))
 
-    print(f"shortcut sheet OK: {len(REQUIRED_TOKENS)} core bindings, {len(REQUIRED_SECTIONS)} sections")
+    print(
+        f"shortcut sheet OK: {len(REQUIRED_TOKENS)} core bindings, "
+        f"{len(REQUIRED_SECTIONS)} sections, "
+        f"{len(REQUIRED_ROWS)} replacement rows, {len(FORBIDDEN_TOKENS)} retired bindings absent"
+    )
 
 
 def main() -> int:

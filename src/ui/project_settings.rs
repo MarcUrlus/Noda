@@ -1,4 +1,4 @@
-//! Project-level parameters, docked in the inspector's Project tab (`P`).
+//! Project-level parameters, docked in the inspector's Project tab (`B` with no node selected).
 //!
 //! These settings describe the composition rather than a node: its name, the
 //! file used to save it, output geometry, frame rate and timeline range.

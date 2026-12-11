@@ -133,7 +133,7 @@ viewer choice do not consume history.
 | Viewer | Image, alpha, LUT, exposure, gamma, OCIO view, zoom/pan and pixel probe. The 3D tabs offer 1, 2 or 4 views and gizmos. |
 | Tools | Nine-category shelf: Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX. Right-click the graph for the same searchable, category-grouped menu. |
 | Parameters | Inspector for the selected node: Controls, node sections, Mask, Inputs and Strength. Also Script, Project and Info tabs. |
-| Timeline | Transport, current frame, ruler, In/Out markers and render progress. `P` with no selection opens Project Settings. |
+| Timeline | Transport, current frame, ruler, In/Out markers and render progress. `B` with no selection opens Project Settings. |
 
 Four workspaces are available from the **Workspace** menu. Each pane can be
 detached into a real Windows window, resized, maximised and docked again; their
@@ -157,10 +157,10 @@ or the native window close button.
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New / open / save |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+C` / `Ctrl+V` | Copy / paste nodes in Noda’s internal clipboard |
-| `Alt+K` or `Ctrl+Alt+K` | Create an instance (shared knobs) of the selected node |
+| `Alt+I` | Create an instance (shared knobs) of the selected node |
 | `Delete` / `Backspace` | Delete the selection |
 | `Space` | Play / stop |
-| `P` | Bypass the selected node, or open the Project tab when nothing is selected |
+| `B` | Bypass the selected node, or open the Project tab when nothing is selected |
 | `F` | Frame the selection, all nodes, or the timeline range |
 | `A` | Toggle Graph ↔ animation editor |
 | `K` | Key every parameter of the selected node |
@@ -214,9 +214,14 @@ The Scale drawer — Size for Card 3D — carries a **Lock Scale** checkbox inst
 also available in the 3D viewport toolbar. Locking it makes the scale slider and
 gizmo inert, while typed values remain editable.
 
+The 3D view offers **Textured** and **Lit** toggles. Cards, Text 3D objects
+and models show their colour plate, while scene lights tint and attenuate
+surfaces; the wireframe is still drawn over the preview so editing handles stay
+readable. Final output is still rendered by `Scanline Render`.
+
 ### 4.4 Work with instances
 
-`Alt+K` creates a separate tile whose knobs stay linked to the master node and
+`Alt+I` creates a separate tile whose knobs stay linked to the master node and
 to every sibling instance. Input wires remain local to each tile. The amber
 **I** badge identifies an instance; the inspector offers **Detach** (Nuke’s
 Declone). Deleting the master makes its instances independent. `Ctrl+C` /
@@ -771,12 +776,12 @@ above.
 #### `Material3D`
 
 - **Role:** Reusable PBR material for 3D objects.
-- **Sockets:** `HEIGHT` · `COLOR` · `METAL` · `ROUGH` · `CO`
+- **Sockets:** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (top to bottom; `DISP` is the bottom socket)
 - **Settings:** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
 
 #### `Text3D`
 
-- **Role:** Editable 3D text with size, spacing and extrusion.
+- **Role:** Editable 3D text object with size, spacing and extrusion; the font can be chosen from every face installed on the computer. Open work item alongside `Particle3D`.
 - **Sockets:** none
 - **Settings:** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Opacity`, `Options › Double Sided`.
 

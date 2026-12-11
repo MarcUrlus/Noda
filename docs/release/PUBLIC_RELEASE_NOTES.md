@@ -5,18 +5,18 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-keyboard-shortcuts.zip`
+Asset: `Noda-Portable-2026-12-11-shortcuts-material-viewport.zip`
 
 SHA-256:
 
 ```text
-126a4a1e1089bd7b40a8d86366802c09110b6c37ad986ceafd5da95b49d2ceff
+988da8607d20a3cf65e103eff320c3de552a2a15ad62de9c93fe95976490ed6a
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-06a722fc6cd9f7526427d447e5f23b3bcf61a08f4d0e31252030d7a253984fa6
+2ae11100be34b1170e5d97006cc0e18512d56570e7169af3378007fc3e667932
 ```
 
 ## Quick start
@@ -30,7 +30,8 @@ SHA-256:
 
 ## Highlights in this build
 
-- Node copy/paste (`Ctrl+C` / `Ctrl+V`) and Nuke-style instances (`Alt+K`).
+- Node copy/paste (`Ctrl+C` / `Ctrl+V`) and Nuke-style instances (`Alt+I`);
+  `B` toggles bypass instead of `P`.
 - Empty-space clicks and drags now clear the graph selection properly.
 - Defocus depth socket is captioned `Z` in the node graph.
 - Roto rotation is isotropic in square pixels and the centre gizmo stays
@@ -54,6 +55,13 @@ SHA-256:
   open work item on the main trunk.
 - Transform 2D has a dedicated **Motion Blur** drawer with Natron-style
   shutter, offset and sample controls.
+- Material 3D sockets are now `A`, `COLOR`, `METAL`, `ROUGH`, `DISP` from top
+  to bottom; stored socket indices stay compatible with existing projects.
+- The 3D viewport can show colour plates on cards, Text 3D objects and models
+  under the wireframe, with a **Lit** toggle that previews Light 3D colour and
+  falloff without changing final `Scanline Render` output.
+- Text 3D remains a real scene object and shares the installed-font catalogue
+  with the 2D Text node. It joins Particle 3D as an open main-trunk work item.
 - Both user manuals ship in `docs/`: `manuel-utilisateur-fr.md` and
   `user-manual-en.md`.
 - A canonical bilingual `docs/KEYBOARD-SHORTCUTS.md` sheet ships in every ZIP.

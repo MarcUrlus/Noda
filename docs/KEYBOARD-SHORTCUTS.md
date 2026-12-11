@@ -32,7 +32,7 @@ focus.
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Rétablir | Redo |
 | `Ctrl+C` | Copier les nodes sélectionnés | Copy selected nodes |
 | `Ctrl+V` | Coller les nodes au curseur du graphe | Paste nodes at the graph cursor |
-| `Alt+K` / `Ctrl+Alt+K` | Créer une instance du node sélectionné | Create an instance of the selected node |
+| `Alt+I` | Créer une instance du node sélectionné | Create an instance of the selected node |
 | `Suppr` / `Backspace` | Supprimer la sélection ; sur le Dope Sheet ou le Curve Editor, supprimer les keys sélectionnées | Delete the selection; over the Dope Sheet or Curve Editor, delete selected keys |
 | `Espace` | Lecture / arrêt | Play / stop |
 | `Ctrl+Espace` | Viewer plein écran / retour au layout | Toggle fullscreen Viewer |
@@ -40,7 +40,7 @@ focus.
 | `A` | Graph ↔ éditeur d’animation ; sur le Dope Sheet / Curve Editor, sélectionner toutes les keys | Toggle Graph ↔ animation editor; over the Dope Sheet / Curve Editor, select all keys |
 | `K` | Keyer le canal sélectionné, ou tous les paramètres du node sélectionné | Key the selected channel, or every parameter of the selected node |
 | `Maj+K` / `Shift+K` | Aller à la key précédente | Go to the previous key |
-| `P` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné | Bypass the selected node, or open the Project tab when nothing is selected |
+| `B` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné | Bypass the selected node, or open the Project tab when nothing is selected |
 | `M` / `V` / `O` / `G` / `T` | Ajouter Merge / Viewer / Roto / Grade / Transform | Add Merge / Viewer / Roto / Grade / Transform |
 | `1`–`9` | Activer le Viewer correspondant | Activate the matching Viewer slot |
 | `Maj+X` / `Shift+X` | Inverser Foreground et Background d’un Merge/Under/ZCompose/Lightwrap | Swap Foreground and Background on Merge/Under/ZCompose/Lightwrap |

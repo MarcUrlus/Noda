@@ -64,7 +64,7 @@ pub enum Action {
     SwitchInput(NodeId, i32),
     /// Add (+) or remove (-) one Scene 3D Object socket, clamped to 2..16.
     SceneInput(NodeId, i32),
-    /// Toggle the selected node's bypass flag (P).
+    /// Toggle the selected node's bypass flag (B).
     ToggleBypass(NodeId),
     /// Exchange the Foreground and Background inputs (Shift+X).
     SwapForegroundBackground(NodeId),

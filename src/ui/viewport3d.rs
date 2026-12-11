@@ -24,10 +24,11 @@ use std::sync::Arc;
 
 use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke};
 
+use crate::engine::scene::compile::{spot_cosines, spot_weight};
 use crate::engine::scene::{
     billboard_world, icon_mesh, light_world, simulate_particles, transform_world, Camera,
     CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledTransform,
-    Displacement, IconKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
+    Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
 use crate::engine::{DisplayEncode, Image};
 use crate::model::{Graph, Node, NodeId, NodeKind, Value};
@@ -220,6 +221,9 @@ pub struct Viewport3D {
     /// Card 3D objects show their IMG plate in the viewport; other objects
     /// remain wireframe-only unless Fill is enabled.
     pub show_card_textures: bool,
+    /// Apply the scene's Light 3D objects to textured and filled surfaces.
+    /// The wireframe stays untinted so objects remain readable while editing.
+    pub show_lighting: bool,
     /// Sample the active Projector 3D plate onto the cards in the viewport.
     /// This is a placement preview, not a replacement for ScanlineRender.
     pub show_projection: bool,
@@ -382,6 +386,7 @@ impl Default for Viewport3D {
             show_solve_point_labels: false,
             transform_space: TransformSpace::Local,
             show_card_textures: true,
+            show_lighting: true,
             show_projection: true,
             layout: ViewLayout::Single,
             pane_overrides: [None; 4],
@@ -913,16 +918,7 @@ fn draw_subview(
     if state.show_icons {
         draw_icons(painter, &view, rect, scene.plan, state.show_filled);
     }
-    draw_models(
-        painter,
-        &view,
-        rect,
-        scene.plan,
-        scene.textures,
-        state.show_filled,
-        scene.frame,
-        scene.fps,
-    );
+    draw_models(state, painter, &view, rect, scene, ctx);
     draw_transform_markers(painter, &view, rect, scene.plan, state.selected);
 
     // Pick before drawing the handles so a left-click shows the new object's
@@ -1117,6 +1113,7 @@ fn toolbar(
                 solve_points: state.solve_points.clone(),
                 show_solve_points: state.show_solve_points,
                 show_solve_point_labels: state.show_solve_point_labels,
+                show_lighting: state.show_lighting,
                 ..Viewport3D::default()
             };
         }
@@ -1124,7 +1121,9 @@ fn toolbar(
         ui.checkbox(&mut state.show_grid, "Grid");
         ui.checkbox(&mut state.show_filled, "Fill");
         ui.checkbox(&mut state.show_card_textures, "Textured")
-            .on_hover_text("Show Card 3D plates with the wireframe drawn on top");
+            .on_hover_text("Show Card 3D, Text 3D and model colour plates under the wireframe");
+        ui.checkbox(&mut state.show_lighting, "Lit")
+            .on_hover_text("Apply the scene's Light 3D objects to the textured and filled preview");
         ui.checkbox(&mut state.show_projection, "Projection")
             .on_hover_text("Preview the active Projector 3D plate directly on the cards");
         ui.checkbox(&mut state.show_frustums, "Cameras");
@@ -1354,6 +1353,9 @@ fn draw_icon_mesh(
         None,
         filled,
         true,
+        &[],
+        false,
+        None,
     );
 }
 
@@ -1419,6 +1421,64 @@ fn convex_quad(points: &[Vec3], q: [usize; 4]) -> bool {
     true
 }
 
+/// Approximate the raster renderer's Light 3D response for the editing
+/// viewport. Shadows are intentionally omitted: this is a placement preview,
+/// not a second renderer, but colour, direction and falloff follow the same
+/// rules so a lit card or model reads the same way in both views.
+fn viewport_light_rgb(
+    lights: &[CompiledLight],
+    world: Vec3,
+    normal: Vec3,
+    enabled: bool,
+) -> [f32; 3] {
+    if !enabled || lights.is_empty() {
+        return [1.0, 1.0, 1.0];
+    }
+    // A low neutral fill keeps back faces legible; it is not a Light 3D.
+    let mut rgb = [0.18, 0.18, 0.18];
+    for light in lights {
+        let (direction, weight) = match light.kind {
+            LightKind::Ambient => (normal, 0.35),
+            LightKind::Direct => {
+                let l = light.world.transform_vector(Vec3::Z);
+                (if l.length() > 1.0e-5 { l.normalized() } else { normal }, 1.0)
+            }
+            LightKind::Point | LightKind::Spot => {
+                let origin = light.world.transform_point(Vec3::ZERO);
+                let delta = origin - world;
+                let d = delta.length();
+                if d < 1.0e-5 || d >= light.range {
+                    continue;
+                }
+                let l = delta * (1.0 / d);
+                let falloff = 1.0 - d / light.range;
+                let mut w = falloff * falloff;
+                if light.kind == LightKind::Spot {
+                    let axis = light.world.transform_vector(-Vec3::Z);
+                    let axis = if axis.length() > 1.0e-5 {
+                        axis.normalized()
+                    } else {
+                        -l
+                    };
+                    let (outer, inner) = spot_cosines(light.spot_angle, light.spot_penumbra);
+                    w *= spot_weight(axis.dot(-l), outer, inner);
+                }
+                (l, w)
+            }
+            LightKind::Planar => {
+                let l = light.world.transform_vector(Vec3::Z);
+                (if l.length() > 1.0e-5 { l.normalized() } else { normal }, 0.5)
+            }
+        };
+        let ndotl = normal.dot(direction).abs().clamp(0.0, 1.0) * weight;
+        let strength = light.intensity * ndotl;
+        for k in 0..3 {
+            rgb[k] += light.colour[k] * strength;
+        }
+    }
+    rgb.map(|c| c.clamp(0.18, 1.6))
+}
+
 /// Project and shade a mesh through the egui painter. Shared by the embedded
 /// icons and imported GLB parts so both follow the same orbit and scale rules.
 fn draw_mesh_painter(
@@ -1433,6 +1493,9 @@ fn draw_mesh_painter(
     displacement: Option<&Displacement>,
     filled: bool,
     quad_wire: bool,
+    lights: &[CompiledLight],
+    lit: bool,
+    plate: Option<&egui::TextureHandle>,
 ) {
     let Some((min, max)) = mesh.bounds() else { return };
     let extent = (max.x - min.x).max(max.y - min.y).max(max.z - min.z);
@@ -1523,6 +1586,9 @@ fn draw_mesh_painter(
     let key = Vec3::new(-0.4, 0.75, 0.5).normalized();
     let brightness = (0.55 + 0.45 * intensity.clamp(0.0, 2.0)) / 1.45;
     let mut out = egui::Mesh::default();
+    if let Some(plate) = plate {
+        out.texture_id = plate.id();
+    }
     let wire = Stroke::new(
         0.8_f32,
         Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 210),
@@ -1535,20 +1601,38 @@ fn draw_mesh_painter(
         } else {
             Vec3::Y
         };
-        // Two-sided: an icon viewed from behind is still lit, just dimmer.
-        let diffuse = normal.dot(key).abs();
-        let shade = (0.45 + 0.55 * diffuse) * brightness;
-        let colour = Color32::from_rgb(
-            ((tint.r() as f32) * shade).min(255.0) as u8,
-            ((tint.g() as f32) * shade).min(255.0) as u8,
-            ((tint.b() as f32) * shade).min(255.0) as u8,
-        );
+        let centre = (world_points[a] + world_points[b] + world_points[c]) * (1.0 / 3.0);
+        let light = if lit && !lights.is_empty() {
+            viewport_light_rgb(lights, centre, normal, true)
+        } else {
+            // Icons and unlit previews keep the original fixed key light.
+            let diffuse = normal.dot(key).abs();
+            let shade = (0.45 + 0.55 * diffuse) * brightness;
+            [shade, shade, shade]
+        };
+        let colour = if plate.is_some() {
+            Color32::from_rgb(
+                (light[0].clamp(0.0, 1.0) * 255.0) as u8,
+                (light[1].clamp(0.0, 1.0) * 255.0) as u8,
+                (light[2].clamp(0.0, 1.0) * 255.0) as u8,
+            )
+        } else {
+            Color32::from_rgb(
+                ((tint.r() as f32) * light[0]).min(255.0) as u8,
+                ((tint.g() as f32) * light[1]).min(255.0) as u8,
+                ((tint.b() as f32) * light[2]).min(255.0) as u8,
+            )
+        };
         if filled {
             let base = out.vertices.len() as u32;
-            for p in [screen_points[a], screen_points[b], screen_points[c]] {
+            for (p, v) in [
+                (screen_points[a], mesh.vertices[a].uv),
+                (screen_points[b], mesh.vertices[b].uv),
+                (screen_points[c], mesh.vertices[c].uv),
+            ] {
                 out.vertices.push(egui::epaint::Vertex {
                     pos: p.unwrap(),
-                    uv: egui::Pos2::ZERO,
+                    uv: egui::pos2(v[0], 1.0 - v[1]),
                     color: colour,
                 });
             }
@@ -1651,58 +1735,29 @@ fn model_displacement(
     Some(disp)
 }
 
-/// Draw imported GLB parts in their true model units, tinted by each part's
-/// metallic/roughness base colour. The Viewer shows the shaded PBR render; this
-/// viewport only needs enough of the silhouette to place the model.
-/// Average colour of a plate, sampled on a coarse grid. The viewport previews a
-/// model with a flat tint; with a COLOR socket wired the picker is neutralised
-/// to white, so the tint comes from the plate instead of a white model.
-fn plate_tint(img: &Image) -> [f32; 4] {
-    const STEPS: usize = 8;
-    let mut sum = [0.0f32; 4];
-    let mut count = 0.0f32;
-    for y in 0..STEPS {
-        for x in 0..STEPS {
-            let px = (x * img.w / STEPS).min(img.w.saturating_sub(1));
-            let py = (y * img.h / STEPS).min(img.h.saturating_sub(1));
-            let texel = img.px[py * img.w + px];
-            for k in 0..4 {
-                sum[k] += texel[k];
-            }
-            count += 1.0;
-        }
-    }
-    [
-        sum[0] / count,
-        sum[1] / count,
-        sum[2] / count,
-        sum[3] / count,
-    ]
-}
-
+/// Draw imported GLB parts with their real colour plate and the scene lights.
+/// The wireframe remains the editing layer; fill/textured previews sit under it.
 fn draw_models(
+    state: &mut Viewport3D,
     painter: &egui::Painter,
     view: &View,
     rect: Rect,
-    plan: &ScenePlan,
-    textures: &HashMap<NodeId, Arc<Image>>,
-    filled: bool,
-    frame: i32,
-    fps: f32,
+    scene: &SceneFrame<'_>,
+    ctx: &egui::Context,
 ) {
+    let plan = scene.plan;
+    let textures = scene.textures;
     for model in &plan.models {
         let displacement = model_displacement(model, textures);
-        let time = model.model.time_for_frame(frame, fps);
+        let time = model.model.time_for_frame(scene.frame, scene.fps);
+        let color_plate = model
+            .sources
+            .color
+            .filter(|src| textures.contains_key(src))
+            .map(|src| texture_for(state, ctx, scene, src, scene.frame));
         for (index, part) in model.model.parts.iter().enumerate() {
             let material = model.material.as_ref().unwrap_or(&part.material);
-            let mut c = material.base_color;
-            if let Some(img) = model
-                .sources
-                .color
-                .and_then(|src| textures.get(&src))
-            {
-                c = plate_tint(img);
-            }
+            let c = material.base_color;
             let tint = Color32::from_rgba_unmultiplied(
                 (c[0].clamp(0.0, 1.0) * 255.0) as u8,
                 (c[1].clamp(0.0, 1.0) * 255.0) as u8,
@@ -1719,8 +1774,11 @@ fn draw_models(
                 1.0,
                 None,
                 displacement.as_ref(),
-                filled,
+                state.show_filled || color_plate.is_some(),
                 true,
+                &plan.lights,
+                state.show_lighting,
+                color_plate.as_ref(),
             );
         }
     }
@@ -2051,6 +2109,16 @@ fn draw_cards(
         // so a textured card still reads as an editable 3D object. Other
         // objects keep the global Fill behaviour.
         if all_visible && card_fill_visible(state) {
+            let centre = card.world.transform_point(Vec3::ZERO);
+            let normal = if world.len() > stride + 1 {
+                let edge_u = world[1] - world[0];
+                let edge_v = world[stride] - world[0];
+                let n = edge_u.cross(edge_v);
+                if n.length() > 1.0e-8 { n.normalized() } else { Vec3::Z }
+            } else {
+                Vec3::Z
+            };
+            let light = viewport_light_rgb(&scene.plan.lights, centre, normal, state.show_lighting);
             let texture_node = card
                 .texture_source
                 .or_else(|| card.text.as_ref().map(|_| card.node));
@@ -2060,9 +2128,9 @@ fn draw_cards(
                     let mut mesh = egui::Mesh::default();
                     mesh.texture_id = tex.id();
                     let tint = Color32::from_rgba_unmultiplied(
-                        (card.tint[0].clamp(0.0, 1.0) * 255.0) as u8,
-                        (card.tint[1].clamp(0.0, 1.0) * 255.0) as u8,
-                        (card.tint[2].clamp(0.0, 1.0) * 255.0) as u8,
+                        ((card.tint[0].clamp(0.0, 1.0) * light[0]).min(1.0) * 255.0) as u8,
+                        ((card.tint[1].clamp(0.0, 1.0) * light[1]).min(1.0) * 255.0) as u8,
+                        ((card.tint[2].clamp(0.0, 1.0) * light[2]).min(1.0) * 255.0) as u8,
                         (card.opacity.clamp(0.0, 1.0) * 255.0) as u8,
                     );
                     for row in 0..=ny {
@@ -2089,11 +2157,13 @@ fn draw_cards(
                     painter.add(egui::Shape::mesh(mesh));
                 }
                 _ => {
-                    let fill = if card.double_sided {
-                        Color32::from_rgba_unmultiplied(90, 110, 140, 110)
-                    } else {
-                        Color32::from_rgba_unmultiplied(80, 95, 120, 110)
-                    };
+                    let base = if card.double_sided { [90, 110, 140] } else { [80, 95, 120] };
+                    let fill = Color32::from_rgba_unmultiplied(
+                        ((base[0] as f32) * light[0]).min(255.0) as u8,
+                        ((base[1] as f32) * light[1]).min(255.0) as u8,
+                        ((base[2] as f32) * light[2]).min(255.0) as u8,
+                        110,
+                    );
                     for row in 0..ny {
                         for col in 0..nx {
                             let a = row * stride + col;
@@ -3801,6 +3871,38 @@ mod tests {
         assert!(card_fill_visible(&state), "Fill still shows every object");
         state.show_projection = false;
         assert!(!state.show_projection);
+    }
+
+    #[test]
+    fn viewport_lighting_is_enabled_by_default_and_uses_light_colour() {
+        assert!(Viewport3D::default().show_lighting);
+        let light = CompiledLight {
+            node: 1,
+            name: "Key".into(),
+            kind: LightKind::Direct,
+            colour: [1.0, 0.2, 0.2],
+            intensity: 2.0,
+            range: 10.0,
+            world: Mat4::IDENTITY,
+            area_width: 1.0,
+            area_height: 1.0,
+            area_samples: 1,
+            spot_angle: 30.0,
+            spot_penumbra: 0.0,
+            cast_shadow: false,
+            shadow_softness: 0.0,
+            shadow_bias: 0.0,
+            link_mode: crate::engine::scene::LightLinkMode::All,
+            link_targets: Vec::new(),
+        };
+        // An identity direct light points along +Z; face the test surface
+        // towards it so the light's red colour has a non-zero contribution.
+        let lit = viewport_light_rgb(std::slice::from_ref(&light), Vec3::ZERO, Vec3::Z, true);
+        assert!(lit[0] > lit[1], "a red direct light must tint the preview");
+        assert_eq!(
+            viewport_light_rgb(std::slice::from_ref(&light), Vec3::ZERO, Vec3::Z, false),
+            [1.0, 1.0, 1.0]
+        );
     }
 
     #[test]

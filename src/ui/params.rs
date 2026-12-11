@@ -575,8 +575,15 @@ fn link_xy_checkbox(ui: &mut egui::Ui, node: NodeId, scope: &str, help: &str) {
 }
 
 /// Material 3D drives one PBR channel per image socket. The socket sits in the
-/// drawer of the parameter it replaces, so Height lives with Displacement
+/// drawer of the parameter it replaces, so DISP lives with Displacement
 /// rather than opening a group of its own.
+/// Both the 2D Text node and the 3D text object use the same system font
+/// catalogue: the bundled face is always available, installed faces appear
+/// after the one-time background scan, and a saved selector stays stable.
+fn uses_system_font_picker(kind: NodeKind, key: &str) -> bool {
+    matches!(kind, NodeKind::Text | NodeKind::Text3D) && key == "font"
+}
+
 fn material_socket_for_key(key: &str) -> Option<usize> {
     match key {
         "base_color" => Some(MATERIAL_COLOR_SLOT),
@@ -592,11 +599,11 @@ fn material_socket_for_key(key: &str) -> Option<usize> {
 /// and short; the panel spells the channel out.
 fn material_socket_label(slot: usize) -> &'static str {
     match slot {
-        MATERIAL_HEIGHT_SLOT => "Height",
+        MATERIAL_HEIGHT_SLOT => "DISP",
         MATERIAL_COLOR_SLOT => "Color",
         MATERIAL_METAL_SLOT => "Metal",
         MATERIAL_ROUGH_SLOT => "Rough",
-        MATERIAL_CUTOFF_SLOT => "Cutoff",
+        MATERIAL_CUTOFF_SLOT => "A",
         _ => "Input",
     }
 }
@@ -610,7 +617,7 @@ fn material_socket_help(slot: usize) -> &'static str {
         MATERIAL_METAL_SLOT => "Image whose luminance drives Metallic. The slider is disabled while it is connected.",
         MATERIAL_ROUGH_SLOT => "Image whose luminance drives Roughness. The slider is disabled while it is connected.",
         MATERIAL_CUTOFF_SLOT => {
-            "Image whose luminance drives the Alpha Cutoff, so it can punch holes in the surface."
+            "Image wired into A. Its luminance drives Alpha Cutoff, so it can punch holes in the surface."
         }
         _ => "",
     }
@@ -4331,7 +4338,7 @@ pub fn show(
                                                     }
                                                 }
                                             });
-                                    } else if node.kind == NodeKind::Text && p.key == "font" {
+                                    } else if uses_system_font_picker(node.kind, &p.key) {
                                         // All faces discovered on this machine, not the old
                                         // fixed eleven-item list. The selector stores a path,
                                         // so a saved project keeps the same face even if the
@@ -5467,6 +5474,14 @@ mod tests {
             param_slider_range(NodeKind::ContrastRGB, "contrast", param.min, param.max),
             (0.0, 4.0)
         );
+    }
+
+    #[test]
+    fn text3d_uses_the_installed_font_picker() {
+        assert!(uses_system_font_picker(NodeKind::Text, "font"));
+        assert!(uses_system_font_picker(NodeKind::Text3D, "font"));
+        assert!(!uses_system_font_picker(NodeKind::Text3D, "body"));
+        assert!(!uses_system_font_picker(NodeKind::Card3D, "font"));
     }
 
     #[test]
@@ -6725,7 +6740,7 @@ mod tests {
         crate::ui::theme::install_fonts(&ctx);
         crate::ui::theme::install(&ctx);
         let mut node = Node::new(12, NodeKind::Material3D, "Material1".into(), [0.0, 0.0]);
-        // A wired CO plate: the row shows the source name in the combo.
+        // A wired A plate: the row shows the source name in the combo.
         node.inputs[MATERIAL_CUTOFF_SLOT] = Some(99);
         let mut auto_key = false;
         let mut actions = Vec::new();
@@ -6768,7 +6783,7 @@ mod tests {
             collect_text(&clipped.shape, &mut texts);
         }
         // One channel row per socket, each inside the drawer of its control.
-        for label in ["Color", "Metal", "Rough", "Cutoff", "Height"] {
+        for label in ["Color", "Metal", "Rough", "A", "DISP"] {
             assert!(
                 texts.iter().any(|t| t == label),
                 "missing {label} socket row"
@@ -6776,7 +6791,7 @@ mod tests {
         }
         assert!(
             texts.iter().any(|t| t == "Cutout Plate"),
-            "the wired CO plate is named in its row"
+            "the wired A plate is named in its row"
         );
         // The flat Inputs list would duplicate the rows, so it is not drawn.
         assert!(!texts.iter().any(|t| t == "INPUTS"));
