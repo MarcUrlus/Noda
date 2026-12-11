@@ -5791,5 +5791,12 @@ extracted --selftest PNG
                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
 ```
 
-The repository remains private and the GitHub draft release remains unpublished;
-this build has not yet been synchronized to the remote draft.
+The main trunk commit `903f8b4` was mirrored into the clean lightweight GitHub
+import as `9b34f9e` and pushed to private `MarcUrlus/Noda` `master`. The existing
+draft release `v2026.12.11` remains unpublished; its notes were refreshed from
+`PUBLIC_RELEASE_NOTES.md`, the previous axis-colors ZIP was removed and
+`Noda-Portable-2026-12-11-control-viewer.zip` was uploaded. GitHub reports the
+asset digest as
+`sha256:bdbf02f923ee69f5f51875fa2f13f684d2910d7a35e94f01e95a99aa5fbf7dbb`,
+matching the local ZIP. Public visibility and release publication are still
+deliberately deferred until explicit confirmation.
