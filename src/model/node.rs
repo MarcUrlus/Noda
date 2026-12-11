@@ -1129,7 +1129,8 @@ impl NodeKind {
             NodeKind::Projector3D => &["IMG"],
             NodeKind::Light3D => &[],
             NodeKind::Text3D => &[],
-            NodeKind::Particle3D => &[],
+            // An optional plate supplies each particle's colour and alpha.
+            NodeKind::Particle3D => &["IMG"],
             // IMG is deliberately blunt: this socket takes an image to place
             // on the plane, not a Material 3D description. Model 3D has the
             // data socket named Material.
@@ -1201,9 +1202,10 @@ impl NodeKind {
             | NodeKind::CameraTracker3D
             | NodeKind::Light3D
             | NodeKind::Material3D
-            | NodeKind::Text3D
-            | NodeKind::Particle3D => 0,
+            | NodeKind::Text3D => 0,
             NodeKind::Camera3D => 1,
+            // Particle 3D's IMG socket feeds every sprite's colour and alpha.
+            NodeKind::Particle3D => 1,
             // Cards, scene hubs and 3D transforms carry geometry without a
             // matte, so the first socket is their image/geometry socket.
             NodeKind::Card3D
@@ -2670,6 +2672,12 @@ impl NodeKind {
                 Param::float("center_x", "Centre X", 0.5, 0.0, 1.0).group("Pivot"),
                 Param::float("center_y", "Centre Y", 0.5, 0.0, 1.0).group("Pivot"),
                 Param::bool("wrap", "Wrap Edges", false).group("Options"),
+                // Natron-style motion blur. Disabled by default so existing
+                // comps and the deterministic self-test render stay identical.
+                Param::bool("mb_enabled", "Enable", false).group("Motion Blur"),
+                Param::float("mb_shutter", "Shutter", 0.5, 0.0, 2.0).group("Motion Blur"),
+                Param::float("mb_offset", "Offset", 0.0, -1.0, 1.0).group("Motion Blur"),
+                Param::int("mb_samples", "Samples", 8, 2, 32).group("Motion Blur"),
             ],
             Move2D => vec![
                 Param::float("x", "X", 0.0, -2000.0, 2000.0),
@@ -2835,6 +2843,7 @@ impl NodeKind {
                 Param::float("rotate_y", "Rotate Y", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("rotate_z", "Rotate Z", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::float("focal", "Focal Length (mm)", 50.0, 1.0, 1000.0)
                     .group("Lens"),
                 Param::float("aperture", "Film Back (mm)", 36.0, 1.0, 100.0).group("Lens"),
@@ -2974,6 +2983,7 @@ impl NodeKind {
                 Param::float("rotate_y", "Rotate Y", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("rotate_z", "Rotate Z", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::float("focal", "Focal Length (mm)", 50.0, 1.0, 1000.0).group("Lens"),
                 Param::float("aperture", "Film Back (mm)", 36.0, 1.0, 100.0).group("Lens"),
                 Param::enumeration(
@@ -3031,7 +3041,8 @@ impl NodeKind {
                 Param::float("rotate_x", "Rotate X", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("rotate_y", "Rotate Y", 0.0, -360.0, 360.0).group("Rotate"),
                 Param::float("rotate_z", "Rotate Z", 0.0, -360.0, 360.0).group("Rotate"),
-                Param::float("scale", "Icon Size", 1.0, 0.01, 100.0).group("Rotate"),
+                Param::float("scale", "Scale", 1.0, 0.01, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
             ],
             Card3D => vec![
                 Param::float("translate_x", "Translate X", 0.0, -10000.0, 10000.0)
@@ -3050,6 +3061,7 @@ impl NodeKind {
                 Param::float("width", "Width", 1.0, 0.001, 10000.0).group("Size"),
                 Param::float("height", "Height", 1.0, 0.001, 10000.0).group("Size"),
                 Param::bool("project_ratio", "Project Ratio", true).group("Size"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Size"),
                 Param::int("subdiv_x", "Subdivisions X", 10, 1, 128).group("Mesh"),
                 Param::int("subdiv_y", "Subdivisions Y", 10, 1, 128).group("Mesh"),
                 // Blender-style Simple Deform Bend. The control mesh above is
@@ -3100,6 +3112,7 @@ impl NodeKind {
                 Param::float("scale_x", "Scale X", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::float("scale_y", "Scale Y", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::bool("visible", "Visible", true).group("Model"),
             ],
             Material3D => vec![
@@ -3154,6 +3167,7 @@ impl NodeKind {
                 Param::float("scale_x", "Scale X", 1.0, 0.001, 100.0).group("Scale"),
                 Param::float("scale_y", "Scale Y", 1.0, 0.001, 100.0).group("Scale"),
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::text("body", "Text", "NODA").group("Text"),
                 Param::text("font", "Font", "").group("Text"),
                 Param::float("size", "Size", 1.0, 0.01, 1000.0).group("Text"),
@@ -3181,6 +3195,7 @@ impl NodeKind {
                 Param::float("translate_z", "Translate Z", 0.0, -10000.0, 10000.0)
                     .group("Translate"),
                 Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::float("birth_rate", "Birth Rate", 40.0, 0.0, 5000.0).group("Emitter"),
                 Param::float("longevity", "Longevity", 2.0, 0.01, 60.0).group("Emitter"),
                 Param::float("radius_x", "Radius X", 0.1, 0.0, 1000.0).group("Emitter"),
@@ -3196,7 +3211,7 @@ impl NodeKind {
                 Param::float("axis_z", "Axis Z", 0.0, -1.0, 1.0).group("Physics"),
                 Param::float("spread", "Spread", 40.0, 0.0, 180.0).group("Physics"),
                 Param::float("size", "Size", 0.12, 0.001, 100.0).group("Particle"),
-                Param::enumeration("shape", "Shape", 0, &["Soft", "Disc", "Square", "Star"])
+                Param::enumeration("shape", "Shape", 2, &["Soft", "Disc", "Square", "Star"])
                     .group("Particle"),
                 Param::color("color", "Start Colour", [1.0, 1.0, 1.0, 1.0]).group("Particle"),
                 Param::color("end_color", "End Colour", [1.0, 0.35, 0.1, 0.0])
@@ -3353,10 +3368,12 @@ mod tests {
         assert_eq!(kind.class_name(), "Particle3D");
         assert_eq!(kind.display_name(), "Particle 3D");
         assert_eq!(kind.category(), Category::ThreeD);
-        assert_eq!(kind.inputs(), &[] as &[&str]);
-        assert_eq!(kind.image_input_count(), 0);
+        assert_eq!(kind.inputs(), &["IMG"] as &[&str]);
+        assert_eq!(kind.image_input_count(), 1);
         assert!(!kind.shows_source_thumbnail());
         let params = kind.default_params();
+        assert!(params.iter().any(|p| p.key == "lock_scale" && p.value.as_bool() == false));
+        assert!(params.iter().any(|p| p.key == "shape" && p.value.as_f32() == 2.0));
         for key in [
             "birth_rate",
             "longevity",

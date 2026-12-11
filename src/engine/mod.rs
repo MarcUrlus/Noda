@@ -1476,6 +1476,65 @@ impl Renderer {
         n.f(key) * self.preview_scale
     }
 
+    /// Natron-style Transform motion blur: sample the keyed transform across
+    /// the shutter interval and average the warped images in premultiplied
+    /// linear light. The shutter is expressed in frames and centred on the
+    /// current frame unless an offset is authored.
+    fn transform2d_motion_blur(
+        &self,
+        g: &Graph,
+        n: &Node,
+        img: &Image,
+        frame: i32,
+        fmt: &Format,
+    ) -> Image {
+        let samples = n.i("mb_samples").clamp(2, 32) as usize;
+        let shutter = n.f("mb_shutter").clamp(0.0, 2.0);
+        if shutter <= 0.0 {
+            return ops::transform2d(
+                img,
+                self.pf(n, "x"),
+                self.pf(n, "y"),
+                n.param("scale_x").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                n.param("scale_y").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                n.f("angle"),
+                n.f("center_x"),
+                n.f("center_y"),
+                n.b("wrap"),
+            );
+        }
+        let offset = n.f("mb_offset").clamp(-1.0, 1.0);
+        let base = g.node(n.id).cloned().unwrap_or_else(|| n.clone());
+        let mut acc = Image::new(img.w, img.h);
+        let inv = 1.0 / samples as f32;
+        for i in 0..samples {
+            let u = if samples == 1 {
+                0.0
+            } else {
+                i as f32 / (samples - 1) as f32 - 0.5
+            };
+            let t = frame as f32 + offset + u * shutter;
+            let (sample, _) = crate::script::eval_node_with_errors(&base, g, fmt, t);
+            let warped = ops::transform2d(
+                img,
+                self.pf(&sample, "x"),
+                self.pf(&sample, "y"),
+                sample.param("scale_x").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                sample.param("scale_y").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                sample.f("angle"),
+                sample.f("center_x"),
+                sample.f("center_y"),
+                sample.b("wrap"),
+            );
+            for (dst, src) in acc.px.iter_mut().zip(warped.px.iter()) {
+                for c in 0..4 {
+                    dst[c] += src[c] * inv;
+                }
+            }
+        }
+        acc
+    }
+
     fn pi(&self, n: &Node, key: &str) -> i32 {
         (n.i(key) as f32 * self.preview_scale).round() as i32
     }
@@ -2817,7 +2876,12 @@ impl Renderer {
                 let (right, up, _) = camera.camera.basis();
                 let particle_frame = frame - fmt.start;
                 for emitter in &plan.emitters {
-                    let sprite = Arc::new(scene::sprite_image(emitter.shape));
+                    let sprite = if let Some(src) = emitter.texture_source {
+                        self.render(g, src, frame, fmt)
+                            .unwrap_or_else(|| Arc::new(scene::sprite_image(emitter.shape)))
+                    } else {
+                        Arc::new(scene::sprite_image(emitter.shape))
+                    };
                     for q in scene::simulate_particles(&emitter.params, particle_frame, fmt.fps) {
                         let position = emitter.parent.transform_point(q.p);
                         let world = scene::billboard_world(
@@ -3934,21 +3998,27 @@ impl Renderer {
                                 n.f("softness"),
                                 n.f("spill"),
                             )),
-                            Transform => Arc::new(ops::transform2d(
-                                &img,
-                                // Translation is authored in project pixels.
-                                // A proxy render has fewer pixels, so the
-                                // same authored offset must be scaled down or
-                                // the image jumps when the full render lands.
-                                self.pf(n, "x"),
-                                self.pf(n, "y"),
-                                n.param("scale_x").map(|p| p.value.as_f32()).unwrap_or(1.0),
-                                n.param("scale_y").map(|p| p.value.as_f32()).unwrap_or(1.0),
-                                n.f("angle"),
-                                n.f("center_x"),
-                                n.f("center_y"),
-                                n.b("wrap"),
-                            )),
+                            Transform => {
+                                if n.b("mb_enabled") {
+                                    Arc::new(self.transform2d_motion_blur(g, n, &img, frame, fmt))
+                                } else {
+                                    Arc::new(ops::transform2d(
+                                        &img,
+                                        // Translation is authored in project pixels.
+                                        // A proxy render has fewer pixels, so the
+                                        // same authored offset must be scaled down or
+                                        // the image jumps when the full render lands.
+                                        self.pf(n, "x"),
+                                        self.pf(n, "y"),
+                                        n.param("scale_x").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                                        n.param("scale_y").map(|p| p.value.as_f32()).unwrap_or(1.0),
+                                        n.f("angle"),
+                                        n.f("center_x"),
+                                        n.f("center_y"),
+                                        n.b("wrap"),
+                                    ))
+                                }
+                            }
                             Move2D => Arc::new(ops::transform2d(
                                 &img,
                                 self.pf(n, "x"),
@@ -7061,6 +7131,30 @@ mod tests {
         r.invalidate_from(&g, bright);
         let after = r.render(&g, bright, 0, &fmt).unwrap();
         assert_ne!(before.pixel_at(0, 0), after.pixel_at(0, 0));
+    }
+
+    #[test]
+    fn transform_motion_blur_streaks_keyed_translation() {
+        use crate::model::Interp;
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let plate = g.add_node(NodeKind::Checkerboard, [0.0, 0.0]);
+        let transform = g.add_node(NodeKind::Transform, [100.0, 0.0]);
+        g.node_mut(transform).unwrap().inputs[0] = Some(plate);
+        let p = g.node_mut(transform).unwrap().param_mut("x").unwrap();
+        p.set_key(1.0, Value::Float(0.0), Interp::Linear);
+        p.set_key(3.0, Value::Float(12.0), Interp::Linear);
+
+        let mut r = Renderer::new();
+        let sharp = r.render(&g, transform, 2, &fmt).unwrap();
+        let node = g.node_mut(transform).unwrap();
+        node.param_mut("mb_enabled").unwrap().value = Value::Bool(true);
+        node.param_mut("mb_shutter").unwrap().value = Value::Float(1.0);
+        node.param_mut("mb_samples").unwrap().value = Value::Int(4);
+        r.invalidate_from(&g, transform);
+        let blurred = r.render(&g, transform, 2, &fmt).unwrap();
+        assert_ne!(sharp.px, blurred.px, "shutter must smear the moving plate");
+        assert!(blurred.px.iter().any(|p| p[3] > 0.0), "blur must keep pixels");
     }
 
 }

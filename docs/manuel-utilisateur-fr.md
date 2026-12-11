@@ -210,6 +210,12 @@ mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native
 4. Brancher le hub sur l’entrée Scene de `Scanline Render`. L’image obtenue
    peut ensuite passer par n’importe quel node 2D.
 
+Sur `Camera 3D`, `Projector 3D`, `Card 3D`, `Text 3D`, `Light 3D`, `Model 3D` et
+`Particle 3D`, les tiroirs Translate et Rotate n’ont pas de case **Link X/Y**.
+Le tiroir Scale — ou Size pour Card 3D — porte une case **Lock Scale**,
+également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
+curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
+
 ### 4.4 Travailler avec les instances
 
 `Alt+K` crée une tuile séparée dont les knobs restent liés au node maître et
@@ -664,9 +670,9 @@ haut.
 
 #### `Transform`
 
-- **Rôle :** Translation, rotation et mise à l’échelle autour d’un centre.
+- **Rôle :** Translation, rotation et mise à l’échelle autour d’un centre, avec flou de mouvement de style Natron.
 - **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Scale › Scale X`, `Scale › Scale Y`, `Rotate › Rotate`, `Pivot › Centre X`, `Pivot › Centre Y`, `Options › Wrap Edges`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Scale › Scale X`, `Scale › Scale Y`, `Rotate › Rotate`, `Pivot › Centre X`, `Pivot › Centre Y`, `Options › Wrap Edges`, `Motion Blur › Enable`, `Motion Blur › Shutter`, `Motion Blur › Offset`, `Motion Blur › Samples`.
 
 #### `CornerPin`
 
@@ -722,7 +728,7 @@ haut.
 
 - **Rôle :** Caméra placée dans l’espace, avec focale et film back.
 - **Connecteurs :** `IMG`
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Lens › Focal Length (mm)`, `Lens › Film Back (mm)`, `Lens › Projection`, `Lens › Ortho Height`, `Distortion › Radial K1`, `Distortion › Radial K2`, `Distortion › Radial K3`, `Distortion › Tangential P1`, `Distortion › Tangential P2`, `Distortion › Principal X`, `Distortion › Principal Y`, `Clipping › Near Clip`, `Clipping › Far Clip`, `Backdrop › Show Background`, `Backdrop › Background Image`, `Backdrop › Background Opacity`, `Backdrop › Plate Distance`, `FBX Import › FBX Unit Scale`, `FBX Import › FBX Status`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`, `Lens › Focal Length (mm)`, `Lens › Film Back (mm)`, `Lens › Projection`, `Lens › Ortho Height`, `Distortion › Radial K1`, `Distortion › Radial K2`, `Distortion › Radial K3`, `Distortion › Tangential P1`, `Distortion › Tangential P2`, `Distortion › Principal X`, `Distortion › Principal Y`, `Clipping › Near Clip`, `Clipping › Far Clip`, `Backdrop › Show Background`, `Backdrop › Background Image`, `Backdrop › Background Opacity`, `Backdrop › Plate Distance`, `FBX Import › FBX Unit Scale`, `FBX Import › FBX Status`.
 
 #### `CameraTracker3D`
 
@@ -734,19 +740,19 @@ haut.
 
 - **Rôle :** Projeter une image à travers une caméra 3D sur tous les objets de la scène.
 - **Connecteurs :** `IMG`
-- **Réglages :** `Projection › Enabled`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Lens › Focal Length (mm)`, `Lens › Film Back (mm)`, `Lens › Projection`, `Lens › Ortho Height`, `Clipping › Near Clip`, `Clipping › Far Clip`, `Projection › Opacity`.
+- **Réglages :** `Projection › Enabled`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`, `Lens › Focal Length (mm)`, `Lens › Film Back (mm)`, `Lens › Projection`, `Lens › Ortho Height`, `Clipping › Near Clip`, `Clipping › Far Clip`, `Projection › Opacity`.
 
 #### `Light3D`
 
 - **Rôle :** Lampe ponctuelle, directionnelle, ambiante, à aire ou spot dans la scène 3D.
 - **Connecteurs :** aucun
-- **Réglages :** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `Shadow › Cast Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Rotate › Icon Size`.
+- **Réglages :** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `Shadow › Cast Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`.
 
 #### `Card3D`
 
 - **Rôle :** Plan texturé placé dans l’espace 3D.
 - **Connecteurs :** `IMG`
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Size › Lock Scale`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Scene3D`
 
@@ -764,7 +770,7 @@ haut.
 
 - **Rôle :** Importer un modèle GLB, glTF, OBJ, FBX ou Alembic avec remplacement par un Material 3D.
 - **Connecteurs :** `Material`
-- **Réglages :** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Model › Visible`.
+- **Réglages :** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Model › Visible`.
 
 #### `Material3D`
 
@@ -776,13 +782,13 @@ haut.
 
 - **Rôle :** Texte 3D éditable avec taille, espacement et extrusion.
 - **Connecteurs :** aucun
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Opacity`, `Options › Double Sided`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Particle3D`
 
-- **Rôle :** Émetteur de particules déterministe avec gravité et formes de sprite.
-- **Connecteurs :** aucun
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Scale › Scale`, `Emitter › Birth Rate`, `Emitter › Longevity`, `Emitter › Radius X`, `Emitter › Radius Y`, `Emitter › Radius Z`, `Physics › Velocity`, `Physics › Gravity X`, `Physics › Gravity Y`, `Physics › Gravity Z`, `Physics › Resistance`, `Physics › Axis X`, `Physics › Axis Y`, `Physics › Axis Z`, `Physics › Spread`, `Particle › Size`, `Particle › Shape`, `Particle › Start Colour`, `Particle › End Colour`, `Particle › Random Seed`, `Particle › Max Particles`.
+- **Rôle :** Émetteur de particules déterministe ; icône sphère, particules en petits carrés et plaque IMG facultative pour couleur/alpha.
+- **Connecteurs :** `IMG` (sprite facultatif)
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Birth Rate`, `Emitter › Longevity`, `Emitter › Radius X`, `Emitter › Radius Y`, `Emitter › Radius Z`, `Physics › Velocity`, `Physics › Gravity X`, `Physics › Gravity Y`, `Physics › Gravity Z`, `Physics › Resistance`, `Physics › Axis X`, `Physics › Axis Y`, `Physics › Axis Z`, `Physics › Spread`, `Particle › Size`, `Particle › Shape`, `Particle › Start Colour`, `Particle › End Colour`, `Particle › Random Seed`, `Particle › Max Particles`.
 
 #### `ScanlineRender`
 

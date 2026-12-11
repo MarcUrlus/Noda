@@ -5,18 +5,18 @@ portable Windows distribution prepared from the current main trunk.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-semantic-axis-curves.zip`
+Asset: `Noda-Portable-2026-12-11-scale-lock-motion-blur.zip`
 
 SHA-256:
 
 ```text
-109d7db9be46a09e03bdf7ce78974843b1f7f38f3aff9f884eb8b4f4b6671d69
+b7158097eec3c854a5f256416e3ec55a12228195ae0801bf4e1a0573712a9d7c
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-e6bc8b1fb1791ca49ebf4b441679c79ad678aaf7944631bf26187412544b43a6
+06a722fc6cd9f7526427d447e5f23b3bcf61a08f4d0e31252030d7a253984fa6
 ```
 
 ## Quick start
@@ -46,6 +46,14 @@ e6bc8b1fb1791ca49ebf4b441679c79ad678aaf7944631bf26187412544b43a6
 - A duplicated *Viewer — Control* window can be moved to a control monitor:
   it follows the active comp read-only while editing continues in the main
   Viewer.
+- Placed 3D objects no longer show Link X/Y on Translate/Rotate; their
+  Scale/Size drawer and 3D toolbar carry a **Lock Scale** checkbox that disables
+  the slider and gizmo while typed values stay editable.
+- Particle 3D uses a sphere emitter icon, draws particles as small squares and
+  accepts an optional IMG plate for particle colour and alpha. It remains an
+  open work item on the main trunk.
+- Transform 2D has a dedicated **Motion Blur** drawer with Natron-style
+  shutter, offset and sample controls.
 - Both user manuals ship in `docs/`: `manuel-utilisateur-fr.md` and
   `user-manual-en.md`.
 

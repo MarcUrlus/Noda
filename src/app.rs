@@ -5890,12 +5890,16 @@ impl SlateApp {
             }
         }
         for emitter in &plan.emitters {
-            if !textures.contains_key(&emitter.node) {
-                textures.insert(
-                    emitter.node,
-                    Arc::new(engine::scene::sprite_image(emitter.shape)),
-                );
+            if textures.contains_key(&emitter.node) {
+                continue;
             }
+            let plate = emitter
+                .texture_source
+                .and_then(|src| self.renderer.render(&self.project.graph, src, frame, &fmt));
+            textures.insert(
+                emitter.node,
+                plate.unwrap_or_else(|| Arc::new(engine::scene::sprite_image(emitter.shape))),
+            );
         }
 
         let encode = self.display_encode();

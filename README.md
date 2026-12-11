@@ -1680,6 +1680,11 @@ node-wide checkbox in the grey **Controls** row instead. Both float and
 integer axes are supported. When enabled, dragging either axis moves both axes
 by the same amount, clamped to the parameter range; keyed and expression-driven
 axes are re-keyed accordingly. Unchecking it restores independent axis editing.
+The placed 3D objects — Camera 3D, Projector 3D, Card 3D, Text 3D, Light 3D,
+Model 3D and Particle 3D — are the exception: their Translate and Rotate drawers
+have no Link X/Y. Their Scale/Size drawer carries a **Lock Scale** checkbox
+instead, also available in the 3D viewport toolbar. The lock makes the scale
+slider and gizmo inert while leaving typed values editable.
 The link is a per-node, per-drawer UI preference for the current session and is
 not written into the project file.
 
@@ -2230,7 +2235,7 @@ All eleven live in the **3D** shelf category.
 | **Model 3D** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
 | **Material 3D** (`Material3D`, aliases `material`, `pbr`) | **HEIGHT**, **COLOR**, **METAL**, **ROUGH**, **CO** | Reusable PBR material; one optional image per channel plus Height displacement. |
 | **Text 3D** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable text plate with size, spacing and extrusion. |
-| **Particle 3D** (`Particle3D`, aliases `particle3d`, `particle`) | none | Deterministic point emitter with gravity and sprite shapes. |
+| **Particle 3D** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a Scene 3D through the hub's CAM camera. |
 
 **Camera 3D** carries **Translate X/Y/Z**, **Rotate X/Y/Z**, a uniform **Scale**,
@@ -2315,9 +2320,12 @@ producer ellipsoid. **Velocity** and the **Axis**/**Spread** pair set the launch
 cone; **Gravity X/Y/Z** and **Resistance** shape the flight. **Seed** makes a
 run reproducible, and scrubbing replays from time zero, so a headless range
 render matches the interactive viewer. Sprites are camera-facing quads with
-**Soft**, **Disc**, **Square** or **Star** coverage; **Start Colour** and
-**End Colour** are interpolated over each particle's age, letting the default
-transparent End Colour fade particles out. **Max Particles** bounds the buffer.
+**Soft**, **Disc**, **Square** or **Star** coverage, with **Square** as the
+default so each particle is visible as a small square in the 3D viewer.
+**Start Colour** and **End Colour** are interpolated over each particle's age,
+letting the default transparent End Colour fade particles out. An image wired
+into **IMG** replaces the generated sprite: its RGB colours and alpha drive
+every particle. **Max Particles** bounds the buffer.
 The emitter inherits parent transforms from `Transform 3D` nodes above it and
 has the same Translate/Scale knobs and gizmo as other scene objects.
 
@@ -2737,6 +2745,15 @@ or rig is visible in the 3D pane and produces the same moving picture in
 `Scanline Render`. Gizmo drags also honour **AutoKey**: moving a handle writes a
 key at the playhead on the knob it edits, just as a 2D viewer handle does. The
 toolbar shows the current AutoKey state so this is never a hidden behaviour.
+A `Particle 3D` emitter is marked by a generated wireframe **sphere** icon; its
+live particles are drawn as small squares, filled with the IMG plate when one is
+connected.
+
+The 2D `Transform` node now has its own **Motion Blur** drawer. Natron-style,
+**Enable**, **Shutter** (frames), **Offset** and **Samples** sample the keyed
+translate/scale/rotate values across the shutter interval and average the warped
+images in premultiplied linear light. It is off by default, so existing comps
+and the deterministic self-test are unchanged.
 
 `Comps/3D Cards.noda` is the reference comp: two Background-fed cards under a
 `Transform 3D`, one of them rotated in Y, gathered by a **Scene 3D** hub whose

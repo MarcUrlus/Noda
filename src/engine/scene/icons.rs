@@ -35,6 +35,8 @@ pub enum IconKind {
     AmbientLight,
     PlanarLight,
     SpotLight,
+    /// A generated wireframe sphere marking a Particle 3D emitter.
+    Emitter,
 }
 
 impl IconKind {
@@ -89,6 +91,42 @@ fn spot_icon_mesh() -> Mesh {
     mesh
 }
 
+/// A small wireframe sphere for Particle 3D. No supplied mesh exists, so the
+/// emitter gets the same generated treatment as the Spot light icon.
+fn sphere_icon_mesh() -> Mesh {
+    const RINGS: usize = 8;
+    const SEGMENTS: usize = 16;
+    const RADIUS: f32 = 0.5;
+    let mut mesh = Mesh {
+        name: "Emitter".into(),
+        ..Mesh::default()
+    };
+    for ring in 0..=RINGS {
+        let phi = ring as f32 * std::f32::consts::PI / RINGS as f32;
+        let y = phi.cos() * RADIUS;
+        let r = phi.sin() * RADIUS;
+        for seg in 0..SEGMENTS {
+            let theta = seg as f32 * std::f32::consts::TAU / SEGMENTS as f32;
+            let normal = Vec3::new(r * theta.cos(), y, r * theta.sin()).normalized();
+            mesh.vertices.push(MeshVertex {
+                position: normal * RADIUS,
+                normal,
+                uv: [seg as f32 / SEGMENTS as f32, ring as f32 / RINGS as f32],
+            });
+        }
+    }
+    for ring in 0..RINGS {
+        for seg in 0..SEGMENTS {
+            let a = (ring * SEGMENTS + seg) as u32;
+            let b = (ring * SEGMENTS + (seg + 1) % SEGMENTS) as u32;
+            let c = ((ring + 1) * SEGMENTS + seg) as u32;
+            let d = ((ring + 1) * SEGMENTS + (seg + 1) % SEGMENTS) as u32;
+            mesh.indices.extend_from_slice(&[a, b, d, a, d, c]);
+        }
+    }
+    mesh
+}
+
 /// Flatten a supplied GLB icon into the same indexed mesh the OBJ loader
 /// produces. Node transforms are baked in, so the icon draws in its authored
 /// orientation and the viewport's normalisation only controls its final size.
@@ -124,6 +162,7 @@ pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
     static AMBIENT: OnceLock<Mesh> = OnceLock::new();
     static PLANAR: OnceLock<Mesh> = OnceLock::new();
     static SPOT: OnceLock<Mesh> = OnceLock::new();
+    static EMITTER: OnceLock<Mesh> = OnceLock::new();
     let (cell, obj) = match kind {
         IconKind::Camera => (&CAMERA, None),
         IconKind::Projector => (&PROJECTOR, None),
@@ -132,6 +171,7 @@ pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
         IconKind::AmbientLight => (&AMBIENT, Some(AMBIENT_LIGHT_OBJ)),
         IconKind::PlanarLight => (&PLANAR, Some(PLANAR_LIGHT_OBJ)),
         IconKind::SpotLight => (&SPOT, None),
+        IconKind::Emitter => (&EMITTER, None),
     };
     cell.get_or_init(|| {
         if kind == IconKind::Camera {
@@ -140,6 +180,8 @@ pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
             projector_icon_mesh()
         } else if kind == IconKind::SpotLight {
             spot_icon_mesh()
+        } else if kind == IconKind::Emitter {
+            sphere_icon_mesh()
         } else {
             parse_obj(obj.expect("embedded light OBJ icon"))
         }
@@ -171,6 +213,20 @@ mod tests {
             })
             .count();
         assert!(pairs > 0, "the supplied camera icon should contain quad pairs");
+    }
+
+    #[test]
+    fn particle_emitter_icon_is_a_sphere() {
+        let icon = icon_mesh(IconKind::Emitter);
+        assert_eq!(icon.name, "Emitter");
+        assert_eq!(icon.triangle_count(), 8 * 16 * 2);
+        assert!(!icon.vertices.is_empty());
+        let radius = icon
+            .vertices
+            .iter()
+            .map(|v| (v.position.x.powi(2) + v.position.y.powi(2) + v.position.z.powi(2)).sqrt())
+            .fold(0.0_f32, f32::max);
+        assert!((radius - 0.5).abs() < 1e-4, "emitter icon radius {radius}");
     }
 
     #[test]

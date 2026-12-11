@@ -327,6 +327,8 @@ struct GizmoFrame {
     /// Full object world matrix, used for Local gizmo axes.
     world: Mat4,
     target: GizmoTarget,
+    /// Scale handles are hidden and inert while the node's lock is on.
+    scale_locked: bool,
 }
 
 /// State captured when a gizmo drag begins. Every frame of the drag is applied
@@ -753,7 +755,7 @@ pub fn show(
     pane: u8,
     auto_key: bool,
 ) -> (Option<NodeId>, bool, bool, bool) {
-    toolbar(state, ui, scene, pane, auto_key);
+    toolbar(state, ui, graph, scene, pane, auto_key);
 
     let rect = ui.available_rect_before_wrap();
     if !rect.is_positive() {
@@ -1079,9 +1081,26 @@ fn draw_axis_triad(painter: &egui::Painter, view: &View, rect: Rect) {
     }
 }
 
+/// Object kinds whose Scale drawer carries the persistent lock switch. The
+/// same switch is offered in the 3D toolbar so the gizmo state is visible where
+/// it is used.
+fn node_has_scale_lock(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Camera3D
+            | NodeKind::Projector3D
+            | NodeKind::Card3D
+            | NodeKind::Text3D
+            | NodeKind::Light3D
+            | NodeKind::Model3D
+            | NodeKind::Particle3D
+    )
+}
+
 fn toolbar(
     state: &mut Viewport3D,
     ui: &mut egui::Ui,
+    graph: &mut Graph,
     scene: &SceneFrame<'_>,
     pane: u8,
     auto_key: bool,
@@ -1110,6 +1129,25 @@ fn toolbar(
             .on_hover_text("Preview the active Projector 3D plate directly on the cards");
         ui.checkbox(&mut state.show_frustums, "Cameras");
         ui.checkbox(&mut state.show_icons, "Icons");
+        if let Some(id) = state.selected {
+            if let Some(node) = graph.node(id) {
+                if node_has_scale_lock(node.kind) && node.param("lock_scale").is_some() {
+                    let mut locked = node.b("lock_scale");
+                    if ui
+                        .checkbox(&mut locked, "Lock Scale")
+                        .on_hover_text(
+                            "Lock the selected object's scale slider and gizmo. \
+                             Number fields stay editable.",
+                        )
+                        .changed()
+                    {
+                        if let Some(p) = graph.node_mut(id).and_then(|n| n.param_mut("lock_scale")) {
+                            p.value = Value::Bool(locked);
+                        }
+                    }
+                }
+            }
+        }
         if !state.solve_points.is_empty() {
             ui.checkbox(&mut state.show_solve_points, "Track Points")
                 .on_hover_text("Show the triangulated Camera Tracker 3D point cloud");
@@ -1566,6 +1604,18 @@ fn draw_icons(
             filled,
         );
     }
+    for emitter in &plan.emitters {
+        draw_icon_mesh(
+            painter,
+            view,
+            rect,
+            &emitter.parent,
+            IconKind::Emitter,
+            Color32::from_rgb(200, 150, 240),
+            1.0,
+            filled,
+        );
+    }
     for light in &plan.lights {
         let colour = Color32::from_rgb(
             (light.colour[0].clamp(0.0, 1.0) * 255.0) as u8,
@@ -1901,24 +1951,21 @@ fn draw_particles(
                 mesh.add_triangle(0, 2, 3);
                 painter.add(egui::Shape::mesh(mesh));
             }
-            // Wireframe-first: a small cross marks each particle even when Fill
-            // is off, which keeps dense emitters readable while placing them.
+            // Wireframe-first: a small square marks every particle even when
+            // Fill is off, so an emitter stays readable while it is placed.
             let centre = view.screen(position, rect).unwrap_or(pts[0]);
-            let half = (centre.x - pts[0].x).abs().max(2.0) * 0.5;
+            let side = (centre.x - pts[0].x).abs().max(2.0);
             let stroke = Stroke::new(
-                0.8_f32,
+                0.9_f32,
                 if state.selected == Some(emitter.node) {
                     Color32::from_rgb(240, 180, 80)
                 } else {
-                    Color32::from_rgba_unmultiplied(210, 220, 235, 150)
+                    Color32::from_rgba_unmultiplied(210, 220, 235, 170)
                 },
             );
-            painter.line_segment(
-                [centre - egui::vec2(half, 0.0), centre + egui::vec2(half, 0.0)],
-                stroke,
-            );
-            painter.line_segment(
-                [centre - egui::vec2(0.0, half), centre + egui::vec2(0.0, half)],
+            painter.rect_stroke(
+                Rect::from_center_size(centre, egui::Vec2::splat(side)),
+                0.0,
                 stroke,
             );
         }
@@ -2400,6 +2447,7 @@ impl GizmoFrame {
             } else {
                 GizmoTarget::Card
             },
+            scale_locked: graph.node(card.node).map(|n| n.b("lock_scale")).unwrap_or(false),
         }
     }
 
@@ -2410,6 +2458,7 @@ impl GizmoFrame {
             parent: transform.parent,
             world: transform.world,
             target: GizmoTarget::Transform,
+            scale_locked: false,
         }
     }
 
@@ -2423,6 +2472,7 @@ impl GizmoFrame {
             parent: camera.camera.parent,
             world: camera.camera.world(),
             target: GizmoTarget::UniformObject,
+            scale_locked: false,
         }
     }
 
@@ -2433,6 +2483,7 @@ impl GizmoFrame {
             parent: projector.camera.parent,
             world: projector.camera.world(),
             target: GizmoTarget::UniformObject,
+            scale_locked: false,
         }
     }
 
@@ -2446,6 +2497,7 @@ impl GizmoFrame {
             parent: light.world * local.inverse(),
             world: light.world,
             target: GizmoTarget::UniformObject,
+            scale_locked: graph.node(light.node).map(|n| n.b("lock_scale")).unwrap_or(false),
         }
     }
 
@@ -2457,6 +2509,7 @@ impl GizmoFrame {
             parent: model.world * local.inverse(),
             world: model.world,
             target: GizmoTarget::AxesObject,
+            scale_locked: graph.node(model.node).map(|n| n.b("lock_scale")).unwrap_or(false),
         }
     }
 
@@ -2478,7 +2531,7 @@ impl GizmoFrame {
 /// Resolve a picked node to the gizmo that edits it. Every object kind in a
 /// scene gets one, so selecting an object in the viewport always shows handles.
 fn gizmo_frame_for(plan: &ScenePlan, graph: &Graph, id: NodeId) -> Option<GizmoFrame> {
-    plan.cards
+    let frame = plan.cards
         .iter()
         .find(|c| c.node == id)
         .map(|c| GizmoFrame::from_card(c, graph))
@@ -2519,8 +2572,15 @@ fn gizmo_frame_for(plan: &ScenePlan, graph: &Graph, id: NodeId) -> Option<GizmoF
                 parent: e.parent,
                 world: e.parent,
                 target: GizmoTarget::UniformObject,
+                scale_locked: false,
             })
-        })
+        });
+    frame.map(|mut f| {
+        if let Some(n) = graph.node(id) {
+            f.scale_locked = n.b("lock_scale");
+        }
+        f
+    })
 }
 
 /// Depth of a world point from the eye, for screen-size scaling.
@@ -2585,7 +2645,7 @@ fn draw_gizmo_frame(
     }
 
     // A Transform 3D also has per-axis scale handles, placed on the arrows.
-    if frame.target.has_axis_scale() {
+    if frame.target.has_axis_scale() && !frame.scale_locked {
         for i in 0..3 {
             let Some(at) = view.screen(pivot + frame.axis(i, space) * arm * 0.55, rect) else {
                 continue;
@@ -2601,13 +2661,22 @@ fn draw_gizmo_frame(
         }
     }
 
-    // Uniform scale handle at the pivot.
-    let scale_active = active == Some(Handle::Scale);
-    painter.rect_filled(
-        Rect::from_center_size(origin, egui::Vec2::splat(if scale_active { 11.0 } else { 9.0 })),
-        1.0,
-        if scale_active { Color32::WHITE } else { Color32::from_gray(220) },
-    );
+    // Uniform scale handle at the pivot. A locked node shows a hollow marker
+    // so the still-visible pivot is not mistaken for a draggable scale box.
+    if !frame.scale_locked {
+        let scale_active = active == Some(Handle::Scale);
+        painter.rect_filled(
+            Rect::from_center_size(origin, egui::Vec2::splat(if scale_active { 11.0 } else { 9.0 })),
+            1.0,
+            if scale_active { Color32::WHITE } else { Color32::from_gray(220) },
+        );
+    } else {
+        painter.rect_stroke(
+            Rect::from_center_size(origin, egui::Vec2::splat(9.0)),
+            1.0,
+            Stroke::new(1.0_f32, Color32::from_gray(120)),
+        );
+    }
 }
 
 /// Distance from a point to a segment, in screen space.
@@ -2632,13 +2701,13 @@ fn hit_gizmo_frame(
 ) -> Option<Handle> {
     let pivot = frame.pivot;
     let origin = view.screen(pivot, rect)?;
-    if (pointer - origin).length() <= HANDLE_GRAB_PX {
+    if !frame.scale_locked && (pointer - origin).length() <= HANDLE_GRAB_PX {
         return Some(Handle::Scale);
     }
     let arm = arm_length(view, rect, pivot);
 
     // Per-axis scale boxes sit on the arrows, so they must be tested first.
-    if frame.target.has_axis_scale() {
+    if frame.target.has_axis_scale() && !frame.scale_locked {
         for i in 0..3 {
             if let Some(at) = view.screen(pivot + frame.axis(i, space) * arm * 0.55, rect) {
                 if (pointer - at).length() <= HANDLE_GRAB_PX {
@@ -2875,6 +2944,9 @@ fn apply_drag_frame_keyed(
             }
         }
         Handle::Scale => {
+            if node.b("lock_scale") {
+                return changed;
+            }
             let origin = view.screen(drag.pivot, rect).unwrap_or(pointer);
             let radius = (pointer - origin).length().max(1.0);
             // Exponential interpolation gives Shift the same fine control at
@@ -2921,7 +2993,7 @@ fn apply_drag_frame_keyed(
             }
         }
         Handle::ScaleAxis(_) => {
-            if !drag.target.has_axis_scale() {
+            if node.b("lock_scale") || !drag.target.has_axis_scale() {
                 return changed;
             }
             let origin = view.screen(drag.pivot, rect).unwrap_or(pointer);
@@ -3080,6 +3152,19 @@ mod tests {
         let end = Pos2::new(origin.x + 40.0, origin.y);
         assert!(apply_drag_frame(&mut state, &mut g, &view, r, end, egui::Vec2::ZERO));
         assert!(close(g.node(cam).unwrap().f("scale"), 2.0, 1e-4));
+    }
+
+    #[test]
+    fn locked_scale_removes_the_gizmo_scale_handle() {
+        let mut g = Graph::new();
+        let cam = g.add_node_named(NodeKind::Camera3D, "Cam", [0.0, 0.0]);
+        g.node_mut(cam).unwrap().param_mut("lock_scale").unwrap().value = Value::Bool(true);
+        let plan = compile(&g, Some(cam), None);
+        let frame = gizmo_frame_for(&plan, &g, cam).unwrap();
+        assert!(frame.scale_locked);
+        let (_, view, r) = rig();
+        let origin = view.screen(frame.pivot, r).unwrap();
+        assert_ne!(hit_gizmo_frame(&view, r, &frame, origin, TransformSpace::Local), Some(Handle::Scale));
     }
 
     #[test]

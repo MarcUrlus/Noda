@@ -337,6 +337,8 @@ pub struct CompiledEmitter {
     pub start_colour: [f32; 4],
     pub end_colour: [f32; 4],
     pub size: f32,
+    /// Optional IMG plate supplying particle colour and alpha.
+    pub texture_source: Option<NodeId>,
     /// Parent transform above the emitter, applied to every particle position.
     pub parent: Mat4,
 }
@@ -795,6 +797,7 @@ fn walk(
                 start_colour: n.c("color"),
                 end_colour: n.c("end_color"),
                 size: n.f("size").max(1e-3),
+                texture_source: n.inputs.first().copied().flatten(),
                 parent,
             });
         }
@@ -1572,7 +1575,7 @@ mod tests {
         let plan = compile(&g, Some(emitter), None);
         assert_eq!(plan.emitters.len(), 1);
         assert_eq!(plan.emitters[0].params.rate, 90.0);
-        assert_eq!(plan.emitters[0].shape, 0);
+        assert_eq!(plan.emitters[0].shape, 2, "particles default to square sprites");
         assert!(plan.cards.is_empty());
     }
 

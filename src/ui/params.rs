@@ -466,11 +466,44 @@ fn paired_axis_scope(node: &Node, key: &str) -> Option<String> {
     }
 }
 
+/// 3D object placement uses independent X/Y knobs by design. Link X/Y is a 2D
+/// convenience and must not appear beside Translate or Rotate on these nodes;
+/// their Scale drawer gets an explicit lock instead.
+fn xy_link_supported(kind: NodeKind) -> bool {
+    !matches!(
+        kind,
+        NodeKind::Camera3D
+            | NodeKind::Projector3D
+            | NodeKind::Card3D
+            | NodeKind::Text3D
+            | NodeKind::Light3D
+            | NodeKind::Model3D
+            | NodeKind::Particle3D
+    )
+}
+
+/// Nodes whose Scale drawer carries a persistent `lock_scale` switch.
+fn node_has_scale_lock(kind: NodeKind) -> bool {
+    !xy_link_supported(kind)
+}
+
+/// Whether this scalar row is guarded by the Scale lock. The number field stays
+/// editable; only the slider and the 3D gizmo are inert while the lock is on.
+fn scale_lock_guards(node: &Node, key: &str) -> bool {
+    node_has_scale_lock(node.kind)
+        && matches!(
+            key,
+            "scale" | "scale_x" | "scale_y" | "scale_z" | "width" | "height"
+        )
+}
+
 /// Whether this node exposes any control that can be linked. Managed Roto and
 /// ColorLookup parameters are hidden from the normal grid, so they do not get
 /// an empty checkbox.
 fn has_linkable_xy_controls(node: &Node) -> bool {
-    if matches!(node.kind, NodeKind::Roto | NodeKind::ColorLookup) {
+    if !xy_link_supported(node.kind)
+        || matches!(node.kind, NodeKind::Roto | NodeKind::ColorLookup)
+    {
         return false;
     }
     node.params.iter().any(|p| {
@@ -495,6 +528,9 @@ fn param_group<'a>(node: &Node, p: &'a Param) -> &'a str {
 /// Whether one drawer holds a pair that can be linked. Both halves must live in
 /// the same drawer: linking Translate must never drag Scale along.
 fn group_has_linkable_xy(node: &Node, group: &str) -> bool {
+    if !xy_link_supported(node.kind) {
+        return false;
+    }
     let partner_in_group = |key: &str| {
         node.params
             .iter()
@@ -3543,6 +3579,9 @@ pub fn show(
             // The Intensity lock toggle lives inside the Intensity row, so its
             // new state is applied once the grid borrow ends.
             let mut intensity_lock: Option<bool> = None;
+            // The Scale lock lives in its drawer header, so its new state is
+            // applied once the grid borrow ends, like the intensity lock.
+            let mut scale_lock: Option<bool> = None;
             let defaults = if node.kind == NodeKind::Ofx {
                 crate::ofx::default_params_for(&node.t("plugin"))
             } else {
@@ -3564,9 +3603,10 @@ pub fn show(
                         let link_gba = node.b("set_gba_from_r");
                         // A locked Intensity slider is inert; its number field
                         // stays editable so the lock only guards against drags.
-                        let intensity_locked = node.b("intensity_lock");
-                        let key = node.params[i].key.clone();
-                        let intensity_row = node.kind == NodeKind::Light3D && key == "intensity";
+            let intensity_locked = node.b("intensity_lock");
+            let key = node.params[i].key.clone();
+            let intensity_row = node.kind == NodeKind::Light3D && key == "intensity";
+            let scale_slider_locked = node.b("lock_scale") && scale_lock_guards(node, &key);
                         // A Material 3D channel fed by an image greys its own
                         // control out: the plate owns that channel.
                         let channel_source = if node.kind == NodeKind::Material3D {
@@ -3594,6 +3634,8 @@ pub fn show(
                         let depth_levels_off = node.kind == NodeKind::DepthMap && !node.b("adjust_levels");
                         let depth_finesse_off =
                             node.kind == NodeKind::DepthMap && !node.b("postprocessing");
+                        let scale_lock_present = node.param("lock_scale").is_some();
+                        let scale_lock_value = node.b("lock_scale");
                         let p = &mut node.params[i];
                         if node.kind == NodeKind::DepthMap
                             && ((depth_provider == crate::engine::depth_map::DEPTH_PROVIDER_PROCEDURAL
@@ -3657,6 +3699,8 @@ pub fn show(
                                     // Drawn as a compact toggle inside the
                                     // Intensity row, not as a row of its own.
                                     | "intensity_lock"
+                                    // Drawn in the Scale/Size drawer header.
+                                    | "lock_scale"
                             )
                         {
                             continue;
@@ -3731,6 +3775,26 @@ pub fn show(
                                             }
                                         },
                                     );
+                                }
+                                // Scale lock rides in the Scale/Size drawer
+                                // header. It guards sliders and the 3D gizmo;
+                                // number fields remain editable.
+                                if node_has_scale_lock(node.kind)
+                                    && scale_lock_present
+                                    && matches!(display_group, "Scale" | "Size")
+                                {
+                                    let mut locked = scale_lock_value;
+                                    if ui
+                                        .checkbox(&mut locked, "Lock Scale")
+                                        .on_hover_text(
+                                            "Lock the scale slider and the 3D gizmo \
+                                             against accidental drags. Number \
+                                             fields stay editable.",
+                                        )
+                                        .changed()
+                                    {
+                                        scale_lock = Some(locked);
+                                    }
                                 }
                                 if toggled {
                                     group_open = !group_open;
@@ -3941,7 +4005,9 @@ pub fn show(
                                                 // the pointer; the number field
                                                 // above stays editable, so the
                                                 // lock only stops a stray drag.
-                                                ui.add_enabled_ui(!intensity_locked, |ui| {
+                                                let slider_locked =
+                                                    intensity_locked || scale_slider_locked;
+                                                ui.add_enabled_ui(!slider_locked, |ui| {
                                                     add_soft_slider_f32(
                                                         ui,
                                                         f,
@@ -3952,14 +4018,16 @@ pub fn show(
                                                     );
                                                 });
                                             } else {
-                                                add_slider_f32(
-                                                    ui,
-                                                    f,
-                                                    slider_min,
-                                                    slider_max,
-                                                    width,
-                                                    &mut changed,
-                                                );
+                                                ui.add_enabled_ui(!scale_slider_locked, |ui| {
+                                                    add_slider_f32(
+                                                        ui,
+                                                        f,
+                                                        slider_min,
+                                                        slider_max,
+                                                        width,
+                                                        &mut changed,
+                                                    );
+                                                });
                                             }
                                         }
                                         if intensity_row {
@@ -4599,6 +4667,11 @@ pub fn show(
                 // The lock is a plain flag, never a keyframed value, so it is
                 // written without AutoKey.
                 if set_node_bool(node, "intensity_lock", locked, frame, false) {
+                    changed = true;
+                }
+            }
+            if let Some(locked) = scale_lock {
+                if set_node_bool(node, "lock_scale", locked, frame, false) {
                     changed = true;
                 }
             }
@@ -6875,6 +6948,36 @@ mod tests {
         }
         assert!(texts.iter().any(|t| t == "Focal Length (mm)"));
         assert!(!texts.iter().any(|t| t == "Radial K1"));
+    }
+
+    #[test]
+    fn placed_3d_objects_use_scale_lock_instead_of_link_xy() {
+        for (i, kind) in [
+            NodeKind::Camera3D,
+            NodeKind::Projector3D,
+            NodeKind::Card3D,
+            NodeKind::Text3D,
+            NodeKind::Light3D,
+            NodeKind::Model3D,
+            NodeKind::Particle3D,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let node = Node::new(i as u64 + 1, kind, format!("{kind:?}1"), [0.0, 0.0]);
+            assert!(!xy_link_supported(kind), "{kind:?} must not offer Link X/Y");
+            assert!(node_has_scale_lock(kind), "{kind:?} must offer Lock Scale");
+            assert_eq!(
+                node.param("lock_scale").map(|p| p.value.as_bool()),
+                Some(false),
+                "{kind:?} must persist an unlocked scale by default"
+            );
+            assert!(!has_linkable_xy_controls(&node));
+            assert!(linkable_drawer_groups(&node).is_empty());
+        }
+        let transform = Node::new(9, NodeKind::Transform, "Transform1".into(), [0.0, 0.0]);
+        assert!(xy_link_supported(NodeKind::Transform));
+        assert!(has_linkable_xy_controls(&transform));
     }
 
 }
