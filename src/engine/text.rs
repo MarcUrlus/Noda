@@ -15,8 +15,6 @@ use super::fonts::{self, FontSource};
 use super::Image;
 use crate::model::time::{expand_template, smpte};
 
-const EUROFURENCE: &[u8] = include_bytes!("../../assets/Eurofurence-Medium.ttf");
-
 thread_local! {
     /// Parsing a large font on every probe/render frame was expensive. Keep
     /// one cache per worker thread; `Font` does not need to be `Sync` for this.
@@ -24,7 +22,7 @@ thread_local! {
 }
 
 fn bundled_font() -> Font {
-    Font::from_bytes(EUROFURENCE, FontSettings::default())
+    Font::from_bytes(fonts::BUNDLED_BYTES, FontSettings::default())
         .expect("bundled Eurofurence font must be valid")
 }
 

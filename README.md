@@ -2236,7 +2236,7 @@ All eleven live in the **3D** shelf category.
 | **Transform 3D** (`Transform3D`, aliases `axis`, `transform3`) | **Input** | Parent transform applied to the geometry inside it. |
 | **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
 | **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
-| **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | none | Editable 3D text object with size, spacing and extrusion; fonts come from every installed face. Open work item alongside 3D Particles. |
+| **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | none | Real extruded text mesh built from the glyph outlines; **Geometry** switches between `Mesh` and the legacy plate stack. Fonts come from every installed face. |
 | **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a 3D Scene through the hub's CAM camera. |
 
@@ -2296,21 +2296,44 @@ an image's top row lands at the top of the card. Cards are single-sided by defau
 **Double Sided** renders both faces with the texture mirrored on the back, the
 same way a Nuke card behaves.
 
-**3D Text** is the Blender-inspired text object. **Text** holds the editable
-body (newlines make multiple lines), and **Font** accepts the same installed-face
-selector string as the 2D Text node; an empty selector uses the bundled
-Eurofurence face. **Size** is in world units, while **Resolution (px/unit)** sets
-how many glyph pixels are rasterised per unit, so the plate stays sharp when a
-rig scales it. **Character Spacing**, **Line Spacing**, **Align**
-(`Left`/`Center`/`Right`) and **Shear** follow Blender's Paragraph controls;
-**Bold** and **Underline** use the same synthetic styling as the 2D Text node.
-**Extrude** pushes darker copies of the text backwards along its local normal,
-and **Bevel** brightens the outermost copy to soften the edge. The plane's width
-and height are derived from the text canvas and its resolution, so the object is
-already framed around the glyphs. It carries the same **Translate/Rotate/Scale**
-knobs as `3D Model`, and its gizmo writes those knobs rather than Width/Height.
-Selection, wireframe display and the universal Mask/Strength rule do not apply
-to it: it is a scene object, not an image operator.
+**3D Text** is the Blender-inspired text object, and it is real geometry.
+**Text** holds the editable body (newlines make multiple lines), and **Font**
+accepts the same installed-face selector string as the 2D Text node; an empty
+selector uses the bundled Eurofurence face. **Size** is in world units.
+**Geometry** selects the build:
+
+- `Mesh` (default) reads the glyph outlines through `ttf-parser`, flattens the
+  quadratic and cubic segments to a tolerance derived from **Resolution
+  (px/unit)**, triangulates the front and back caps with their holes, and
+  bridges the contours into extruded side walls. The result is an ordinary
+  triangle mesh, so it goes through the same lighting, material, depth and
+  picking paths as an imported model — it is not a plate stack any more.
+- `Legacy` keeps the historical build: a rasterised text plate duplicated along
+  Z, with the rear copies darkened. Projects written before the mesh path are
+  migrated to `Legacy` on load so their renders do not change.
+
+**Character Spacing**, **Line Spacing**, **Align** (`Left`/`Center`/`Right`) and
+**Shear** follow Blender's Paragraph controls. The block is centred on the node
+origin in every alignment mode, and **Align** distributes the shorter lines
+inside that block, so the object always sits on its own pivot. **Bold** widens
+the outline with a mitre-limited offset, and **Underline** adds a bar under each
+line. **Extrude** gives the mesh depth, and **Bevel** splits each side wall into
+two rings with a rounded shoulder. A glyph's holes stay open at any extrusion
+depth: the caps are triangulated with their inner contours and the hole walls
+face into the void.
+
+It carries the same **Translate/Rotate/Scale** knobs as `3D Model`, and its
+gizmo writes those knobs rather than Width/Height. Selection, wireframe display
+and the universal Mask/Strength rule do not apply to it: it is a scene object,
+not an image operator. Glyph meshes are cached per thread and keyed by the
+style, so scrubbing an animated transform does not rebuild them.
+
+The material is a flat colour taken from **Colour** and **Opacity**. **Shading**
+selects how it reaches the image: `Unlit` (default) emits the authored colour
+directly, so a title renders exactly as typed even in a scene with no light;
+`Lit` hands the text to the PBR path, where 3D Lights colour it and a small
+emissive floor keeps it readable when nothing lights it. A Material socket on
+`3D Text` is a later phase, as is spline editing.
 
 **3D Particles** is a deterministic CPU emitter. Effect Craft's simulation
 behaviour was studied — a fixed 60 Hz step, seeded per-particle randomness, an
@@ -2399,10 +2422,12 @@ everything except them. **Linked Objects** accepts comma- or semicolon-separated
 node names or numeric node ids, for example `Hero Cube, 21`.
 
 Lights are compiled alongside cards and cameras and are only consumed by the
-PBR mesh path in the final image; plane cards, 3D Text and 3D Particles remain
-unlit there so existing comps render exactly as before. The editing viewport
-separately uses their colour and falloff as a `Lit` preview for textured and
-filled objects; it does not change `Scanline Render` output.
+PBR mesh path in the final image; plane cards, `Legacy` 3D Text plates, 3D Text
+on `Shading = Unlit` and 3D Particles remain unlit there so existing comps
+render exactly as before. 3D Text on `Shading = Lit` is a PBR surface and is lit
+like an imported model. The editing viewport separately uses their colour and
+falloff as a `Lit` preview for textured and filled objects; it does not change
+`Scanline Render` output.
 
 **3D Model** loads a model from the path in its inspector (the `…` button opens
 a file dialog). Its translate, rotate and non-uniform scale knobs place the
@@ -2492,8 +2517,9 @@ had no cutoff. Disconnecting the socket gives the control back, with its value
 untouched. The 3D viewport preloads the same plates and tints the model with the
 average of the COLOR plate, so its preview does not turn white.
 
-3D Material is evaluated on the mesh carried by **3D Model**, not on 3D Cards,
-3D Text or 3D Particles. The renderer samples each connected plate with the
+3D Material is evaluated on the mesh carried by **3D Model**. It does not reach
+3D Cards, 3D Text or 3D Particles: 3D Text has no Material socket yet and takes
+its colour straight from the node. The renderer samples each connected plate with the
 mesh's interpolated UV: the importers read the first UV set — glTF
 `TEXCOORD_0`, OBJ `vt`, FBX `LayerElementUV` or Alembic `uv` — and the raster
 interpolates those UVs perspective-correctly before sampling. COLOR supplies
@@ -2644,10 +2670,12 @@ with one division per unit and 21 boundary lines on each axis: `persp` and
 the same floor instead of resizing it, and the world origin is always one of
 the grid lines. All 3D objects
 are drawn in **wireframe** by default. The **Textured** checkbox is on by
-default: `3D Card`, `3D Text` and `3D Model` show their colour plates underneath
+default: `3D Card` and `3D Model` show their colour plates underneath
 the same wireframe, so the grid and selection handles stay editable on top of
-the picture. Other objects remain wireframe-only unless the general **Fill**
-checkbox is enabled. The neighbouring **Lit** checkbox applies the scene's
+the picture. 3D Text on the `Mesh` path has no plate, so it is drawn as a shaded
+solid once the general **Fill** checkbox is enabled, and as its triangle
+wireframe before that. Other objects remain wireframe-only unless **Fill** is
+enabled. The neighbouring **Lit** checkbox applies the scene's
 `3D Light` colour, direction and falloff to those textured and filled previews;
 shadows are omitted because this is a placement preview, not the final render.
 Card textures are capped at 512 px in the viewport so a 4K plate does not stall

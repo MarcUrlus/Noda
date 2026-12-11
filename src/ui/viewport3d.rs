@@ -404,7 +404,7 @@ impl Viewport3D {
     /// Frame the whole scene: centre on the cards and back off far enough that
     /// all of them fit.
     pub fn frame(&mut self, plan: &ScenePlan) {
-        if plan.cards.is_empty() {
+        if plan.cards.is_empty() && plan.texts.is_empty() {
             self.target = Vec3::ZERO;
             self.distance = 12.0;
             return;
@@ -417,6 +417,29 @@ impl Viewport3D {
                 lo = lo.min(p);
                 hi = hi.max(p);
             }
+        }
+        // Mesh text has no card grid, so it contributes its mesh bounds.
+        for text in &plan.texts {
+            let Some((min, max)) = text.mesh.bounds() else { continue };
+            for corner in [
+                Vec3::new(min.x, min.y, min.z),
+                Vec3::new(max.x, min.y, min.z),
+                Vec3::new(min.x, max.y, min.z),
+                Vec3::new(max.x, max.y, min.z),
+                Vec3::new(min.x, min.y, max.z),
+                Vec3::new(max.x, min.y, max.z),
+                Vec3::new(min.x, max.y, max.z),
+                Vec3::new(max.x, max.y, max.z),
+            ] {
+                let p = text.world.transform_point(corner);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+        }
+        if !lo.x.is_finite() || !hi.x.is_finite() {
+            self.target = Vec3::ZERO;
+            self.distance = 12.0;
+            return;
         }
         self.target = (lo + hi) * 0.5;
         let radius = ((hi - lo) * 0.5).length().max(0.5);
@@ -866,7 +889,7 @@ pub fn show(
         return (Some(id), dirty, gizmo_active, gizmo_ended);
     }
 
-    if scene.plan.cards.is_empty() && scene.plan.models.is_empty() {
+    if scene.plan.cards.is_empty() && scene.plan.models.is_empty() && scene.plan.texts.is_empty() {
         let text = if scene.plan.cameras.is_empty() {
             "No 3D nodes — add a 3D Card and a 3D Camera, then wire them into a Scanline Render"
         } else {
@@ -919,6 +942,7 @@ fn draw_subview(
         draw_icons(painter, &view, rect, scene.plan, state.show_filled);
     }
     draw_models(state, painter, &view, rect, scene, ctx);
+    draw_texts(state, painter, &view, rect, scene);
     draw_transform_markers(painter, &view, rect, scene.plan, state.selected);
 
     // Pick before drawing the handles so a left-click shows the new object's
@@ -940,6 +964,7 @@ fn draw_subview(
                     .or_else(|| {
                         pick_model(scene.plan, &view, rect, p, scene.textures, scene.frame, scene.fps)
                     })
+                    .or_else(|| pick_text(scene.plan, &view, rect, p))
                     .or_else(|| pick_icon(scene.plan, &view, rect, p))
                     .or_else(|| pick_transform(scene.plan, &view, rect, p));
                 if let Some(id) = hit {
@@ -1782,6 +1807,80 @@ fn draw_models(
             );
         }
     }
+}
+
+/// Draw 3D Text built on the mesh path. It is a real triangle mesh with a flat
+/// colour, so it goes through the same painter as imported models: no plate,
+/// no displacement, and the scene lights when lighting is on.
+fn draw_texts(
+    state: &Viewport3D,
+    painter: &egui::Painter,
+    view: &View,
+    rect: Rect,
+    scene: &SceneFrame<'_>,
+) {
+    for text in &scene.plan.texts {
+        let c = text.material.base_color;
+        let tint = Color32::from_rgba_unmultiplied(
+            (c[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0) as u8,
+            (c[3].clamp(0.0, 1.0) * 255.0) as u8,
+        );
+        draw_mesh_painter(
+            painter,
+            view,
+            rect,
+            &text.mesh,
+            &text.world,
+            tint,
+            1.0,
+            None,
+            None,
+            state.show_filled,
+            true,
+            &scene.plan.lights,
+            text.lit && state.show_lighting,
+            None,
+        );
+    }
+}
+
+/// Hit a 3D Text mesh. It has no displacement and no per-part animation, so
+/// this is the model walk without those two branches.
+fn pick_text(
+    plan: &ScenePlan,
+    view: &View,
+    rect: Rect,
+    pointer: Pos2,
+) -> Option<NodeId> {
+    let mut best: Option<(f32, NodeId)> = None;
+    for text in &plan.texts {
+        let world_points: Vec<Vec3> = text
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| text.world.transform_point(v.position))
+            .collect();
+        let screen: Vec<Option<Pos2>> = world_points
+            .iter()
+            .map(|p| view.screen(*p, rect))
+            .collect();
+        for tri in text.mesh.indices.chunks_exact(3) {
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if let (Some(pa), Some(pb), Some(pc)) = (screen[a], screen[b], screen[c]) {
+                if point_in_triangle(pointer, pa, pb, pc) {
+                    let centre =
+                        (world_points[a] + world_points[b] + world_points[c]) * (1.0 / 3.0);
+                    let depth = -view.view.transform_point(centre).z;
+                    if best.map_or(true, |(prev, _)| depth < prev) {
+                        best = Some((depth, text.node));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, node)| node)
 }
 
 /// Hit an icon by its projected origin. Icons are small layout markers, so a
@@ -2634,6 +2733,18 @@ fn gizmo_frame_for(plan: &ScenePlan, graph: &Graph, id: NodeId) -> Option<GizmoF
                 .iter()
                 .find(|m| m.node == id)
                 .map(|m| GizmoFrame::from_model(m, graph))
+        })
+        .or_else(|| {
+            // Mesh text edits the same translate/rotate/scale knobs as a 3D
+            // Model, so it gets the same per-axis object gizmo.
+            plan.texts.iter().find(|t| t.node == id).map(|t| GizmoFrame {
+                node: t.node,
+                pivot: t.world.transform_point(Vec3::ZERO),
+                parent: t.parent,
+                world: t.world,
+                target: GizmoTarget::AxesObject,
+                scale_locked: false,
+            })
         })
         .or_else(|| {
             plan.emitters.iter().find(|e| e.node == id).map(|e| GizmoFrame {

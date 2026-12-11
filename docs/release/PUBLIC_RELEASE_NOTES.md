@@ -57,11 +57,18 @@ b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
   shutter, offset and sample controls.
 - 3D Material sockets are now `A`, `COLOR`, `METAL`, `ROUGH`, `DISP` from top
   to bottom; stored socket indices stay compatible with existing projects.
-- The 3D viewport can show colour plates on cards, 3D Text objects and models
-  under the wireframe, with a **Lit** toggle that previews 3D Light colour and
-  falloff without changing final `Scanline Render` output.
-- 3D Text remains a real scene object and shares the installed-font catalogue
-  with the 2D Text node. It joins 3D Particles as an open main-trunk work item.
+- The 3D viewport can show colour plates on cards and models under the
+  wireframe, with a **Lit** toggle that previews 3D Light colour and falloff
+  without changing final `Scanline Render` output. 3D Text has no plate: it is
+  drawn as a shaded solid once **Fill** is enabled.
+- 3D Text is now real geometry. It reads the glyph outlines, flattens the curves,
+  triangulates the front and back caps with their holes and bridges the contours
+  into extruded side walls, so it has thickness, bevel shoulders and outline
+  normals instead of a stack of offset plates. A new **Shading** parameter picks
+  `Unlit` (default: the authored colour reaches the image unchanged, as the old
+  plate did) or `Lit` (the text becomes a PBR surface coloured by 3D Lights). A
+  new **Geometry** parameter selects `Mesh` (default) or `Legacy`; project
+  version 24 migrates older comps to `Legacy` so their renders are unchanged.
 - The 3D nodes now use the clearer English display names **3D Camera**, **3D
   Card**, **3D Projector**, **3D Material**, **3D Scene**, **3D Light**, **3D
   Text**, **3D Particles**, **3D Model** and **3D Camera Tracker**; **Transform

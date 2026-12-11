@@ -17,7 +17,11 @@ pub use graph::{
     SCENE_CAM_SLOT, SCENE_MAX_INPUTS, SCENE_MIN_INPUTS, SCENE_OBJECT_START, SWITCH_MAX_INPUTS,
     SWITCH_MIN_INPUTS,
 };
-pub use node::{Category, NodeKind};
+pub use node::{
+    Category, NodeKind, TEXT_GEOMETRY_KEY, TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH,
+    TEXT_GEOMETRY_OPTIONS, TEXT_SHADING_KEY, TEXT_SHADING_LIT, TEXT_SHADING_OPTIONS,
+    TEXT_SHADING_UNLIT,
+};
 pub use param::{ExpressionLanguage, MaskPoint, Param, Value};
 pub use preferences::{NodePreset, PaneKind, PaneWindow, Preferences, WorkspacePanes};
 pub use project::{Format, LoadReport, Project};

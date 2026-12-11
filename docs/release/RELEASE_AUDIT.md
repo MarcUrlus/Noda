@@ -6165,3 +6165,155 @@ the asset digest as
 matching the local ZIP. The API confirms the repository is private, the release
 is still a draft and `published_at` is null. It remains unpublished until
 explicit user confirmation.
+
+## 3D Text mesh geometry — 2026-12-11
+
+### Request and decisions
+
+The user asked how Blender generates a text object and observed that Noda only
+duplicated a 3D plane with text drawn on it and offset the copies along Z, so
+the object was never really 3D. The user suggested a NURBS curve, then discarded
+that idea: *« je ne pense pas que les Nubs soient une piste à suivre, donc
+faisons ce que tu propose »*. The agreed plan is a real triangle mesh.
+
+Research against the Blender source settled the first question. A text object is
+a `Curve` datablock with `ob_type == OB_FONT`, and `BKE_vfontdata_char_from_freetypefont`
+runs the FreeType outlines through `BLF_character_to_curves` /
+`blf_glyph_to_curves`, which produces **Bézier** splines (`CU_BEZIER`,
+`CU_NURB_CYCLIC`, `resolu = 8`) — not NURBS. Conic TrueType arcs become cubics
+with `B1 = (P0 + 2·P1)/3` and `B2 = (P2 + 2·P1)/3`, and two successive conic
+off-points insert a virtual on-point at their midpoint. Filling then triangulates
+those splines, and the manual recommends Delaunay because font outlines commonly
+self-intersect. Extrude, Bevel (Depth/Resolution), Offset and Taper are shared
+curve geometry settings.
+
+Noda therefore flattens the same outlines and triangulates them itself, which
+keeps the renderer triangle based and lets the text reuse the existing mesh
+lighting, material, depth, picking and GPU paths instead of introducing a
+spline-evaluation subsystem.
+
+### Implementation
+
+New `src/engine/scene/text_mesh.rs`:
+
+- `TextMeshStyle` carries everything that changes the generated geometry, and
+  `build()` returns an `Arc<Mesh>` from a 64-entry per-thread cache keyed by a
+  hash of the style, so scrubbing an animated transform does not rebuild glyphs.
+- `OutlineCapture` implements `ttf_parser::OutlineBuilder`. Quadratic and cubic
+  segments are flattened adaptively: `tolerance` is derived from **Resolution
+  (px/unit)** so the world-space error stays at `0.30 / resolution`, and
+  `curve_steps()` scales the step count with the square root of the segment
+  length, clamped to 2–24.
+- Glyph layout follows the font's advances and the `kern` table (first subtable
+  that answers), plus **Character Spacing**, **Line Spacing** and **Shear**. The
+  block is centred on the node origin in every **Align** mode, and **Align**
+  distributes the shorter lines inside that block; the em box is centred
+  vertically too, so the object sits on its own pivot.
+- Caps are triangulated with `earcut`. Containment depth decides which rings are
+  outlines (even) and which are holes (odd), so an `e` with two holes and an `8`
+  with nested contours both fill correctly.
+- Winding is normalised by parity — outlines counter-clockwise, holes clockwise —
+  so the right-hand edge normal points out of the solid everywhere. That gives
+  hole walls that face into the void without a per-ring special case.
+- Extrusion emits the back cap and a quad strip per contour edge, with normals
+  from the geometric cross product flipped to agree with the outward direction.
+  **Bevel** inserts an inset ring pair so each wall becomes a shoulder.
+- **Bold** is a mitre-limited outline offset that grows the filled region: an
+  outline moves away from its own interior, a hole towards the hole centre.
+- **Underline** adds a sheared bar under each line.
+
+`text_material()` builds the PBR description. The first attempt gave the text a
+0.22 emissive floor and let the PBR path shade it, which the shipped
+`Comps/3D Text.noda` immediately disproved: with no 3D Light in that comp the
+rasteriser only adds `albedo * 0.04 + emissive`, so the authored yellow
+`[1.0, 0.9, 0.2]` rendered as dark olive. A new **Shading** parameter now
+selects `Unlit` (default, emissive = colour, so the authored colour reaches the
+image exactly as the old plate did) or `Lit` (the previous PBR behaviour with its
+0.22 floor). `CompiledText.lit` carries the choice so the viewport does not apply
+scene lights to unlit text either.
+
+Wiring:
+
+- `src/engine/fonts.rs` exposes `BUNDLED_BYTES` and `bytes_for(selector)`; the
+  raster path in `src/engine/text.rs` now uses the shared constant.
+- `ScenePlan` gained `texts: Vec<CompiledText>`. The `NodeKind::Text3D` arm
+  prefers the mesh, keeps the plate path for `Geometry = Legacy`, and warns and
+  falls back to plates if the outlines cannot be meshed.
+- `src/engine/mod.rs` pushes each `CompiledText` into the same `meshes` vector as
+  imported models, so text shares clipping, depth, projectors, lights and the GPU
+  backend.
+- `src/ui/viewport3d.rs` gained `draw_texts()` (through `draw_mesh_painter`) and
+  `pick_text()`; `frame()`, the empty-scene hint and `gizmo_frame_for()` now
+  consider `plan.texts`. Text gets the per-axis object gizmo and honours
+  **Lock Scale**.
+- `TEXT_GEOMETRY_KEY` / `TEXT_SHADING_KEY` and their option lists live in
+  `src/model/node.rs` and are re-exported from `crate::model`.
+- Project version 24 adds `migrate_text3d_geometry()`, which writes
+  `geometry = Legacy` for 3D Text nodes in older projects before the generic
+  default-parameter pass runs, so reopening a comp never changes its render.
+
+Dependencies added: `ttf-parser = "0.25"` (already in the tree through
+`fontdue`) and `earcut = "0.4"`.
+
+### Tests
+
+`src/engine/scene/text_mesh.rs` covers empty bodies, caps and walls, horizontal
+centring, hole triangulation, ring offset in both directions, the mesh cache,
+hole-wall orientation, bold growth and the bevel ring. Two of those were written
+after the first draft failed them: `hole_walls_face_into_the_hole` caught the
+winding bug, and `bold_widens_the_outline` /
+`bevel_adds_a_ring_to_the_wall` caught `offset_ring` bailing out on every sharp
+corner — which silently disabled bold and bevel on real fonts until the miter
+was clamped instead.
+
+`src/engine/scene/compile.rs` replaces the two plate-era tests with
+`text3d_compiles_into_a_mesh`, `text3d_mesh_extrusion_thickens_the_mesh`,
+`text3d_unlit_emits_the_authored_colour` and
+`text3d_legacy_geometry_keeps_the_plate_stack`. `src/model/project.rs` adds
+`legacy_text3d_keeps_the_plate_geometry` and
+`current_text3d_keeps_its_chosen_geometry`. `src/model/node.rs` asserts the
+`geometry` default and its option list.
+
+Visual verification used four temporary renders through `ScanlineRender`
+(flat, extruded, bevelled and a hole-heavy `Og&8e` sample) plus the shipped
+`Comps/3D Text.noda` through `--project-render`. The preview harness was removed
+after the check.
+
+### Validation
+
+```text
+git diff --check                                                    PASS
+python -m py_compile check_shortcuts.py / package_portable.py       PASS
+python scripts/check_shortcuts.py                                   OK: 28 core bindings, 5 sections,
+                                                                       2 replacement rows, 2 retired bindings absent
+cargo check --all-targets                                           PASS
+cargo test --lib                                                    1170 passed, 0 failed, 5 ignored
+cargo test --bin noda                                               2 passed, 0 failed
+cargo bench --bench interaction                                     status: pass, full_frame_render_ms 86.08
+cargo build --release --bin noda                                    PASS
+dist/Noda-Portable/noda.exe --selftest                              PASS
+```
+
+The only `cargo check` warnings were environmental incremental-compilation lock
+file deletions on Windows. The self-test PNG hash stayed
+`5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`, confirming
+the deterministic 2D path is untouched.
+
+```text
+dist/Noda-Portable/noda.exe
+                           e67e59cf3d33e8bde6b08398e311bd6d35c6574112ad83fc3023de40c2f1e889
+dist/Noda-Portable-2026-12-11-3d-names-uv-mesh-text.zip
+                           02d8ca926c9990eda102d5b19fd1f3d852cc61c002a336286a78aea338c7c818
+```
+
+Packaging reported 215 checksummed files and 216 ZIP entries. The archive uses
+slash-only paths with no directory entries, contains both manuals and the
+shortcut sheet, and has an LF-only `SHA256SUMS.txt` without BOM or CR. A clean
+extraction passed all 215 checksums and its `--selftest` reproduced the unchanged
+PNG hash.
+
+The shipped reference comp `Comps/3D Text.noda` was brought to schema version 24
+with `geometry = Mesh`, `extrude = 0.22` and `bevel = 0.04`, so the demo shows
+real extrusion instead of a flat plate. It renders
+`1280x720 center=[0.84999996, 0.55, 0.25, 1.0]` with `logs=None`, and the title
+now reaches the image in its authored yellow.

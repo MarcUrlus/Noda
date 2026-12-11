@@ -34,13 +34,15 @@ use super::import::load_model;
 use super::model::Model;
 use super::icons::{IconKind, LIGHT_TYPE_OPTIONS};
 use super::material::{Displacement, DisplacementDirection, PbrMaterial};
+use super::mesh::Mesh;
 use super::particles::EmitterParams;
+use super::text_mesh::{self, TextMeshStyle};
 use super::math::{Mat4, Vec3};
 use crate::engine::Image;
 use crate::model::{
     Graph, Node, NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT,
     MATERIAL_HEIGHT_SLOT, MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT, MODEL_MATERIAL_SLOT,
-    SCENE_CAM_SLOT,
+    SCENE_CAM_SLOT, TEXT_GEOMETRY_LEGACY, TEXT_SHADING_KEY, TEXT_SHADING_LIT,
 };
 
 /// How deep the walk will follow upstream connections before giving up. Real
@@ -316,6 +318,22 @@ pub struct CompiledModel {
     pub sources: MaterialSources,
 }
 
+/// A `Text3D` compiled into a real triangle mesh. The mesh is generated once
+/// per style and shared through an `Arc`, so an animated transform does not
+/// rebuild glyph geometry every frame.
+#[derive(Clone, Debug)]
+pub struct CompiledText {
+    pub node: NodeId,
+    pub name: String,
+    pub mesh: Arc<Mesh>,
+    pub world: Mat4,
+    pub parent: Mat4,
+    pub material: PbrMaterial,
+    /// `Shading = Lit`. Unlit text emits its authored colour directly, so the
+    /// viewport must not apply scene lights to it either.
+    pub lit: bool,
+}
+
 /// A `Transform3D` found in the scene, with its resolved world and parent
 /// matrices. The viewport uses these to draw and drag its gizmo.
 #[derive(Clone, Debug)]
@@ -351,6 +369,7 @@ pub struct ScenePlan {
     pub projectors: Vec<CompiledProjector>,
     pub lights: Vec<CompiledLight>,
     pub models: Vec<CompiledModel>,
+    pub texts: Vec<CompiledText>,
     pub emitters: Vec<CompiledEmitter>,
     pub transforms: Vec<CompiledTransform>,
     /// Problems worth surfacing in the renderer log: cycles, a missing camera,
@@ -488,6 +507,56 @@ fn text_style(n: &Node) -> Option<(TextStyle, f32, f32)> {
         texture_w as f32 / resolution,
         texture_h as f32 / resolution,
     ))
+}
+
+/// The vector settings used by the mesh text path. Unlike `text_style`, this
+/// does not depend on a raster canvas: `size` is already the world-space em
+/// size and `resolution` only controls curve flattening.
+fn text_mesh_style(n: &Node) -> Option<TextMeshStyle> {
+    let body = n.t("body");
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some(TextMeshStyle {
+        body,
+        font: n.t("font"),
+        size: n.f("size").max(0.01),
+        resolution: n.f("resolution").clamp(8.0, 256.0),
+        spacing: n.f("character_spacing"),
+        line_spacing: n.f("line_spacing"),
+        shear: n.f("shear").clamp(-60.0, 60.0),
+        align: n.e("align").min(2),
+        extrude: n.f("extrude").max(0.0),
+        bevel: n.f("bevel").max(0.0),
+        bold: n.b("bold"),
+        underline: n.b("underline"),
+    })
+}
+
+/// Default material for a mesh text object.
+///
+/// `Unlit` is the default and reproduces the historical plate: the authored
+/// colour is emitted directly, so a title reaches the image exactly as typed
+/// even in a scene with no lights. `Lit` hands the text to the PBR path, where
+/// 3D Lights colour it; a small emissive floor keeps it readable when the scene
+/// has no light wired yet.
+fn text_material(n: &Node) -> PbrMaterial {
+    let mut colour = n.c("color");
+    colour[3] = (colour[3] * n.f("opacity").clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let lit = n.e(TEXT_SHADING_KEY) == TEXT_SHADING_LIT;
+    PbrMaterial {
+        name: n.name.clone(),
+        base_color: colour,
+        metallic: 0.0,
+        roughness: 0.65,
+        emissive: if lit {
+            [colour[0] * 0.22, colour[1] * 0.22, colour[2] * 0.22]
+        } else {
+            [colour[0], colour[1], colour[2]]
+        },
+        double_sided: n.b("double_sided"),
+        ..PbrMaterial::default()
+    }
 }
 
 /// Local placement of a 3D Text layer. `offset` pushes an extrusion layer
@@ -668,6 +737,7 @@ pub fn compile_with_aspect(
     }
     if plan.cards.is_empty()
         && plan.models.is_empty()
+        && plan.texts.is_empty()
         && plan.emitters.is_empty()
         && plan.warnings.is_empty()
     {
@@ -759,6 +829,30 @@ fn walk(
             });
         }
         NodeKind::Text3D => {
+            // New projects use real glyph geometry. Projects written before the
+            // mesh path keep their old layered plates until the user switches
+            // Geometry to Mesh, so opening an old comp does not silently change
+            // its render.
+            if n.e("geometry") != TEXT_GEOMETRY_LEGACY {
+                if let Some(style) = text_mesh_style(n) {
+                    if let Some(mesh) = text_mesh::build(&style) {
+                        plan.texts.push(CompiledText {
+                            node: n.id,
+                            name: n.name.clone(),
+                            mesh,
+                            world: parent * transform_world(n),
+                            parent,
+                            material: text_material(n),
+                            lit: n.e(TEXT_SHADING_KEY) == TEXT_SHADING_LIT,
+                        });
+                        return;
+                    }
+                    plan.warnings.push(format!(
+                        "3D Text {}: glyph outlines could not be meshed; using legacy plates",
+                        n.name
+                    ));
+                }
+            }
             let Some((style, width, height)) = text_style(n) else { return };
             let extrude = n.f("extrude").max(0.0);
             let bevel = n.f("bevel").max(0.0);
@@ -1549,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn text3d_compiles_into_a_textured_card_layer() {
+    fn text3d_compiles_into_a_mesh() {
         let mut g = Graph::new();
         let text = add(&mut g, NodeKind::Text3D, "Title");
         if let Some(n) = g.node_mut(text) {
@@ -1557,14 +1651,13 @@ mod tests {
             body.value = Value::Text("NODA".into());
         }
         let plan = compile(&g, Some(text), None);
-        assert_eq!(plan.cards.len(), 1);
-        let card = &plan.cards[0];
-        let style = card.text.as_ref().expect("text style");
-        assert_eq!(style.body, "NODA");
-        assert!(style.texture_w > 0 && style.texture_h > 0);
-        assert_eq!(card.tint, [1.0, 1.0, 1.0]);
-        let img = text_image(style);
-        assert!(img.px.iter().any(|p| p[3] > 0.01), "glyphs must rasterise");
+        assert!(plan.cards.is_empty(), "the mesh path must not emit plates");
+        assert_eq!(plan.texts.len(), 1);
+        let compiled = &plan.texts[0];
+        assert_eq!(compiled.node, text);
+        assert_eq!(compiled.name, "Title");
+        assert!(compiled.mesh.triangle_count() > 0, "glyphs must mesh");
+        assert_eq!(compiled.material.base_color, [1.0, 1.0, 1.0, 1.0]);
     }
 
     #[test]
@@ -1580,16 +1673,67 @@ mod tests {
     }
 
     #[test]
-    fn text3d_extrusion_creates_darker_back_layers() {
+    fn text3d_unlit_emits_the_authored_colour() {
+        // Unlit is the default so a title reaches the image exactly as typed,
+        // even with no 3D Light in the scene. Lit hands it to the PBR path.
+        let mut g = Graph::new();
+        let text = add(&mut g, NodeKind::Text3D, "Title");
+        if let Some(n) = g.node_mut(text) {
+            n.params.iter_mut().find(|p| p.key == "color").unwrap().value =
+                Value::Color([1.0, 0.9, 0.2, 1.0]);
+        }
+        let plan = compile(&g, Some(text), None);
+        let compiled = &plan.texts[0];
+        assert!(!compiled.lit, "3D Text defaults to Unlit");
+        assert_eq!(compiled.material.emissive, [1.0, 0.9, 0.2]);
+        assert_eq!(compiled.material.base_color, [1.0, 0.9, 0.2, 1.0]);
+
+        if let Some(n) = g.node_mut(text) {
+            n.params.iter_mut().find(|p| p.key == "shading").unwrap().value =
+                Value::Enum(TEXT_SHADING_LIT);
+        }
+        let plan = compile(&g, Some(text), None);
+        let compiled = &plan.texts[0];
+        assert!(compiled.lit);
+        assert!(compiled.material.emissive[0] < 0.3, "Lit keeps a small floor");
+    }
+
+    #[test]
+    fn text3d_mesh_extrusion_thickens_the_mesh() {
         let mut g = Graph::new();
         let text = add(&mut g, NodeKind::Text3D, "Extruded");
+        let plan = compile(&g, Some(text), None);
+        let flat = plan.texts[0].mesh.bounds().expect("flat bounds");
+        assert!((flat.1.z - flat.0.z).abs() < 1.0e-5, "no extrude, no depth");
+
         set(&mut g, text, "extrude", 0.2);
         let plan = compile(&g, Some(text), None);
+        let thick = plan.texts[0].mesh.bounds().expect("thick bounds");
+        assert!(thick.0.z < -0.19, "extrude pushes the back cap: {thick:?}");
+    }
+
+    #[test]
+    fn text3d_legacy_geometry_keeps_the_plate_stack() {
+        let mut g = Graph::new();
+        let text = add(&mut g, NodeKind::Text3D, "Extruded");
+        if let Some(n) = g.node_mut(text) {
+            n.params.iter_mut().find(|p| p.key == "geometry").unwrap().value =
+                Value::Enum(TEXT_GEOMETRY_LEGACY);
+            n.params.iter_mut().find(|p| p.key == "body").unwrap().value =
+                Value::Text("NODA".into());
+        }
+        set(&mut g, text, "extrude", 0.2);
+        let plan = compile(&g, Some(text), None);
+        assert!(plan.texts.is_empty(), "Legacy must not build a mesh");
         assert!(plan.cards.len() > 1, "extrude must create layer copies");
         assert!(plan.cards[0].tint[0] > plan.cards.last().unwrap().tint[0]);
         let front = plan.cards[0].world.transform_point(Vec3::ZERO);
         let back = plan.cards.last().unwrap().world.transform_point(Vec3::ZERO);
         assert!(back.z < front.z, "later layers sit behind the front face");
+        // The plates still rasterise through the historical text renderer.
+        let style = plan.cards[0].text.as_ref().expect("text style");
+        let img = text_image(style);
+        assert!(img.px.iter().any(|p| p[3] > 0.01), "glyphs must rasterise");
     }
 
     #[test]

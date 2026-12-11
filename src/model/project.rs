@@ -121,7 +121,7 @@ impl Format {
 /// 23: 3D node display names changed from "Camera 3D" to "3D Camera" and so on.
 ///     Nodes still using an untouched legacy default name are renamed once;
 ///     user-written names are left alone.
-pub const PROJECT_VERSION: u32 = 23;
+pub const PROJECT_VERSION: u32 = 24;
 
 /// Rename only default 3D node names such as `Camera 3D` or `Camera 3D12`.
 /// A custom name that merely contains the old words is deliberately preserved.
@@ -150,6 +150,25 @@ fn migrate_three_d_display_name(node: &mut Node) {
     };
     let suffix = node.name.strip_prefix(old).unwrap_or("");
     node.name = format!("{new}{suffix}");
+}
+
+/// 3D Text used to be a stack of offset text plates. It now builds a real
+/// extruded mesh. Projects written before that change carry no `geometry`
+/// parameter; give them `Legacy` so reopening them does not silently change
+/// how they render. Projects that already saved the parameter keep their choice.
+fn migrate_text3d_geometry(node: &mut Node) {
+    if node.kind != NodeKind::Text3D || node.param(node::TEXT_GEOMETRY_KEY).is_some() {
+        return;
+    }
+    node.params.push(
+        Param::enumeration(
+            node::TEXT_GEOMETRY_KEY,
+            "Geometry",
+            node::TEXT_GEOMETRY_LEGACY,
+            node::TEXT_GEOMETRY_OPTIONS,
+        )
+        .group("Geometry"),
+    );
 }
 
 /// Find the first 3D Scene hub upstream of `root`, including `root` itself.
@@ -674,6 +693,7 @@ impl Project {
                 migrate_grid_warp_wiggle_v18(node);
                 migrate_grid_warp_wiggle_to_pixels(node, &project.format, project.loaded_version);
                 migrate_three_d_display_name(node);
+                migrate_text3d_geometry(node);
             }
             // Text used to store its font as an index into a hard-coded list.
             // Convert that index to the closest installed face before the
@@ -1490,6 +1510,7 @@ fn extract_string(text: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::node::{TEXT_GEOMETRY_KEY, TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH};
     use std::path::PathBuf;
 
     #[test]
@@ -2033,6 +2054,63 @@ mod tests {
         assert!(noise.param("animate").is_none());
         assert!(noise.param("speed").is_none());
         assert_eq!(noise.param("scale").unwrap().max, 512.0);
+    }
+
+    #[test]
+    fn legacy_text3d_keeps_the_plate_geometry() {
+        // A project written before the mesh path has no `geometry` parameter.
+        // It must come back as Legacy, otherwise reopening it would silently
+        // replace its plate stack with an extruded mesh.
+        let mut project = Project::default();
+        project.version = PROJECT_VERSION - 1;
+        let text = project.graph.add_node(NodeKind::Text3D, [0.0, 0.0]);
+        project
+            .graph
+            .node_mut(text)
+            .unwrap()
+            .params
+            .retain(|p| p.key != TEXT_GEOMETRY_KEY);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_text3d_geometry.slt");
+        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        let geometry = loaded
+            .graph
+            .node(text)
+            .unwrap()
+            .param(TEXT_GEOMETRY_KEY)
+            .expect("migration must write the geometry parameter");
+        assert_eq!(geometry.value.as_i32(), TEXT_GEOMETRY_LEGACY as i32);
+        assert_eq!(geometry.options, vec!["Mesh", "Legacy"]);
+    }
+
+    #[test]
+    fn current_text3d_keeps_its_chosen_geometry() {
+        // A project that already saved `geometry = Mesh` must not be forced
+        // back to Legacy by the migration.
+        let mut project = Project::default();
+        let text = project.graph.add_node(NodeKind::Text3D, [0.0, 0.0]);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("current_text3d_geometry.slt");
+        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        let geometry = loaded
+            .graph
+            .node(text)
+            .unwrap()
+            .param(TEXT_GEOMETRY_KEY)
+            .unwrap();
+        assert_eq!(geometry.value.as_i32(), TEXT_GEOMETRY_MESH as i32);
     }
 
     #[test]

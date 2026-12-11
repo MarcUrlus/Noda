@@ -287,6 +287,23 @@ pub const GRID_WAVE_CYCLES_DEFAULT: f32 = 2.0;
 pub const GRID_WAVE_SPEED_DEFAULT: f32 = 0.5;
 pub const GRID_WAVE_AXIS_OPTIONS: &[&str] = &["Both", "X", "Y"];
 
+/// 3D Text geometry path. `Mesh` turns the glyph outlines into real triangles
+/// so the text has caps, side walls and outline normals. `Legacy` keeps the
+/// historical stack of offset text plates; it exists so projects written before
+/// the mesh path render exactly as they did.
+pub const TEXT_GEOMETRY_KEY: &str = "geometry";
+pub const TEXT_GEOMETRY_MESH: usize = 0;
+pub const TEXT_GEOMETRY_LEGACY: usize = 1;
+pub const TEXT_GEOMETRY_OPTIONS: &[&str] = &["Mesh", "Legacy"];
+
+/// How the mesh text is shaded. `Unlit` reproduces the historical plate: the
+/// authored colour reaches the image unchanged. `Lit` treats the text as a PBR
+/// surface, so 3D Lights colour it and it darkens when nothing lights it.
+pub const TEXT_SHADING_KEY: &str = "shading";
+pub const TEXT_SHADING_UNLIT: usize = 0;
+pub const TEXT_SHADING_LIT: usize = 1;
+pub const TEXT_SHADING_OPTIONS: &[&str] = &["Unlit", "Lit"];
+
 pub fn grid_wave_amount_param() -> Param {
     let mut param = Param::float(
         GRID_WAVE_AMOUNT_KEY,
@@ -3191,6 +3208,13 @@ impl NodeKind {
                 Param::text("font", "Font", "builtin:Eurofurence").group("Text"),
                 Param::float("size", "Size", 1.0, 0.01, 1000.0).group("Text"),
                 Param::int("resolution", "Resolution (px/unit)", 64, 8, 256).group("Text"),
+                Param::enumeration(
+                    TEXT_GEOMETRY_KEY,
+                    "Geometry",
+                    TEXT_GEOMETRY_MESH,
+                    TEXT_GEOMETRY_OPTIONS,
+                )
+                .group("Geometry"),
                 Param::float("extrude", "Extrude", 0.0, 0.0, 100.0).group("Geometry"),
                 Param::float("bevel", "Bevel", 0.0, 0.0, 10.0).group("Geometry"),
                 Param::float("character_spacing", "Character Spacing", 0.0, -2.0, 10.0)
@@ -3203,6 +3227,13 @@ impl NodeKind {
                 Param::bool("bold", "Bold", false).group("Style"),
                 Param::bool("underline", "Underline", false).group("Style"),
                 Param::color("color", "Colour", [1.0, 1.0, 1.0, 1.0]).group("Options"),
+                Param::enumeration(
+                    TEXT_SHADING_KEY,
+                    "Shading",
+                    TEXT_SHADING_UNLIT,
+                    TEXT_SHADING_OPTIONS,
+                )
+                .group("Options"),
                 Param::float("opacity", "Opacity", 1.0, 0.0, 1.0).group("Options"),
                 Param::bool("double_sided", "Double Sided", true).group("Options"),
             ],
@@ -3374,9 +3405,14 @@ mod tests {
         assert_eq!(kind.mask_slot(), usize::MAX);
         assert!(!kind.shows_source_thumbnail());
         let params = kind.default_params();
-        for key in ["body", "font", "size", "extrude", "bevel", "align"] {
+        for key in ["body", "font", "size", "extrude", "bevel", "align", "geometry", "shading"] {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }
+        // New nodes build real glyph triangles; Legacy exists only so projects
+        // written before the mesh path keep their plate stack.
+        let geometry = params.iter().find(|p| p.key == TEXT_GEOMETRY_KEY).unwrap();
+        assert_eq!(geometry.value.as_i32(), TEXT_GEOMETRY_MESH as i32);
+        assert_eq!(geometry.options, vec!["Mesh", "Legacy"]);
         assert!(!params.iter().any(|p| p.key == "strength"));
         assert_eq!(
             params.iter().find(|p| p.key == "font").unwrap().value.as_text(),

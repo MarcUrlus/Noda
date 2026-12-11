@@ -52,6 +52,7 @@ pub mod model;
 pub mod obj;
 pub mod particles;
 pub mod raster;
+pub mod text_mesh;
 
 pub use alembic::{load_abc, parse_abc};
 pub use bend::{Bend, BendAxis};
@@ -60,7 +61,7 @@ pub use compile::{
     camera_from_node, card_world, card_world_with_aspect, compile, compile_with_aspect,
     light_world, material_from_node, scene_camera, text_image, text_world, transform_world,
     CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledProjector,
-    CompiledTransform, LightKind, LightLinkMode, ScenePlan, TextStyle,
+    CompiledText, CompiledTransform, LightKind, LightLinkMode, ScenePlan, TextStyle,
 };
 pub use fbx_model::{load_fbx, parse_fbx_model};
 pub use gltf::{load_glb, load_gltf, parse_glb, parse_gltf};
@@ -83,3 +84,4 @@ pub use raster::{
     rasterise, rasterise_projected, rasterise_scene, CardInstance, MeshInstance, ProjectorInstance,
     RasterSettings,
 };
+pub use text_mesh::{build as build_text_mesh, TextMeshStyle};

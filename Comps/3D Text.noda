@@ -1722,6 +1722,48 @@
             "post_repeat": "Hold",
             "expression": null,
             "expression_language": "Native"
+          },
+          {
+            "key": "geometry",
+            "label": "Geometry",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Mesh",
+              "Legacy"
+            ],
+            "group": "Geometry"
+          },
+          {
+            "key": "extrude",
+            "label": "Extrude",
+            "value": {
+              "t": "Float",
+              "v": 0.22
+            },
+            "min": 0.0,
+            "max": 100.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Geometry"
+          },
+          {
+            "key": "bevel",
+            "label": "Bevel",
+            "value": {
+              "t": "Float",
+              "v": 0.04
+            },
+            "min": 0.0,
+            "max": 10.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Geometry"
           }
         ],
         "inputs": []
@@ -1747,5 +1789,5 @@
     "display": "sRGB - Display",
     "view": "Un-tone-mapped"
   },
-  "version": 22
+  "version": 24
 }

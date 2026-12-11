@@ -2869,6 +2869,20 @@ impl Renderer {
                         });
                     }
                 }
+                // 3D Text on the mesh path already arrives as a triangle mesh
+                // with its material resolved at compile time: the node only
+                // carries a colour, so there are no image channels to look up
+                // here. Feeding it through `meshes` means it shares lighting,
+                // depth, picking and the GPU path with imported models.
+                for text in &plan.texts {
+                    meshes.push(scene::MeshInstance {
+                        world: text.world,
+                        mesh: text.mesh.clone(),
+                        material: text.material.clone(),
+                        node: text.node,
+                        name: text.name.clone(),
+                    });
+                }
                 // Particles are replayed from time zero with a fixed 60 Hz
                 // step, then billboarded to the active camera. They arrive as
                 // ordinary card instances, so they share clipping, depth and

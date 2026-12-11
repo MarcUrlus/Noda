@@ -220,10 +220,12 @@ Le tiroir Scale — ou Size pour 3D Card — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
 
-La vue 3D propose **Textured** et **Lit**. Les plans, le texte 3D et les modèles
-montrent leur plaque de couleur, et les lumières de la scène colorent et
-atténuent les surfaces ; le wireframe reste dessiné par-dessus pour conserver
-les poignées d’édition. Le rendu final reste produit par `Scanline Render`.
+La vue 3D propose **Textured** et **Lit**. Les plans et les modèles montrent
+leur plaque de couleur, et les lumières de la scène colorent et atténuent les
+surfaces ; le wireframe reste dessiné par-dessus pour conserver les poignées
+d’édition. Le texte 3D n’a pas de plaque : en mode `Mesh`, il apparaît comme un
+solide ombré dès que **Fill** est activé. Le rendu final reste produit par
+`Scanline Render`.
 
 ### 4.4 Travailler avec les instances
 
@@ -790,9 +792,9 @@ haut.
 
 #### `Text3D`
 
-- **Rôle :** Objet 3D de texte éditable avec taille, espacement et extrusion ; la police peut être choisie parmi toutes les fontes installées sur l’ordinateur. Chantier ouvert avec `Particle3D`.
+- **Rôle :** Maillage 3D de texte réellement extrudé, construit à partir des contours des glyphes, avec taille, espacement et chanfrein ; la police peut être choisie parmi toutes les fontes installées sur l’ordinateur. **Geometry** permet de repasser sur `Legacy`, l’empilement de plaques historique, et **Shading** choisit entre `Unlit` (la couleur saisie arrive telle quelle dans l’image) et `Lit` (coloré par les 3D Light).
 - **Connecteurs :** aucun
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Opacity`, `Options › Double Sided`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Text › Text`, `Text › Font`, `Text › Size`, `Text › Resolution (px/unit)`, `Geometry › Geometry`, `Geometry › Extrude`, `Geometry › Bevel`, `Paragraph › Character Spacing`, `Paragraph › Line Spacing`, `Paragraph › Align`, `Paragraph › Shear`, `Style › Bold`, `Style › Underline`, `Options › Colour`, `Options › Shading`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Particle3D`
 

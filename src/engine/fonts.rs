@@ -17,6 +17,8 @@ use fontdue::{Font, FontSettings};
 /// Bundled fallback face, always available even on a machine with no fonts.
 pub const BUNDLED_SELECTOR: &str = "builtin:Eurofurence";
 const BUNDLED_LABEL: &str = "Eurofurence (bundled)";
+/// Bytes of the bundled face, shared by the raster and mesh text paths.
+pub const BUNDLED_BYTES: &[u8] = include_bytes!("../../assets/Eurofurence-Medium.ttf");
 
 /// The enum entries used before the selector migration. Kept so old projects
 /// can be mapped to the closest installed face instead of resetting to the
@@ -227,6 +229,16 @@ pub fn source_for(selector: &str) -> FontSource {
         }
     }
     FontSource::File(PathBuf::from(rest), 0)
+}
+
+/// Read the bytes and collection index behind a selector. The mesh text path
+/// needs the raw face to extract outlines; the raster path keeps using
+/// `fontdue`.
+pub fn bytes_for(selector: &str) -> Option<(Vec<u8>, u32)> {
+    match source_for(selector) {
+        FontSource::Bundled => Some((BUNDLED_BYTES.to_vec(), 0)),
+        FontSource::File(path, index) => std::fs::read(path).ok().map(|bytes| (bytes, index)),
+    }
 }
 
 fn build_catalog() -> Vec<FontEntry> {
