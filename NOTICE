@@ -1,0 +1,133 @@
+Noda — node-based floating-point compositor
+===========================================
+
+Noda is distributed under the MIT licence (LICENSE-MIT). The maintainer made
+this choice on 2026-12-02. The Apache License, Version 2.0 text
+(LICENSE-APACHE) is retained for third-party Apache-2.0 components and
+user-supplied models such as Depth Anything V2 Small; it does not apply to
+Noda's own source code.
+
+The clean-room provenance programme for the affected native operators is
+complete. Its protocol, behaviour-only specifications and final status are
+recorded under docs/cleanroom/. Public distribution remains subject to your
+own legal review, especially the third-party plugin policy.
+
+Third-party software
+--------------------
+
+Noda links against or otherwise uses the following classes of
+third-party software. Their licences remain in force; see Cargo.lock
+for exact resolved versions.
+
+* eframe, egui, egui_glow, glow, image, pyo3 — MIT OR Apache-2.0.
+* wgpu, wgpu-core, wgpu-hal, wgpu-types, naga, pollster — MIT OR Apache-2.0.
+* exr, openfx — BSD-3-Clause.
+* serde, serde_json, rayon, rfd, libloading, fontdue — MIT and/or
+  Apache-2.0 according to each crate's metadata.
+* ort and ort-sys — MIT OR Apache-2.0. They are built with dynamic
+  loading; no ONNX Runtime shared library is downloaded or bundled.
+* epaint_default_fonts includes fonts under SIL OFL 1.1 and the
+  Ubuntu Font Licence. Those font notices are retained in the
+  dependency distribution and must be retained in redistributed builds.
+* Unicode ICU data crates — Unicode-3.0.
+* r-efi is tri-licensed MIT OR Apache-2.0 OR LGPL-2.1-or-later; the
+  MIT/Apache option is used.
+
+OpenFX plugins are discovered at runtime and are not bundled with
+Noda. Any plugin you install remains subject to its own licence.
+
+The DepthMap node uses an in-house procedural depth estimator by default and
+needs no model, runtime, network access or external service. For photographic
+relative depth, the optional ONNX provider is recommended with Depth Anything
+V2 Small, which is Apache-2.0. The Base, Large and Giant variants are
+non-commercial and are not used, bundled or recommended. Auto-discovery
+prefers DA2 Small export names, but no model file or ONNX Runtime shared
+library is downloaded or bundled; both remain user-supplied and keep their own
+licences. The procedural Landscape cue and the optional matte-finishing
+controls were written in-house from behaviour-only specifications using public
+manual descriptions and user-supplied comparison images; no vendor source,
+binary, preset or implementation was read. The DA2 Small recommendation follows
+a clean-room comparison of publicly available models against the supplied
+Fusion matte; it does not add a bundled third-party asset.
+
+Assets and references
+---------------------
+
+* The original Slate application icon was artwork by Srip. That
+  credit is retained in the About dialog and README.
+* The Noda application icon was designed for this project.
+* The bundled Eurofurence typeface is by Tobias Benjamin Köhler and
+  is freeware provided the accompanying notice ships with the font.
+  See assets/Eurofurence-License.txt.
+* Natron and openfx-misc are GPL-2.0-or-later projects. Noda's
+  native tools were developed as behavioural/functional equivalents
+  rather than as source ports; the clean-room audit is documented in
+  docs/cleanroom/PROVENANCE.md.
+* EffectCraft is an MIT OR Apache-2.0 project by the ArtCraft Team
+  and contributors. It was used as a behavioural reference for some
+  tracker confidence actions and for the fixed-step, seeded particle
+  simulation model behind Particle 3D. No EffectCraft source is
+  included in Noda.
+
+OpenColorIO and ACES
+--------------------
+
+Noda contains its own OpenColorIO-compatible engine: a YAML reader, the
+transform types the ACES and studio configs use, the colourimetry, and the
+ACES 2.0 output transforms. No OpenColorIO library or header is linked,
+vendored or required at build or run time.
+
+* The bundled configuration, assets/ocio/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio,
+  is the official CG config published by the Academy Software Foundation in
+  OpenColorIO-Config-ACES v4.0.0. It is BSD-3-Clause, Copyright Contributors to
+  the OpenColorIO Project. The licence text ships beside it as
+  assets/ocio/LICENSE-OpenColorIO-Config-ACES and must be retained in
+  redistributed builds.
+* The Academy Color Encoding System (ACES) specification and reference
+  transforms are published by the Academy of Motion Picture Arts and Sciences
+  under the Apache License, Version 2.0. The ACES 2.0 output transform in
+  src/engine/ocio/aces2.rs is a numerical re-implementation of the published
+  specification; its reference values were captured from OpenColorIO 2.6.0
+  running the official config, with optimisations disabled so the comparison is
+  analytic rather than LUT-interpolated.
+* Blender's own config.ocio was consulted as a usage reference only. Blender is
+  GPL-2.0-or-later, so no Blender file, config fragment or code was copied.
+* OpenColorIO itself is BSD-3-Clause. Its behaviour was used as a validation
+  oracle; no source was ported.
+
+3D space
+--------
+
+Noda's 3D scene renderer (engine/scene) is an in-house implementation: the
+vector and matrix library, the camera and projection model, the scene
+compiler and the CPU scanline rasteriser were all written for this project.
+
+* Fyrox (https://fyrox.rs/) is an MIT-licensed Rust game engine. It was
+  studied as a technique reference for camera projection, transform
+  conventions and render ordering. It is not a dependency, is not linked or
+  vendored, and no Fyrox source was copied. Noda's native GPU backend uses
+  wgpu directly as an offscreen device; no Fyrox or winit layer was copied.
+  The metallic/roughness material model and the GGX/Smith/Schlick BRDF are
+  standard glTF-style physically based shading, implemented here from the
+  published equations; no Fyrox code was used.
+* The OBJ icon meshes in `3DIcons/` (camera, point, direct, ambient and planar
+  light) were supplied for this project and are embedded in the binary at
+  build time. They are not third-party assets.
+* `Comps/SampleCube.glb` is generated from vertices and a material written by
+  `tools/make_3d_samples.py`. It contains no downloaded or third-party model.
+* Blender's OpenColorIO setup was consulted as a usage reference only, as
+  recorded above; Blender is GPL-2.0-or-later.
+* The 3D conventions used (right-handed world with +Y up, camera looking down
+  local -Z, ZXY Euler order, [-1,1] NDC) are standard graphics conventions and
+  are not attributed to any one implementation.
+
+The Developpement/LUTS/ directory contains third-party colour lookup tables with
+mixed and, in some cases, restricted redistribution terms. It is
+excluded from Git and is not part of the Noda distribution.
+
+Sponsorship
+-----------
+
+Voluntary payments or "buy me a coffee" donations are sponsorship,
+not a purchase of additional rights. They do not change the licence
+granted to any user.

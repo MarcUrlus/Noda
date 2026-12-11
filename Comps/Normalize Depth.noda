@@ -1,0 +1,122 @@
+{
+  "name": "Normalize Depth Reference",
+  "graph": {
+    "next_id": 4,
+    "nodes": [
+      {
+        "id": 1,
+        "kind": "Ramp",
+        "name": "Shading Source",
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 2,
+        "kind": "DepthMap",
+        "name": "Depth Map Generator1",
+        "pos": [
+          220.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          1,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 3,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          440.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          4,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 4,
+        "kind": "Normalize",
+        "name": "Normalize1",
+        "pos": [
+          430.0,
+          0.0
+        ],
+        "params": [
+          {
+            "key": "channel",
+            "label": "Value From",
+            "value": {
+              "t": "Enum",
+              "v": 5
+            },
+            "min": 0.0,
+            "max": 5.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance",
+              "Z Pass"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "range",
+            "label": "Range",
+            "value": {
+              "t": "Float",
+              "v": 10000.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          2,
+          null
+        ]
+      }
+    ]
+  },
+  "format": {
+    "width": 640,
+    "height": 360,
+    "fps": 24.0,
+    "start": 0,
+    "end": 100
+  },
+  "current_frame": 0,
+  "render_range": null,
+  "viewer": 3,
+  "selected": 4,
+  "version": 22
+}

@@ -1,0 +1,1191 @@
+{
+  "name": "3D Animation Reference",
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          627.0026,
+          734.3137
+        ],
+        "params": [
+          {
+            "key": "slot",
+            "label": "Viewer Slot",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": 1.0,
+            "max": 9.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "compare",
+            "label": "Compare A/B",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "wipe",
+            "label": "Wipe Position",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 2,
+        "kind": "Camera3D",
+        "name": "Camera 3D1",
+        "pos": [
+          460.4815,
+          252.5555
+        ],
+        "params": [
+          {
+            "key": "translate_x",
+            "label": "Translate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_y",
+            "label": "Translate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_z",
+            "label": "Translate Z",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_x",
+            "label": "Rotate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_y",
+            "label": "Rotate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_z",
+            "label": "Rotate Z",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale",
+            "label": "Scale",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "focal",
+            "label": "Focal Length (mm)",
+            "value": {
+              "t": "Float",
+              "v": 50.0
+            },
+            "min": 1.0,
+            "max": 1000.0,
+            "step": 0.999,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "aperture",
+            "label": "Film Back (mm)",
+            "value": {
+              "t": "Float",
+              "v": 36.0
+            },
+            "min": 1.0,
+            "max": 100.0,
+            "step": 0.099,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "projection",
+            "label": "Projection",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Perspective",
+              "Orthographic"
+            ],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "ortho_height",
+            "label": "Ortho Height",
+            "value": {
+              "t": "Float",
+              "v": 10.0
+            },
+            "min": 0.001,
+            "max": 100000.0,
+            "step": 100.0,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "near",
+            "label": "Near Clip",
+            "value": {
+              "t": "Float",
+              "v": 0.1
+            },
+            "min": 0.001,
+            "max": 1000.0,
+            "step": 0.99999905,
+            "options": [],
+            "group": "Clipping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "far",
+            "label": "Far Clip",
+            "value": {
+              "t": "Float",
+              "v": 10000.0
+            },
+            "min": 1.0,
+            "max": 1000000.0,
+            "step": 999.999,
+            "options": [],
+            "group": "Clipping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 3,
+        "kind": "Scene3D",
+        "name": "Scene 3D1",
+        "pos": [
+          603.4444,
+          468.40735
+        ],
+        "params": [
+          {
+            "key": "inherit",
+            "label": "Inherit Transform",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Scene",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          4,
+          5,
+          null,
+          null
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 4,
+        "kind": "Transform3D",
+        "name": "Transform 3D1",
+        "pos": [
+          461.2222,
+          343.2222
+        ],
+        "params": [
+          {
+            "key": "translate_x",
+            "label": "Translate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_y",
+            "label": "Translate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_z",
+            "label": "Translate Z",
+            "value": {
+              "t": "Float",
+              "v": -0.031778198
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_x",
+            "label": "Rotate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_y",
+            "label": "Rotate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_z",
+            "label": "Rotate Z",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_x",
+            "label": "Scale X",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_y",
+            "label": "Scale Y",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "scale_z",
+            "label": "Scale Z",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 100.0,
+            "step": 0.099999,
+            "options": [],
+            "group": "Scale",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          2
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 5,
+        "kind": "Card3D",
+        "name": "Card 3D1",
+        "pos": [
+          675.6542,
+          356.10162
+        ],
+        "params": [
+          {
+            "key": "translate_x",
+            "label": "Translate X",
+            "value": {
+              "t": "Float",
+              "v": -0.03923028
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [
+              {
+                "frame": 0.0,
+                "value": {
+                  "t": "Float",
+                  "v": 0.0
+                },
+                "interp": "Linear",
+                "out_handle": null,
+                "in_handle": null
+              },
+              {
+                "frame": 10.0,
+                "value": {
+                  "t": "Float",
+                  "v": 4.0
+                },
+                "interp": "Linear",
+                "out_handle": null,
+                "in_handle": null
+              }
+            ],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_y",
+            "label": "Translate Y",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "translate_z",
+            "label": "Translate Z",
+            "value": {
+              "t": "Float",
+              "v": -4.024273
+            },
+            "min": -10000.0,
+            "max": 10000.0,
+            "step": 20.0,
+            "options": [],
+            "group": "Translate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_x",
+            "label": "Rotate X",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_y",
+            "label": "Rotate Y",
+            "value": {
+              "t": "Float",
+              "v": 49.636776
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "rotate_z",
+            "label": "Rotate Z",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -360.0,
+            "max": 360.0,
+            "step": 0.72,
+            "options": [],
+            "group": "Rotate",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "width",
+            "label": "Width",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 10000.0,
+            "step": 9.999999,
+            "options": [],
+            "group": "Size",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "height",
+            "label": "Height",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.001,
+            "max": 10000.0,
+            "step": 9.999999,
+            "options": [],
+            "group": "Size",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "project_ratio",
+            "label": "Project Ratio",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Size",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "subdiv_x",
+            "label": "Subdivisions X",
+            "value": {
+              "t": "Int",
+              "v": 10
+            },
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Mesh",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "subdiv_y",
+            "label": "Subdivisions Y",
+            "value": {
+              "t": "Int",
+              "v": 10
+            },
+            "min": 1.0,
+            "max": 128.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Mesh",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "opacity",
+            "label": "Opacity",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "double_sided",
+            "label": "Double Sided",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          11
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 7,
+        "kind": "Material3D",
+        "name": "Material 3D1",
+        "pos": [
+          670.20447,
+          238.89227
+        ],
+        "params": [
+          {
+            "key": "material_type",
+            "label": "Material Type",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "PBR",
+              "Unlit",
+              "Emission"
+            ],
+            "group": "Material",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "base_color",
+            "label": "Base Colour",
+            "value": {
+              "t": "Color",
+              "v": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Surface",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "metallic",
+            "label": "Metallic",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Surface",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "roughness",
+            "label": "Roughness",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Surface",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "alpha_cutoff",
+            "label": "Alpha Cutoff",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Surface",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "emissive",
+            "label": "Emissive",
+            "value": {
+              "t": "Color",
+              "v": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Emission",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "double_sided",
+            "label": "Double Sided",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 8,
+        "kind": "ScanlineRender",
+        "name": "Scanline Render1",
+        "pos": [
+          603.7806,
+          590.3719
+        ],
+        "params": [
+          {
+            "key": "samples",
+            "label": "Anti-aliasing",
+            "value": {
+              "t": "Int",
+              "v": 2
+            },
+            "min": 1.0,
+            "max": 8.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "value": {
+              "t": "Color",
+              "v": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          3
+        ],
+        "bypass": false,
+        "collapsed": false,
+        "members": []
+      },
+      {
+        "id": 11,
+        "kind": "Background",
+        "name": "Card Colour",
+        "pos": [
+          -260.0,
+          240.0
+        ],
+        "params": [
+          {
+            "key": "color",
+            "label": "Colour",
+            "value": {
+              "t": "Color",
+              "v": [
+                0.85,
+                0.55,
+                0.25,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "match",
+            "label": "Use Project Format",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      }
+    ],
+    "next_id": 9
+  },
+  "format": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 24.0,
+    "start": 0,
+    "end": 100
+  },
+  "current_frame": 0,
+  "render_range": null,
+  "viewer": 1,
+  "selected": 5,
+  "colour": {
+    "ocio": true,
+    "config": null,
+    "scene_space": "Linear Rec.709 (sRGB)",
+    "display": "sRGB - Display",
+    "view": "Un-tone-mapped"
+  },
+  "version": 22
+}

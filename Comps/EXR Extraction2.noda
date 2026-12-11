@@ -1,0 +1,5048 @@
+{
+  "name": "welcome.noda",
+  "graph": {
+    "nodes": [
+      {
+        "id": 7,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          73.89642,
+          1823.7885
+        ],
+        "params": [
+          {
+            "key": "slot",
+            "label": "Viewer Slot",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": 1.0,
+            "max": 9.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "compare",
+            "label": "Compare A/B",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "wipe",
+            "label": "Wipe Position",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          37,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 8,
+        "kind": "FileIn",
+        "name": "FileIn1",
+        "pos": [
+          -229.10207,
+          -198.22876
+        ],
+        "params": [
+          {
+            "key": "path",
+            "label": "File",
+            "value": {
+              "t": "Text",
+              "v": "C:\\Users\\MU\\Desktop\\Images\\BlenderTest__####.exr"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "premult",
+            "label": "Premultiply",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "space",
+            "label": "Input Space",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "sRGB",
+              "Linear"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "sequence",
+            "label": "Image Sequence",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_first",
+            "label": "First File",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_last",
+            "label": "Last File",
+            "value": {
+              "t": "Int",
+              "v": 50
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_step",
+            "label": "Frame Step",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": 1.0,
+            "max": 1000.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_start",
+            "label": "Timeline Start",
+            "value": {
+              "t": "Int",
+              "v": 0
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 11,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Ambient Occlusion",
+        "pos": [
+          125.18855,
+          -268.19135
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Ambient Occlusion"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 12,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Combined",
+        "pos": [
+          125.6042,
+          -203.40683
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Combined"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 13,
+        "kind": "ChannelsManager",
+        "name": "View Layer.CryptoObject00",
+        "pos": [
+          128.63553,
+          -140.03659
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.CryptoObject00"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 21,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Depth",
+        "pos": [
+          121.800964,
+          -58.00112
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Depth"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 22,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Diffuse Color",
+        "pos": [
+          121.800964,
+          -14.0011215
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Diffuse Color"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 23,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Diffuse Direct",
+        "pos": [
+          121.800964,
+          29.998878
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Diffuse Direct"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 24,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Diffuse Indirect",
+        "pos": [
+          121.800964,
+          73.99888
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Diffuse Indirect"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 25,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Emission",
+        "pos": [
+          121.800964,
+          117.998886
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Emission"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 26,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Environment",
+        "pos": [
+          121.800964,
+          161.99889
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Environment"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 27,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Glossy Color",
+        "pos": [
+          121.800964,
+          205.99889
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Glossy Color"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 28,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Glossy Direct",
+        "pos": [
+          121.800964,
+          249.99895
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Glossy Direct"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 29,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Glossy Indirect",
+        "pos": [
+          121.800964,
+          293.99896
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Glossy Indirect"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 30,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Mist",
+        "pos": [
+          121.800964,
+          337.99896
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Mist"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 32,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Normal",
+        "pos": [
+          121.800964,
+          425.99896
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Normal"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 33,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Position",
+        "pos": [
+          121.800964,
+          469.99896
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Position"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 37,
+        "kind": "ChannelsManager",
+        "name": "View Layer.UV",
+        "pos": [
+          -3.0255585,
+          773.2847
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.UV"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "uv_mapping",
+            "label": "UV Mapping",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "UVWA",
+              "UVA"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 38,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Vector",
+        "pos": [
+          121.06441,
+          536.0568
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Vector"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 39,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Volume Direct",
+        "pos": [
+          123.27411,
+          610.99255
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Volume Direct"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 40,
+        "kind": "ChannelsManager",
+        "name": "View Layer.Volume Indirect",
+        "pos": [
+          118.11813,
+          683.7186
+        ],
+        "params": [
+          {
+            "key": "output_layer",
+            "label": "Output Layer",
+            "value": {
+              "t": "Text",
+              "v": "View Layer.Volume Indirect"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_r",
+            "label": "R",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.R"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_g",
+            "label": "G",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.G"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_b",
+            "label": "B",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.B"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "A",
+            "value": {
+              "t": "Text",
+              "v": "A.Color.A"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "set_gba_from_r",
+            "label": "Set GBA From R",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "components",
+            "label": "Output Components",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "RGBA",
+              "RGB",
+              "Alpha"
+            ],
+            "group": "Output",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremultiply",
+            "label": "Unpremultiply Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          8,
+          null,
+          null
+        ],
+        "bypass": false
+      }
+    ],
+    "next_id": 44
+  },
+  "format": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 24.0,
+    "start": 0,
+    "end": 49
+  },
+  "current_frame": 10,
+  "render_range": null,
+  "viewer": 7,
+  "selected": 37,
+  "version": 20
+}

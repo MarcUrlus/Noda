@@ -1,0 +1,64 @@
+{
+  "name": "Procedural Depth Demo",
+  "graph": {
+    "next_id": 4,
+    "nodes": [
+      {
+        "id": 1,
+        "kind": "Ramp",
+        "name": "Shading Source",
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 2,
+        "kind": "DepthMap",
+        "name": "Depth Map Generator1",
+        "pos": [
+          220.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          1,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 3,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          440.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          2,
+          null
+        ],
+        "bypass": false
+      }
+    ]
+  },
+  "format": {
+    "width": 640,
+    "height": 360,
+    "fps": 24.0,
+    "start": 0,
+    "end": 100
+  },
+  "current_frame": 0,
+  "render_range": null,
+  "viewer": 3,
+  "selected": 2,
+  "version": 20
+}

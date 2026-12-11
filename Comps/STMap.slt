@@ -1,0 +1,1087 @@
+{
+  "name": "STMap identity from Lens STMap",
+  "graph": {
+    "nodes": [
+      {
+        "id": 7,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          504.9727,
+          968.9761
+        ],
+        "params": [
+          {
+            "key": "slot",
+            "label": "Viewer Slot",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": 1.0,
+            "max": 9.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "compare",
+            "label": "Compare A/B",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "wipe",
+            "label": "Wipe Position",
+            "value": {
+              "t": "Float",
+              "v": 0.5
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          16,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 13,
+        "kind": "FileIn",
+        "name": "FileIn1",
+        "pos": [
+          467.12613,
+          462.42062
+        ],
+        "params": [
+          {
+            "key": "path",
+            "label": "File",
+            "value": {
+              "t": "Text",
+              "v": "C:\\Users\\MU\\Documents\\Pictures\\cloud.jpg"
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 0.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "premult",
+            "label": "Premultiply",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "space",
+            "label": "Input Space",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "sRGB",
+              "Linear"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "sequence",
+            "label": "Image Sequence",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_first",
+            "label": "First File",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_last",
+            "label": "Last File",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_step",
+            "label": "Frame Step",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": 1.0,
+            "max": 1000.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "seq_start",
+            "label": "Timeline Start",
+            "value": {
+              "t": "Int",
+              "v": 1
+            },
+            "min": -536870900.0,
+            "max": 536870900.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sequence",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 15,
+        "kind": "LensDistorsion",
+        "name": "LensSTMap",
+        "pos": [
+          700.0,
+          460.0
+        ],
+        "params": [
+          {
+            "key": "k1",
+            "label": "K1",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -2.0,
+            "max": 2.0,
+            "step": 0.002,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "k2",
+            "label": "K2",
+            "value": {
+              "t": "Float",
+              "v": 0.0
+            },
+            "min": -2.0,
+            "max": 2.0,
+            "step": 0.002,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "center",
+            "label": "Distortion Center",
+            "value": {
+              "t": "Vec2",
+              "v": [
+                0.0,
+                0.0
+              ]
+            },
+            "min": -1.0,
+            "max": 1.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "squeeze",
+            "label": "Squeeze",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.1,
+            "max": 4.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "asymmetric",
+            "label": "Asymmetric",
+            "value": {
+              "t": "Vec2",
+              "v": [
+                0.0,
+                0.0
+              ]
+            },
+            "min": -0.5,
+            "max": 0.5,
+            "step": 0.01,
+            "options": [],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "direction",
+            "label": "Direction",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Distort",
+              "Undistort"
+            ],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "output_mode",
+            "label": "Output Mode",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Image",
+              "STMap"
+            ],
+            "group": "Lens",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "filter",
+            "label": "Filter",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [
+              "Nearest",
+              "Bilinear"
+            ],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "black_outside",
+            "label": "Black Outside",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mix",
+            "label": "Mix",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [
+              {
+                "frame": 6.0,
+                "value": {
+                  "t": "Enum",
+                  "v": 0
+                },
+                "interp": "Constant",
+                "out_handle": [
+                  0.35,
+                  0.0
+                ],
+                "in_handle": [
+                  -0.35,
+                  1.0
+                ]
+              }
+            ],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [
+              {
+                "frame": 6.0,
+                "value": {
+                  "t": "Bool",
+                  "v": false
+                },
+                "interp": "Constant",
+                "out_handle": [
+                  0.35,
+                  0.0
+                ],
+                "in_handle": [
+                  -0.35,
+                  1.0
+                ]
+              }
+            ],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [
+              {
+                "frame": 6.0,
+                "value": {
+                  "t": "Enum",
+                  "v": 0
+                },
+                "interp": "Constant",
+                "out_handle": [
+                  0.35,
+                  0.0
+                ],
+                "in_handle": [
+                  -0.35,
+                  1.0
+                ]
+              }
+            ],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [
+              {
+                "frame": 6.0,
+                "value": {
+                  "t": "Float",
+                  "v": 1.0
+                },
+                "interp": "Bezier",
+                "out_handle": [
+                  0.35,
+                  0.0
+                ],
+                "in_handle": [
+                  -0.35,
+                  1.0
+                ]
+              }
+            ],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          13,
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 16,
+        "kind": "STMap",
+        "name": "STMap1",
+        "pos": [
+          920.0,
+          460.0
+        ],
+        "params": [
+          {
+            "key": "channel_u",
+            "label": "U Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0,
+            "max": 5,
+            "step": 1,
+            "options": [
+              "Red",
+              "Green",
+              "Blue",
+              "Alpha",
+              "0",
+              "1"
+            ],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_v",
+            "label": "V Channel",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0,
+            "max": 5,
+            "step": 1,
+            "options": [
+              "Red",
+              "Green",
+              "Blue",
+              "Alpha",
+              "0",
+              "1"
+            ],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "channel_a",
+            "label": "Alpha Channel",
+            "value": {
+              "t": "Enum",
+              "v": 3
+            },
+            "min": 0,
+            "max": 5,
+            "step": 1,
+            "options": [
+              "Red",
+              "Green",
+              "Blue",
+              "Alpha",
+              "0",
+              "1"
+            ],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremult_uv",
+            "label": "Unpremultiply UV",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Channels",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "uv_offset",
+            "label": "UV Offset",
+            "value": {
+              "t": "Vec2",
+              "v": [
+                0.0,
+                0.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Mapping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "uv_scale",
+            "label": "UV Scale",
+            "value": {
+              "t": "Vec2",
+              "v": [
+                1.0,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Mapping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "v_origin",
+            "label": "V Origin",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0,
+            "max": 1,
+            "step": 1,
+            "options": [
+              "Bottom (Natron)",
+              "Top (Slate)"
+            ],
+            "group": "Mapping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "wrap_u",
+            "label": "Wrap U",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0,
+            "max": 2,
+            "step": 1,
+            "options": [
+              "Clamp",
+              "Repeat",
+              "Mirror"
+            ],
+            "group": "Mapping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "wrap_v",
+            "label": "Wrap V",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0,
+            "max": 2,
+            "step": 1,
+            "options": [
+              "Clamp",
+              "Repeat",
+              "Mirror"
+            ],
+            "group": "Mapping",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "filter",
+            "label": "Filter",
+            "value": {
+              "t": "Enum",
+              "v": 1
+            },
+            "min": 0,
+            "max": 1,
+            "step": 1,
+            "options": [
+              "Nearest",
+              "Bilinear"
+            ],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "clamp",
+            "label": "Clamp Output",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "black_outside",
+            "label": "Black Outside",
+            "value": {
+              "t": "Bool",
+              "v": true
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Sampling",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "unpremult",
+            "label": "Unpremultiply",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mix",
+            "label": "Mix",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "options": [],
+            "group": "Options",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_channel",
+            "label": "Mask Channel",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 4.0,
+            "step": 1.0,
+            "options": [
+              "Alpha",
+              "Red",
+              "Green",
+              "Blue",
+              "Luminance"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_invert",
+            "label": "Invert Mask",
+            "value": {
+              "t": "Bool",
+              "v": false
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "mask_combine",
+            "label": "Mask Combine",
+            "value": {
+              "t": "Enum",
+              "v": 0
+            },
+            "min": 0.0,
+            "max": 2.0,
+            "step": 1.0,
+            "options": [
+              "Multiply",
+              "Add",
+              "Subtract"
+            ],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "strength",
+            "label": "Strength",
+            "value": {
+              "t": "Float",
+              "v": 1.0
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          15,
+          13,
+          null
+        ],
+        "bypass": false
+      }
+    ],
+    "next_id": 17
+  },
+  "format": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 25.0,
+    "start": 1,
+    "end": 2140
+  },
+  "current_frame": 1,
+  "render_range": null,
+  "viewer": 7,
+  "selected": 16,
+  "version": 19
+}

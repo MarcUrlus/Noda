@@ -1,0 +1,5670 @@
+# Noda full release audit
+
+Audit date: 2026-12-01  
+Updated: 2026-12-04 — Spotlight added; full Cargo rerun pending sandbox approval  
+Source baseline: `Developpement/versions/2026-12-01-1415-post-bezier-overshoot/`  
+Scope: Q1 2D compositor core, native tools, project format, assets, licences,
+dependencies, build outputs and publication hygiene.
+
+This is an engineering audit, not legal advice. It records what was checked,
+what passed, and what still requires a maintainer decision or signature.
+
+## Verdict
+
+**Conditional pass.** The tree is technically releasable: the clean-room
+programme is complete, the full regression suite passes, the release binary
+builds and self-tests, representative project renders are clean, and no
+third-party code, model, runtime or plugin is bundled.
+
+Publication is **not yet final** because three maintainer actions remain:
+
+1. Obtain a software-IP legal review if the maintainer wants that step before
+   public distribution.
+2. Stage and commit the intended source/doc/asset tree; the working tree still
+   contains 32 modified and 92 untracked intended publication files.
+3. Record the Q1 sign-off names and dates in `evidence/q1/data_loss_register.md`.
+
+The licence choice was resolved on 2026-12-02: Noda's own code is MIT, with
+Apache-2.0 notices retained for third-party components and user-supplied models.
+None of these are code defects. They are release-control actions.
+
+## 1. Licence and provenance
+
+| Check | Result | Evidence |
+|---|---|---|
+| `Cargo.toml` declares a permissive licence | Pass | `license = "MIT"` after the 2026-12-02 decision |
+| MIT text present | Pass | `LICENSE-MIT`, `Copyright (c) 2026 Noda contributors` |
+| Apache-2.0 text present | Pass | `LICENSE-APACHE` |
+| NOTICE explains MIT and third-party Apache-2.0 classes | Pass | `NOTICE` lines 1–12 |
+| README licence statement matches Cargo/NOTICE | Pass | README “Licensing and sponsorship” section |
+| Clean-room protocol exists | Pass | `docs/cleanroom/README.md` |
+| Behaviour-only specs present | Pass | four specs listed below |
+| Affected native operators marked `CLEAN` | Pass | `docs/cleanroom/PROVENANCE.md` module table |
+| Remaining tables/UI marked `REVIEWED` | Pass | same module table |
+| No `TAINTED`, `SPECIFIED` or `REBUILT` row left unresolved | Pass | module table contains only `CLEAN` / `REVIEWED` statuses |
+| No tainted/reference source, vendor implementation or copied snapshot bundled | Pass | repository tree contains only project Rust sources, assets, docs and fixtures |
+| Natron/EffectCraft/filmr references in comments | Accepted | behaviour/compatibility vocabulary only; no copied source; documented in `NOTICE` and provenance |
+
+Behaviour-only spec hashes from the provenance record:
+
+```text
+spec-tracker.md             69098d32b005ff10c8d8cf4b9984884d08ea5d3b4d0f58d6797287e9049aa669
+spec-channel-tools.md       4f6926f7604a7525e51b71168243484d4cf358024553eeb5431111d8e606cda9
+spec-warp-keying.md         8a6fa42d1da7b2063da573a8356fb09b0c5b1aab95d96b7940ae8979dbe37ef5
+spec-film-grain-degrain.md  88c05e33fd9e0ca92449504e5739066a60446868e0cd4263226a15a46402730c
+```
+
+## 2. Dependencies and third-party notices
+
+Resolved dependency graph from `cargo metadata`: **376 packages**.
+
+The only licenses containing a copyleft term are two `r-efi` versions:
+
+```text
+r-efi 5.3.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later
+r-efi 6.0.0  MIT OR Apache-2.0 OR LGPL-2.1-or-later
+```
+
+Noda uses the MIT/Apache option; this is already stated in `NOTICE`. No
+GPL/AGPL-only crate is present in the resolved graph. Other resolved licenses
+are permissive (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, OFL/UFL font
+licences and Unlicense variants).
+
+| Check | Result | Evidence |
+|---|---|---|
+| NOTICE covers crate licence classes | Pass | `NOTICE` “Third-party software” |
+| Font notices retained | Pass | `assets/Eurofurence-License.txt`; epaint default font notices remain in the dependency distribution |
+| Srip icon credit retained | Pass | README line 3 and About dialog in `src/app.rs` |
+| Noda icon is project-owned | Pass | `assets/noda.ico`, `assets/noda.png`, `assets/noda.rc` |
+| Tool PNG artwork is user-supplied project artwork | Pass | 75 mapped, decodable tiles; shelf regression tests |
+| `assets/filmlook-warm.cube` is project-owned | Pass | header `Slate Film Look sample: warm print-style LUT`; README describes it as a supplied 9³ sample |
+| No bundled OFX plugins | Pass | no `.ofx`/plugin binaries in the tree; plugins are discovered at runtime |
+| No bundled ONNX model or runtime | Pass | no `.onnx`, `.dll`, `.so` or `.dylib` in the publication tree |
+| OpenFX plugin licence policy stated | Pass | `NOTICE` “OpenFX plugins are discovered at runtime…” |
+| Sponsorship does not grant extra rights | Pass | `NOTICE` “Sponsorship” |
+
+## 3. Publication hygiene
+
+`.gitignore` was tightened during this audit. It now excludes:
+
+```text
+/target/
+/Developpement/target-verify/
+*.exe
+/Developpement/LUTS/
+/Developpement/output/
+/Developpement/render/
+/Developpement/generated-images/
+/Developpement/versions/
+/.workbuddy-ai/
+```
+
+`git check-ignore` confirms all of those paths are ignored. The previously
+ignored `Developpement/LUTS/` collection contains 13 third-party `.cube` files with mixed
+and in some cases restricted terms; it is not part of the distribution.
+
+The working tree still has:
+
+```text
+32 modified intended files
+92 untracked intended publication files
+```
+
+These are source, assets, docs, fixtures, workflows and project files that
+must be staged and committed before a public release. No commit was made
+during this audit. Build artifacts, version snapshots and local scratch are no
+longer part of that set.
+
+## 4. Build and runtime validation
+
+All commands were run from `C:\Users\MU\Documents\Strata\Workspace\shaker`
+on the audited source tree.
+
+| Check | Result |
+|---|---|
+| `cargo check --all-targets` | Pass |
+| `cargo test --all-targets` | Pass — 554 library + 2 binary tests, 0 failures |
+| `cargo bench --bench interaction` (debug) | `status: pass`, `graph_eval_p95_ms=88.68`, `full_frame_render_ms=92.00` |
+| `cargo bench --bench interaction` (release) | `status: pass`, `graph_eval_p95_ms=87.88`, `full_frame_render_ms=93.84` |
+| `cargo bench --bench interaction` (final release rerun) | `status: pass`, `graph_eval_p95_ms=88.42`, `full_frame_render_ms=85.58` |
+| Shared benchmark constraints | `viewer_latency_p95_ms=0.00`, `cache_reuse_p95_ms=0.00`, `memory_peak_bytes=58982400` |
+| `cargo build --release` | Pass |
+| `--selftest` | Pass; wrote the expected demo `selftest.png` |
+| Headless project renders | Four renders passed, all `logs=None` |
+
+Two non-fatal incremental-lock warnings appeared during `cargo check`/`test`
+because the previously built app holds a lock file. Exit codes were 0 and the
+suite result was clean; a fresh machine will not see this.
+
+Headless 0.25-scale renders:
+
+```text
+FilmLook.slt                    node 3, frame 0 → [0.30570653, 0.50734574, 0.7565317, 1.0], 95 ms
+Comps/Relight2DDemo.noda        node 3, frame 0 → [0.5009441, 0.5009441, 0.5009441, 1.0], 2 ms
+Comps/NormalMapDemo.noda        node 3, frame 0 → [0.4969237, 0.5, 0.9999905, 1.0], 2 ms
+Developpement/Comps/FileInProb.noda           node 1, frame 0 → [0.982666, 0.50720215, 0.21594238, 1.0], 190 ms
+```
+
+### Release binary
+
+The audited release artifact is `target/release/noda.exe`:
+
+```text
+SHA-256 1039bc0bbdbb2de70afbcd62a4c2f6f212039a090e73d6721c04e8830595431f
+```
+
+`slate.exe`, `shark.exe`, `shark_shake.exe` and `slate_shake.exe` were
+synchronised in both `target/release/` and `Developpement/target-verify/release/`.
+
+Note: a rebuild with no source change produced a different PE hash
+(`9db05e727b146eb061fc21c7889411af2d1a200f478444661576a024ba1f0102` before
+this audit's rebuild). The PE timestamp/resource step is not bit-reproducible;
+publish the artifact whose hash is recorded above and use that hash as the
+release identity.
+
+## 5. Data-loss and documentation audit
+
+| Check | Result | Evidence |
+|---|---|---|
+| Q1 open data-loss paths | Pass | `evidence/q1/data_loss_register.md` “Open paths: None known” |
+| DL-01…DL-04 closed with regression tests | Pass | Q1 register table; tests pass in the full suite |
+| Atomic save and corruption recovery | Pass | `Project::save`, `Project::load_recovered`, regression tests |
+| Legacy project extensions remain readable | Pass | `.noda`, `.slt`, `.slate`, `.shk`, `.cfp`, `.json` covered by project tests |
+| `PROJECT_VERSION` | Pass | 19; forward versions rejected, older versions migrated |
+| CI Q1 workflow exists | Pass | `.github/workflows/q1-gate.yml` |
+| CI fixture paths exist | Pass | `tests/fixtures/corrupt/*.shk` all present |
+| README feature claims spot-checked | Pass | Channels Manager, both map generators, Relight2D, Degrain, Bezier overshoot, FilmLook, FileIn all documented |
+| About attribution | Pass | Srip credit present in README and About dialog |
+| Formal Q1 sign-off | Pending | sign-off table still shows `_pending_` owner, date and decision |
+
+## 6. Remaining maintainer decisions
+
+- **Licence form — resolved.** The maintainer chose MIT on 2026-12-02.
+  `Cargo.toml`, README and NOTICE declare MIT for Noda's own code;
+  `LICENSE-APACHE` is retained only for third-party Apache-2.0 components and
+  user-supplied models.
+- **Legal review.** Optional software-IP review before public distribution.
+- **Git publication.** Stage and commit the 32 modified and 92 untracked
+  intended files; do not publish from the current partially tracked tree.
+- **Q1 sign-off.** Fill the owner, date and decision row.
+- **DepthMap runtime.** Real inference still needs an artist-supplied ONNX
+  model and ONNX Runtime shared library. This is documented, not a blocker.
+- **Group node.** A Nuke-style in-project `Group` node remains a future design
+  item and is not promised in this release.
+
+## Audit conclusion
+
+The code, licences, provenance, dependencies, assets and validation evidence
+are consistent with a permissively licensed Q1 compositor release. The release
+can proceed once the four publication-control items in the Verdict section are
+completed. No further engineering defect was found in this audit pass.
+
+## Addendum — procedural depth provider (2026-12-01)
+
+After the audit, the maintainer said the ONNX dependency was annoying and
+preferred an in-house solution, then selected **Procedural first**. This
+addendum records the post-audit source change. The original report above
+remains the baseline audit; the verdict and the four maintainer publication
+actions are unchanged.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Fifth behaviour-only spec exists and is model-free | Pass | `docs/cleanroom/spec-procedural-depth.md`, SHA-256 `21ad83ecaf2381ea4213fd287503dcc6219704765c9a43cb786a1c70f6cc369e` |
+| Procedural estimator is in-house and clean-room | Pass | `src/engine/procedural_depth.rs`, SHA-256 `8ebfc3ae4ea04e3e24506baa4aacbf60dea7082520bf6ad8cf757ce9e3cbaad3`; marked `CLEAN` in `docs/cleanroom/PROVENANCE.md` |
+| New nodes work without ONNX model or runtime | Pass | `Provider=Procedural` default; `Comps/ProceduralDepthDemo.noda` headless render returned `logs=None` |
+| Legacy ONNX projects do not silently change provider | Pass | `provider_for()` and project migration load non-empty model/runtime paths as `Provider=ONNX`; regression test passes |
+| Cache invalidation covers the new controls | Pass | cache key includes provider, method, detail bits and model key; regression test passes |
+| No new dependency, model, runtime or bundled binary | Pass | only existing `ort` dynamic-loading dependency remains for the optional provider; no `.onnx` or runtime binary added |
+| Full validation after the change | Pass | `cargo check --all-targets`; 561 library + 2 binary tests, 0 failures; benchmark `status: pass`; release build; `--selftest`; five headless renders with `logs=None` |
+
+Benchmark values after the change:
+
+```text
+test profile:    graph_eval_p95_ms=82.48  full_frame_render_ms=77.99
+release profile: graph_eval_p95_ms=79.72  full_frame_render_ms=76.53
+viewer_latency_p95_ms=0.00
+cache_reuse_p95_ms=0.00
+memory_peak_bytes=58982400
+```
+
+The post-audit release artifact is `target/release/noda.exe`:
+
+```text
+SHA-256 54ccfac59c7e61d7ce9cc5ada7ade3432e6642561da5b893708c7a117586922d
+```
+
+`slate.exe`, `shark.exe`, `shark_shake.exe` and `slate_shake.exe` were
+synchronised in both `target/release/` and `Developpement/target-verify/release/`. As noted in
+section 4, PE timestamps are not bit-reproducible; this hash identifies the
+post-audit artifact that was validated. The earlier hash
+`1039bc0bbdbb2de70afbcd62a4c2f6f212039a090e73d6721c04e8830595431f` identifies
+the artifact audited before the procedural provider was added.
+
+Publication still needs the same maintainer actions: optional legal review,
+git staging/commit of the intended tree, and Q1 sign-off. The licence choice
+was resolved to MIT on 2026-12-02.
+Real ONNX inference is now optional rather than required for DepthMap.
+
+## Addendum — depth matte refinement (2026-12-01)
+
+The maintainer then supplied the original landscape plate, a Fusion depth
+matte and the earlier Noda matte, and asked to improve the in-house tool. The
+request was to look at how Fusion behaves and get inspired, not to copy it.
+Only the public DaVinci Resolve 20 Colorist Guide description of AI Depth Map
+and the supplied images were consulted. No vendor source, binary, preset,
+project file or implementation description was read. A sixth behaviour-only
+spec governs the change.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Sixth behaviour-only spec exists and records the source boundary | Pass | `docs/cleanroom/spec-depth-matte-refinement.md`, SHA-256 `50253d1299ad2844b05e4677b728fae111407fdab7d2d84bbeee739c58e4405b`; marked `CLEAN` in `docs/cleanroom/PROVENANCE.md` |
+| New landscape matte is in-house and model-free | Pass | `src/engine/procedural_depth.rs` SHA-256 `91519d91d51fcc5802e40ed35caefacdd7bf5e6b211827bfc89cf0f40eb9f151`; `Landscape` is method index 3 and new-node default |
+| Legacy method indices and project files remain compatible | Pass | indices 0–2 unchanged; projects without a stored method keep `Shading`; regressions pass |
+| Matte controls apply after normalization and affect both providers | Pass | `DepthFinish` in `src/engine/depth_map.rs` SHA-256 `c65f28880c8046bc679166de53cf95084b576618e16f7b2c8258cf5ab1178388`; robust 2%–98% range; ONNX and procedural paths both call `postprocess_with_finish()` |
+| Cache identity covers every new control | Pass | `DepthKey` includes method, finish booleans and bit-preserved float values; cache-bypass regression passes |
+| Inspector exposes only active controls and the controls remain keyable | Pass | grouped hiding for Matte and Finesse; node-definition regression asserts all new params are animatable |
+| Visual comparison against the supplied Fusion matte | Pass with note | gentle levels give black sky, mid-grey ridges and bright foreground; strong contraction removes ridge detail and is documented as an artist control, not a default |
+| Full validation after the change | Pass | `cargo check --all-targets`; 567 library + 2 binary tests, 0 failures; benchmark `status: pass`; release build; `--selftest`; eight headless renders with `logs=None` |
+
+Benchmark values after this change:
+
+```text
+test profile:    graph_eval_p95_ms=92.25  full_frame_render_ms=85.49
+release profile: graph_eval_p95_ms=89.31  full_frame_render_ms=90.79
+viewer_latency_p95_ms=0.00
+cache_reuse_p95_ms=0.00
+memory_peak_bytes=58982400
+```
+
+The release artifact for this addendum is `target/release/noda.exe`:
+
+```text
+SHA-256 097731c3f98ad7e238913ccd4ec6e02eacd6e716465d39f452e6f0682fc48fba
+```
+
+`slate.exe`, `shark.exe`, `shark_shake.exe` and `slate_shake.exe` were
+synchronised in both `target/release/` and `Developpement/target-verify/release/`. As before,
+PE timestamps are not bit-reproducible; this hash identifies the artifact that
+was validated after the refinement change.
+
+Publication still needs the same maintainer actions: optional legal review,
+git staging/commit of the intended tree, and Q1 sign-off. The licence choice
+was resolved to MIT on 2026-12-02.
+No new dependency, model, runtime or third-party asset was added.
+
+## Addendum — learned Depth Anything V2 Small recommendation (2026-12-01)
+
+The maintainer then said the procedural direction still did not perform well
+enough, asked which technologies exist for generating depth from a picture, and
+approved the next step. A clean-room bake-off compared publicly available
+learned models, the existing procedural estimator and the earlier matte
+refinement against the supplied Fusion matte. Only public model cards, published
+tensor contracts and the supplied images were used; no vendor source, binary,
+preset, project file or implementation description was read.
+
+All candidates were normalised to the same 2%–98% percentile range before
+comparison. The result ordering is:
+
+| Candidate | Pearson correlation | Mean absolute error |
+|---|---:|---:|
+| Depth Anything V2 Small | 0.9885 | 10.08 |
+| MiDaS Hybrid | 0.9298 | 31.32 |
+| DA3 Small ONNX | 0.9173 | 45.28 |
+| MiDaS Tiny | 0.8719 | 32.21 |
+| Noda procedural Landscape | 0.8310 | 86.32 |
+| Noda gentle matte refinement | 0.8205 | 74.42 |
+
+DA2 Small was visually closest to the Fusion reference: sky, ridge and
+foreground layering matched, with much weaker halos. Procedural Landscape
+remains useful as a deterministic artistic fallback, but it is no longer
+presented as the primary estimator for photographic depth.
+
+The code change is deliberately narrow. The existing ONNX provider now prefers
+Apache-2.0 DA2 Small export names, searches nested `Depth-Anything-V2-Small/`
+folders, sorts ambiguous ONNX discoveries so DA2 Small wins, and reports the
+licence in setup hints and inspector text. New nodes still store
+`Provider=Procedural`, so the generator stays usable with no model or runtime;
+the `provider_for()` fallback only auto-selects ONNX for imported nodes that
+omit the parameter and either carry model/runtime text or have discoverable
+DA2 files. The artist opts in explicitly for photographic depth.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Learned-provider discovery and hints | Pass | `src/engine/depth_map.rs` SHA-256 `8561d0bc0b712c256b6c9b65ff5146cf0ce3aca12757bdc3766d047bc3fe56f8`; `recommended_depth_anything_v2_small_names_are_recognised` passes |
+| Explicit procedural default retained | Pass | `src/model/node.rs` SHA-256 `8b8ebe143eaa868d1c01cc6310d2e0f65b19b7e6fb7fb134a8952a9d38bb5fa0`; catalog test now asserts the stored default is `DEPTH_PROVIDER_PROCEDURAL` |
+| Inspector wording matches the recommendation | Pass | `src/ui/params.rs` SHA-256 `9b4c59375985cdc7ab3109c81031e641385d908898ae7fd95779351a2d920ea4` |
+| Documentation and licence notices updated | Pass | README SHA-256 `d9623ee2dae93060cc285291270adb63ec5e08aa92c7faac085ebe7146142c78`; NOTICE SHA-256 `3b5d1559ded42f27c42d2a48d1de4809b6ad149a2efb9a43463d6387372ceae6`; `docs/cleanroom/README.md` SHA-256 `6303de0bb62713e80d54fc8ae2a46640640525131dfde48f9f4cb736d2f2af3d` |
+| Bake-off evidence recorded | Pass | `target/depth-bakeoff/bakeoff_summary.json` SHA-256 `27cacf52612d33a5fa797ae134d7e9cb3b4889be97e59f49dbcdb6c9588e4875`; scratch artifacts stay under gitignored `target/` |
+| No new dependency, model, runtime or bundled binary | Pass | only the existing `ort` dynamic-loading dependency is used; no `.onnx`, runtime shared library or model checkpoint added to the publication tree |
+| Full validation after the change | Pass | `cargo check --all-targets`; 568 library + 2 binary tests, 0 failures; benchmark pass in both profiles; release build; `--selftest`; five headless renders with `logs=None` |
+
+Benchmark values after this change:
+
+```text
+test profile:    graph_eval_p95_ms=90.76  full_frame_render_ms=85.66
+release profile: graph_eval_p95_ms=90.40  full_frame_render_ms=84.27
+viewer_latency_p95_ms=0.00
+cache_reuse_p95_ms=0.00
+memory_peak_bytes=58982400
+```
+
+Headless 0.25-scale renders returned `logs=None`: `ProceduralDepthDemo.noda`
+node 3 centre `[0.50578994, 0.50578994, 0.50578994, 1.0]` (2 ms), `FilmLook.slt`
+node 3 centre `[0.30570653, 0.50734574, 0.7565317, 1.0]` (96 ms),
+`Relight2DDemo.noda` node 3 centre `[0.5009441, 0.5009441, 0.5009441, 1.0]`
+(2 ms), `NormalMapDemo.noda` node 3 centre
+`[0.4969237, 0.5, 0.9999905, 1.0]` (2 ms), and `FileInProb.noda` node 1 centre
+`[0.982666, 0.50720215, 0.21594238, 1.0]` (191 ms).
+
+The release artifact for this addendum is `target/release/noda.exe`:
+
+```text
+SHA-256 44c8e321d2777873fa366cf22dcdfb37cb1091c6a678a6f37d991a464bfd0308
+```
+
+`slate.exe`, `shark.exe`, `shark_shake.exe` and `slate_shake.exe` were
+synchronised in both `target/release/` and `Developpement/target-verify/release/`. As before,
+PE timestamps are not bit-reproducible; this hash identifies the artifact that
+was validated after the learned-provider change.
+
+One validation limitation remains unchanged: a full DA2 Small inference pass
+through Noda's ONNX engine requires the artist-supplied `.onnx` file and ONNX
+Runtime shared library. No such files are bundled, so that end-to-end path was
+not exercised here. The model output itself was validated in the bake-off, and
+Noda's pure preprocessing, postprocessing, sizing, caching and discovery helpers
+are covered by the full Rust suite. A missing model or runtime continues to be
+reported through the status log rather than crashing.
+
+Publication still needs the same maintainer actions: optional legal review,
+git staging/commit of the intended tree, and Q1 sign-off. The licence choice
+was resolved to MIT on 2026-12-02.
+
+### Addendum: on-demand DepthMap installer for non-admin deployments
+
+`tools/Install-DepthMap.cmd` was added after the learned-provider addendum. It
+is an opt-in Windows helper for deployments where the user cannot write to
+`Program Files` and must install the DepthMap dependencies without elevation.
+It downloads the Apache-2.0 Depth Anything V2 Small ONNX pair (`model.onnx`
+renamed to `depth_anything_v2_vits.onnx`, with `model.onnx_data` kept beside it)
+and the MIT-licensed ONNX Runtime DLL, then writes a `Noda-Depth.cmd` launcher
+that exports `NODA_DEPTH_MODEL` and `NODA_ONNX_RUNTIME`. It never changes the
+PATH, registry or system directories, and it does not bundle either third-party
+component with Noda.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Installer syntax and path resolution | Pass | `tools/Install-DepthMap.cmd` SHA-256 `7ddbb796f31630b232e92a3335010c6f063c45dfec803568f40e5e5a30c385b2`; `/check` and `/user /check` report the portable and per-user paths with exit code 0 |
+| No-network full-flow rehearsal | Pass | preseeded model/data and the ONNX Runtime archive: the script skipped downloads, extracted `runtimes/win-x64/native/onnxruntime.dll`, copied `onnxruntime_providers_shared.dll`, and wrote the launcher and notice with exit code 0 |
+| No admin and no bundling | Pass | writes only beside `noda.exe` when writable, otherwise `%LOCALAPPDATA%\Noda\DepthMap`; no `.onnx`, checkpoint or runtime binary added to the publication tree |
+| README documents the helper | Pass | README SHA-256 `9e734122615f2e5789cb065da8f0c7723453054c27edf556c494a8e425b9cbe2` after the MIT statement update |
+
+This addendum changes no Rust source, so the release hash from the previous
+addendum remains the validated binary:
+`44c8e321d2777873fa366cf22dcdfb37cb1091c6a678a6f37d991a464bfd0308`.
+
+### Addendum: MIT licence decision
+
+The maintainer chose MIT as the final licence for Noda on 2026-12-02. Apache-2.0
+components remain usable, but they keep their own licence and notices;
+`LICENSE-APACHE` is therefore retained as third-party notice text rather than
+as an alternative licence for Noda's own code.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Cargo metadata switched to MIT | Pass | `Cargo.toml` SHA-256 `4e992a21b1815f3f6bb7e0cf22d84d25be6e369f024f2fffe42b236c8bc787b5`; `license = "MIT"` |
+| README and NOTICE agree | Pass | README SHA-256 `9e734122615f2e5789cb065da8f0c7723453054c27edf556c494a8e425b9cbe2`; NOTICE SHA-256 `3bb1cfbb40a7718a9e00a49a38a01e3573169ef1edafcca8847dfc3f6b79f24a` |
+| Provenance and Q1 record the decision | Pass | `docs/cleanroom/PROVENANCE.md` SHA-256 `0773af87c36aab8895f4e455ebcd8bc647f649949eb4412e3153cd451f196b37`; `evidence/q1/data_loss_register.md` SHA-256 `3262d26e07f01276765aa3bbd908647dd9ad501787c662564886d27f4e5679cb` |
+| Apache-2.0 text retained for third parties | Pass | `LICENSE-APACHE` still present; NOTICE explains it does not apply to Noda's own source |
+| No source or binary change | Pass | release hash remains `44c8e321d2777873fa366cf22dcdfb37cb1091c6a678a6f37d991a464bfd0308` |
+
+### Addendum: expression and Python hardening
+
+Following the maintainer's choice of **Trusted + erreurs**, expression failures
+are now structured and visible rather than silently falling back to a stored
+value. `ExpressionError` carries node name, parameter label, language, source
+text, frame and cause; `Display` renders the same context used by the Script
+console, the expression editor, the renderer log and the status bar. CPU and
+GPU render paths both call `eval_node_with_errors`, report each failure through
+`Renderer::report_expression_error`, and keep rendering with the stored value
+for that frame. No sandbox or allow-list was added: Python remains trusted
+in-process code with full process access, as documented in README.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Structured runtime failure | Pass | `python_runtime_errors_carry_full_expression_context` asserts node, parameter label, Python language, expression text, frame `100.00`, `ZeroDivisionError` cause and the rendered message |
+| Failure visible in render path | Pass | `expression_failure_is_logged_and_surfaced_to_the_status` asserts the renderer log and `take_last_expression_error()` both receive the failure, and that the status event is consumed once |
+| Batch repeatability | Pass | `python_expression_evaluation_is_deterministic_per_frame` and `native_and_python_expression_renders_are_deterministic`; both languages produce identical values and pixels for the same project and frame |
+| Trusted-code policy explicit | Pass | README states that no sandbox is applied, that only trusted projects should be opened, and that expressions using clocks/randomness/external state are outside the repeatability guarantee |
+| Full validation after the change | Pass | `cargo check --all-targets`; 572 library + 2 binary tests, 0 failures; benchmark `pass` in debug and release profiles; `cargo build --release`; `--selftest`; five headless 0.25-scale renders with `logs=None` |
+
+Benchmark values after this change:
+
+```text
+debug profile:   graph_eval_p95_ms=97.26  full_frame_render_ms=88.68
+release profile: graph_eval_p95_ms=93.17  full_frame_render_ms=86.28
+viewer_latency_p95_ms=0.00
+cache_reuse_p95_ms=0.00
+memory_peak_bytes=58982400
+```
+
+Headless 0.25-scale renders returned `logs=None`: `ProceduralDepthDemo.noda`
+node 3 centre `[0.50578994, 0.50578994, 0.50578994, 1.0]` (2 ms),
+`Relight2DDemo.noda` node 3 centre `[0.5009441, 0.5009441, 0.5009441, 1.0]`
+(3 ms), `NormalMapDemo.noda` node 3 centre
+`[0.4969237, 0.5, 0.9999905, 1.0]` (2 ms), `FileInProb.noda` node 1 centre
+`[0.982666, 0.50720215, 0.21594238, 1.0]` (3484 ms), and `FilmLook.slt`
+node 3 centre `[0.30570653, 0.50734574, 0.7565317, 1.0]` (96 ms).
+
+The release artifact for this addendum is `target/release/noda.exe`:
+
+```text
+SHA-256 1f44242a2c347bb1a3ec3a069ffd44a618b0d0700486ef6270c39bdee03ee03a
+```
+
+`slate.exe`, `shark.exe`, `shark_shake.exe` and `slate_shake.exe` were
+synchronised in both `target/release/` and `Developpement/target-verify/release/`. PE
+timestamps are not bit-reproducible, so this hash identifies the artifact
+validated after the hardening change.
+
+Publication controls are unchanged: optional legal review, git staging/commit
+of the intended tree, and Q1 sign-off names/dates remain outstanding.
+
+### Addendum: portable Windows distribution with embedded Python
+
+A locked-down Windows machine without Python or administrator rights could not
+launch the plain `noda.exe` build. `dist/Noda-Portable/` and
+`dist/Noda-Portable-2026-12-02.zip` now provide a no-install distribution: the
+official CPython 3.13.14 Windows embeddable runtime, its `.pyd` modules and ZIP
+library, and the required Visual C++ runtime DLLs are placed directly beside
+`noda.exe`. `Noda.cmd` sets only `PYTHONUTF8`, `PYTHONNOUSERSITE` and
+`PYTHONDONTWRITEBYTECODE`; it does not touch PATH, the registry or system
+directories.
+
+During validation, putting a Python directory on PATH changed which
+`python3.dll` PyO3 resolved: `--selftest` still passed, but `--project-render`
+returned no image with an empty log. The final layout avoids that failure by
+keeping the runtime files beside the executable and leaving PATH unchanged.
+This is documented in `VERSION-Portable.md` and `LISEZ-MOI-Portable.txt`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| No system Python required | Pass | `--selftest`, a Python-expression project render, a deliberate Python-error render and the installer `/check` all passed with `PATH` reduced to Windows system directories only |
+| Python really active | Pass | the error fixture reported `ZeroDivisionError` with node, parameter label, frame and expression text: `Python expression error: Viewer1.Wipe at frame 12.00: ...` |
+| No admin and no PATH mutation | Pass | `Install-DepthMap.cmd //check //nopause` found `noda.exe` in the portable root, chose the portable folder and downloaded nothing; `Noda.cmd` only sets three Python safety variables |
+| Archive integrity | Pass | `unzip -t` reported no errors; extraction with Windows `Expand-Archive`, then `--selftest` and the Python-expression render, both passed with system Python absent from PATH |
+| Third-party notices | Pass | `LICENSE.txt` (CPython PSF licence), `THIRD_PARTY-NOTICES-Portable.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE` are all in the distribution |
+| No model or runtime bundled | Pass | the optional DA2 Small ONNX pair and ONNX Runtime remain artist-supplied; a full installer run was not performed on the final folder |
+
+Validation output with minimal PATH:
+
+```text
+noda.exe --selftest                                  PASS
+Noda.cmd --project-render Examples\PythonExpression.noda 3 12 0.25
+    -> project render id=3 frame=12 scale=0.25 -> 160x90 logs=None
+Noda.cmd --project-render PythonError.noda 3 12 0.25
+    -> Python expression error: Viewer1.Wipe at frame 12.00:
+       ZeroDivisionError: float division by zero | expression: 1 / (frame - 12)
+Install-DepthMap.cmd //check //nopause               PASS, no download
+ZIP extraction + selftest + Python render            PASS
+```
+
+Key hashes for the portable build:
+
+```text
+noda.exe       6dde00d46b2fa8f78133c4e995974514a47499d214ca536bc03c478df978fa9c
+python3.dll    16f109e8411bc08341497c87704b7cf0d22a2678f1e3a7dca416ea7bff995469
+python313.dll  3a7a6170ea840bf2a2a76d05b687b946fcdc8d0cfedfe159012b38f1e8959a7c
+python313.zip  080084107afc68721db190b71c2c344a348509687083629b5728f587ef3f8939
+SHA256SUMS.txt 64a737edb0248f87072e241c8e5a7e5cdb7a8c515fe9b7a7a4699fd227156bf7
+dist/Noda-Portable-2026-12-02.zip
+SHA-256        163d51be62c82c5dc0d85d8a61fcad738ed3bf695c767357545e6c1ccd8614e9
+```
+
+No Rust source changed for this addendum. `src/main.rs` is byte-identical to
+the Python-hardening snapshot; the executable hash differs only because PE
+timestamps are not bit-reproducible. `README.md` documents the distribution
+and `.gitignore` treats `dist/` as generated output.
+
+## Addendum — EXR named-layer extraction and proxy sidecars (2026-12-02)
+
+The maintainer supplied `Comps/EXR Extraction.noda`, built with the portable
+`target/portable-zip-verify2/Noda-Portable/noda.exe`, and reported that the
+EXR's channels were visible in the UI but Channels Manager did not extract
+them. The file's actual channel list includes
+`View Layer.CryptoObject00.r/g/b/a` alongside `View Layer.Combined.RGBA`,
+`View Layer.Normal.X/Y/Z`, `View Layer.Depth.Z` and many Blender AOVs. The
+saved node sets `Output Layer` to `View Layer.CryptoObject00`, which the
+inspector and README both describe as an extraction request.
+
+Two implementation defects were found:
+
+1. `channels_manager::render()` treated every non-`Color` output layer as a
+   sidecar destination. It wrote selected channels under that layer name but
+   left `Image::px` unchanged, so the Viewer kept showing the beauty plane.
+2. `Image::resized()` rebuilt only RGBA pixels for proxy renders and dropped
+   every named channel. At 0.25 scale the extraction then fell back even after
+   the first fix was applied.
+
+`channels_manager::layer_planes()` now builds RGBA planes from a named layer's
+sidecars. It accepts uppercase and lowercase leaves, Blender's `r/g/b/a`,
+vector `x/y/z/w` and single-plane layers such as `Depth.Z` (greyscale RGB with
+opaque alpha). A named layer found on either input wins over the R/G/B/A
+selectors; an unknown layer keeps the legacy sidecar-write behaviour. The
+inspector hint now states both paths. `Image::resized()` resamples every named
+channel with the same bilinear mapping used for RGBA, so interaction proxies
+no longer lose EXR sidecars.
+
+New regressions: `named_output_layer_extracts_blender_cryptomatte_to_rgba` and
+`resized_images_keep_resampled_sidecar_channels`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Named Blender layer extracted to visible RGBA | Pass | supplied comp, Viewer node 7 and Channels Manager node 9 both render centre `[3.89863e-8, 0.9873047, 0, 0]` at 0.25 scale |
+| Proxy scale keeps sidecars | Pass | same centre at scale 1.0 is `[3.89863e-8, 0.98046875, 0, 0]`; before the resize fix, scale 0.25 returned the beauty pixel |
+| Full validation | Pass | `cargo check --all-targets`, 574 library + 2 binary tests, benchmark `pass` in debug (`graph_eval_p95_ms=86.51`, `full_frame_render_ms=84.68`) and release (`84.15`, `83.67`), `memory_peak_bytes=58982400` |
+| Release and diagnostics | Pass | `cargo build --release`, `--selftest`, and six headless renders with `logs=None`, including the supplied EXR comp |
+| Portable distribution refreshed | Pass | binaries, README and `Comps/EXR Extraction.noda` copied into `dist/Noda-Portable/`; checksums regenerated; ZIP rebuilt and verified with `PATH` limited to Windows system directories |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 43bce1479bddefb6b5ad67e63b7ea47013093e83d757053ce8bd61f1d14b0eac
+dist/Noda-Portable/noda.exe
+                         SHA-256 43bce1479bddefb6b5ad67e63b7ea47013093e83d757053ce8bd61f1d14b0eac
+SHA256SUMS.txt           SHA-256 0d41c8c6830aa047fe4e84364f503ca5c7bcf4293c8cc9869b7393c4b65098de
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 18c47ead4bf6ffb7e3a063a30770beb1edf3e9d3332aad84c365377477081be1
+```
+
+No project version, node kind, socket, parameter key or alias changed. The
+saved comp opens unchanged; the correction aligns runtime behaviour with the
+documented meaning of `Output Layer`. Snapshot:
+`Developpement/versions/2026-12-02-1503-exr-named-layer-extraction/`.
+
+## Addendum — FileIn EXR channel expansion and node rename (2026-12-02)
+
+The maintainer asked for a FileIn inspector action that creates one Channels
+Manager per EXR channel/pass, connects each to the FileIn, stacks them roughly
+80 px to its right, and names them from the channels they contain. They also
+asked to rename graph nodes by double-clicking their titles.
+
+`exr_io::pass_names()` groups Blender/Cryptomatte `R/G/B/A`, `r/g/b/a` and
+vector `X/Y/Z/W` leaves under their EXR layer while treating unqualified
+channels as the built-in `Color` pass. A new **Channels** button appears in the
+FileIn inspector when the path is an EXR still or sequence with readable
+channels. `Action::CreateChannelManagers` reads the resolved frame path,
+creates one named Channels Manager per pass, sets `Output Layer` to that pass,
+connects it to input A of the FileIn, and places the new nodes in a collision-
+aware vertical column `CHANNEL_MANAGER_GAP` (80 px) right of the source.
+
+Double-clicking a node title now opens an inline editor. Enter or focus loss
+commits, Escape cancels, duplicate names gain a numeric suffix, and
+`rename_expression_references()` rewrites native `Node.param` plus Python
+`nodes["Node"]` / `node("Node")` references so existing animation links survive
+the rename. Double-clicking the node body or the ▸ button keeps the previous
+Send-to-Viewer behaviour.
+
+New regressions: `pass_names_group_blender_components_and_plain_channels`,
+`pass_names_keep_file_order_without_plain_channels`,
+`channel_managers_stack_to_the_right_and_skip_occupied_slots`,
+`rename_hit_area_is_the_title_strip_only`,
+`renaming_a_node_rewrites_native_and_python_references` and
+`renaming_a_node_does_not_rewrite_a_longer_name`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Full validation | Pass | `cargo check --all-targets`; `cargo test --all-targets`: 580 library + 2 binary tests, 0 failures |
+| Benchmark | Pass | debug `graph_eval_p95_ms=105.44`, `full_frame_render_ms=92.88`; release `100.72`, `93.69`; `memory_peak_bytes=58982400` |
+| Release and diagnostics | Pass | `cargo build --release`, `--selftest`, and the supplied EXR comp at frame 10, scale 0.25, Viewer node 7: `center=[3.89863e-8, 0.9873047, 0, 0]`, `logs=None` |
+| Portable distribution refreshed | Pass | binaries, README and VERSION-Portable updated; checksums regenerated; ZIP rebuilt and extracted with a minimal Windows-only PATH; selftest and the EXR render passed from the extracted copy |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 5c6a9ed4e0950cfaced8081a448ce1e15ca6ef8db061d32786dde949a8039732
+dist/Noda-Portable/noda.exe
+                         SHA-256 5c6a9ed4e0950cfaced8081a448ce1e15ca6ef8db061d32786dde949a8039732
+SHA256SUMS.txt           SHA-256 8b5fb2d5d60960940ad7070f1abb18944eda6ae81a28888c37523cde28dba117
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 c0c049c52e1dadb75ffc70b436e20c7eb2b98fc0d6e4de4cfe1b4be75ee4e79a
+```
+
+No project version, node kind, socket, parameter key or alias changed. The new
+button only adds nodes and links in memory; the rename action keeps expressions
+pointing at the renamed node. Snapshot:
+`Developpement/versions/2026-12-02-1633-filein-channel-managers/`.
+
+## Addendum — development folder organisation (2026-12-02)
+
+The maintainer asked to separate final-release material from development-only
+files. A new ignored `Developpement/` folder now contains:
+
+```text
+Developpement/LUTS/                 third-party .cube collection, excluded from publication
+Developpement/output/               local render scratch
+Developpement/render/               local render scratch
+Developpement/generated-images/     generated previews
+Developpement/target-verify/        earlier verification build
+Developpement/versions/             all rollback snapshots, including the latest one
+Developpement/Comps/                regression/fixture comps and .bak files
+Developpement/Docs/                 Shark planning documents
+Developpement/Config/               illustrative target template
+```
+
+Release-relevant roots stay where they were: `Cargo.toml`, `Cargo.lock`,
+`src/`, `assets/`, `benches/`, `tests/`, `tools/`, `docs/`, `evidence/`,
+`.github/`, `Comps/` demo comps, README, licences and NOTICE. `targets.toml`
+also stays at the root: `benches/interaction.rs` and the Q1 CI workflow read it
+directly. `target/` and `dist/` remain generated build/distribution outputs so
+current previews and the portable package are not invalidated.
+
+Documentation paths for snapshots, LUTs, scratch folders and `FileInProb.noda`
+were updated. Older prose that names a fixture without a path is historical
+validation evidence; the current location of every moved item is listed in
+`Developpement/README.md`. No Rust source, project format, asset, licence or
+binary changed, so the release hash from the previous addendum remains valid.
+
+## Addendum — UVA extraction (2026-12-02 18:03)
+
+The maintainer reported that the Blender `View Layer.UV` pass rendered nearly
+white in Noda while the supplied reference showed a pink/yellow/orange UV pass.
+Inspection of `BlenderTest__0010.exr` found `View Layer.UV.U`, `.V` and `.A`
+with U ≈ -0.087…1.022, V ≈ 0…0.984 and A ≈ 0…1. `component_index()` only
+recognised `R/G/B/A` and `X/Y/Z/W`, so `layer_planes()` saw only the alpha
+plane and replicated it into RGB. That produced the washed-out greyscale
+result.
+
+`component_index()` now also recognises `U` and `V`. The first iteration
+mapped `U/V/A` directly to the UVA display; the final dual-convention
+behaviour is recorded in the next addendum. Lowercase and uppercase leaves
+are accepted. Vector `X/Y/Z/W` layers keep their existing RGBA mapping, and
+single-plane AOVs remain grey.
+
+Initial UVA regressions were added at that stage and revised by the next
+addendum.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Full validation | Pass | `cargo check --all-targets`; `cargo test --all-targets`: 582 library + 2 binary tests, 0 failures |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=90.61`, `full_frame_render_ms=81.25`, `memory_peak_bytes=58982400`, `status: pass` |
+| Release render | Pass | `cargo build --release`, `--selftest`, and `Comps/EXR Extraction2.noda` Channels Manager node 37 at frame 10, scale 1: `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]`, `logs=None` |
+| Visual comparison | Pass | `Developpement/generated-images/UV_Corrected_Noda.png` (1920×1080) matches the supplied `GoodUV.jpg` structure and colour families; previous washed-out alpha-only output replaced |
+| Portable distribution refreshed | Pass | release `noda.exe` and legacy aliases copied into `dist/Noda-Portable/`, README/VERSION updated, `EXR Extraction2.noda` added, checksums regenerated, ZIP rebuilt; selftest and UV render from the portable folder pass |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 4da9b075e829a1947f1f431b210d6b2f4efd65cc10bd81fc656f91bb27af106c
+dist/Noda-Portable/noda.exe
+                         SHA-256 4da9b075e829a1947f1f431b210d6b2f4efd65cc10bd81fc656f91bb27af106c
+SHA256SUMS.txt           SHA-256 51687e4d27c4e6646146406abd757958e802bcf20dad462709a9d1ef83102e0a
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 8e880cd27b5892715b5a76ff704e6be6b4253fafcf6d9543eca0bd04dbc341f7
+```
+
+No project version, node kind, socket, parameter key or alias changed. The
+change only affects how named `U/V/A` layers are presented to the visible RGBA
+plane. Snapshot:
+`Developpement/versions/2026-12-02-1803-uv-pass-uva-mapping/`.
+
+## Addendum — Explicit UVWA / UVA mapping (2026-12-02 18:10)
+
+The maintainer clarified the general convention: UV passes are normally
+`U=R, V=G`, and 3DS Max/Maya UVW adds `W=B`. The previous reference-looking
+result was a display convention, not the right default for downstream UV
+consumers such as STMap and IDistort.
+
+Channels Manager now has a **UV Mapping** control with `UVWA` (default) and
+`UVA` options. `channels_manager::UvMapping::from_index()` converts the saved
+enumeration; `Renderer` passes it through `render_with_uv_mapping()`. In
+`layer_planes()`:
+
+* `UVWA` maps `R=U, G=V, B=W, A=A`, with blue zero when W is absent.
+* `UVA` maps `R=A, G=U, B=V, A=A`, preserving the supplied GoodUV reference.
+
+Old projects receive the new parameter from the standard default-merge path,
+so any saved Channels Manager starts in `UVWA`. The supplied
+`Comps/EXR Extraction2.noda` explicitly sets node 37 to `UVA` so its UV pass
+still renders like the supplied reference.
+
+Revised/new regressions: `named_uva_layer_uses_uvwa_mapping_by_default`,
+`named_uva_layer_can_use_uva_display`, `named_uvw_layer_uses_w_for_blue`,
+`uv_pass_extracts_uvwa_rgba` and `uv_pass_can_extract_uva_display`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Full validation | Pass | `cargo check --all-targets`; `cargo test --all-targets`: 585 library + 2 binary tests, 0 failures |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=89.93`, `full_frame_render_ms=90.69`, `memory_peak_bytes=58982400`, `status: pass` |
+| Release render | Pass | `cargo build --release`, `--selftest`, and `Comps/EXR Extraction2.noda` node 37 at frame 10, scale 1: `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]`, `logs=None` |
+| Portable distribution refreshed | Pass | release binaries, README, VERSION and reference comp copied; checksums regenerated and verified; ZIP rebuilt; selftest and UV render from portable folder pass |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 c64b4bd554d9e6725c621423a9210e6051cae118b2ec8076b27a821c3c31b9e6
+dist/Noda-Portable/noda.exe
+                         SHA-256 c64b4bd554d9e6725c621423a9210e6051cae118b2ec8076b27a821c3c31b9e6
+SHA256SUMS.txt           SHA-256 339e17f63d6223e9e5e245c9b196ae92ad6a25a760f7cfed348a423cea71c720
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 93ce1bfb5bb3da29212f096a208de566b724a031fc37c40d15a10dd9436d0d04
+```
+
+No project version, node kind, socket, parameter key or alias changed. The new
+enumeration is additive and defaults to `UVWA`. Snapshot:
+`Developpement/versions/2026-12-02-1810-uvwa-uva-mapping/`.
+
+## Addendum — UVWA / UVA naming (2026-12-02 18:35)
+
+The maintainer asked that the UV control stop referring to a third-party
+application and use the pass names instead. The enumeration options are now
+`UVWA` and `UVA`; the Rust variants are `UvMapping::Uvwa` and `UvMapping::Uva`.
+
+Only labels changed. `UV_MAPPING_OPTIONS`, `UvMapping::from_index()`, the
+parameter key `uv_mapping`, the stored indices (`0 = UVWA`, `1 = UVA`) and every
+rendered pixel are identical. The generic project loader normally discards a
+parameter whose saved option list differs from the current one; without a
+migration that would have reset every project saved by the previous build to
+`UVWA`. `src/model/project.rs` now recognises the two former labels on Channels
+Manager and carries the saved index over to the new option list. The migration
+keys on the saved labels rather than on the value, so it is idempotent: after
+one save the project has the new labels and no further migration runs.
+
+Test names were normalised at the same time:
+`named_uva_layer_uses_uvwa_mapping_by_default`,
+`named_uva_layer_can_use_uva_display`, `named_uvw_layer_uses_w_for_blue`,
+`uv_pass_extracts_uvwa_rgba`, `uv_pass_can_extract_uva_display`.
+
+Files touched: `src/engine/channels_manager.rs`, `src/engine/exr_io.rs`,
+`src/engine/mod.rs`, `src/model/node.rs`, `src/model/project.rs`, `README.md`,
+`Comps/EXR Extraction2.noda`,
+`dist/Noda-Portable/` (binaries, README, VERSION, reference comp, checksums,
+ZIP), plus the snapshot renamed to `2026-12-02-1810-uvwa-uva-mapping/`.
+
+Vendor names remain only as documented compatibility vocabulary for node
+behaviour (for example the `V Origin` values that describe an established
+bottom-left UV convention); no label introduced by this UV work names a
+third-party product.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Compile | Pass | `cargo check --all-targets` |
+| Full validation | Pass | `cargo test --all-targets`: 587 library + 2 binary tests, 0 failures, including `renamed_uv_mapping_keeps_the_saved_convention` and `renamed_uv_mapping_defaults_to_uvwa_for_new_nodes` |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=90.42`, `full_frame_render_ms=84.98`, `memory_peak_bytes=58982400`, `status: pass` |
+| Release render | Pass | `cargo build --release`, `--selftest`, `Comps/EXR Extraction2.noda` node 37 frame 10 scale 1: `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]`, `logs=None` |
+| Stale-label project | Pass | the archived comp with `["Standard UVW", "Natron UVA"]` saved in its options renders to the same `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]` after the migration |
+| Portable folder | Pass | binaries, README, VERSION and reference comp refreshed; `sha256sum -c SHA256SUMS.txt` clean over 172 files; portable `--selftest` and UV render pass |
+| Portable archive | Pass | ZIP rebuilt with the migrated binary; extracted with `Expand-Archive`, checksums clean, selftest and UV render pass from the extracted folder |
+| Portable completeness | Pass | 173 files: 92 assets and 1 Custools script matching the source tree, 29 reference comps, `Examples/PythonExpression.noda`, all five binaries, full CPython 3.13.14 embeddable runtime (`python3.dll`, `python313.dll`, `python313.zip`, `python313._pth`, 20 `.pyd`, VC++ runtime), README/NOTICE/MIT+Apache licences, French guide, both `.cmd` launchers, `VERSION-Portable.md`, `SHA256SUMS.txt` |
+| Portable without Python | Pass | with `PATH` limited to Windows system dirs and no `python` visible: `--selftest`, UV render, Python expression render, Python error reporting (`ZeroDivisionError`) and `Install-DepthMap.cmd /check /nopause` all pass with no download |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 a71be1ce879e53ed84d012ed762f702be9699dcaac803e741c39a774ac3f9b9b
+dist/Noda-Portable/noda.exe
+                         SHA-256 a71be1ce879e53ed84d012ed762f702be9699dcaac803e741c39a774ac3f9b9b
+SHA256SUMS.txt           SHA-256 25acd20da8984c5819a7ab5c5650e762bfe3edd08d07ced7911fb83f9a52c0eb
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 74cdde5ce330f056d5f12df39462eecefa8abd6982708a6e24715d923bc2bda5
+```
+
+No project version, node kind, socket, parameter key or alias changed. Snapshot:
+`Developpement/versions/2026-12-02-1835-uvwa-uva-naming/`.
+
+## Addendum — Freshly distributed UV passes (2026-12-02 19:25)
+
+The maintainer created a new comp, redistributed the EXR passes with the File
+In **Channels** button and still saw an incorrect UV pass. Two separate causes
+were identified:
+
+1. The executable used was `target/portable-zip-verify-final/noda.exe` (SHA-256
+   `5c6a9ed4e0950cfaced8081a448ce1e15ca6ef8db061d32786dde949a8039732`, built
+   at 16:19). It predates both UV fixes from 18:03 and 18:10, so it has neither
+   U/V channel recognition nor the UV mapping control.
+2. Even in the current build, the **Channels** button created every Channels
+   Manager with the default `UVWA` mapping. A freshly generated UV node therefore
+   displayed `R=U, G=V, B=0` instead of the expected three-plane UV view.
+
+`channels_manager::uv_mapping_index_for_pass()` now inspects the EXR channel
+list and selects `UVA` when the layer really carries named `U` and `V` planes;
+other layers keep `UVWA`. `SlateApp::configure_generated_channel_manager()`
+applies that choice when the **Channels** button creates nodes. The value stays
+editable on the node, and detection is case-insensitive.
+
+Regressions added: `generated_passes_select_the_uv_display_only_for_uv_layers`,
+`generated_uv_pass_detection_ignores_case`, `discovered_uv_pass_selects_uva_display`
+and `generated_uv_channel_manager_starts_in_uva_display`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Compile | Pass | `cargo check --all-targets` |
+| Full validation | Pass | `cargo test --all-targets`: 591 library + 2 binary tests, 0 failures |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=91.06`, `full_frame_render_ms=84.22`, `memory_peak_bytes=58982400`, `status: pass` |
+| Release render | Pass | `cargo build --release`, `--selftest`, `Comps/EXR Extraction2.noda` node 37 frame 10 scale 1: `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]`, `logs=None` |
+| Portable | Pass | binaries, README, VERSION, reference comp refreshed; `sha256sum -c SHA256SUMS.txt` clean over 172 files |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 49ac6f5c7e89f10a669ec9b968c5d9e4d370de9ec7a26603458cd69672f04ec9
+dist/Noda-Portable/noda.exe
+                         SHA-256 49ac6f5c7e89f10a669ec9b968c5d9e4d370de9ec7a26603458cd69672f04ec9
+SHA256SUMS.txt           SHA-256 8e43d2500b65730d6b040507b49db97cc6c0a1c4fbdc5f7f8a35f7a3693131a0
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 1550d84062b44afe55d564a8acd04d05efdbb50e4b4f31b1f80a62aa57d813a9
+```
+
+No project version, node kind, socket, parameter key or alias changed. Snapshot:
+`Developpement/versions/2026-12-02-1925-generated-uv-passes/`.
+
+## Addendum — Cryptomatte combined view and picker (2026-12-02 19:55)
+
+Connecting a Cryptomatte node straight to a File In used to produce a black
+image: with no object selected, `decode_matte()` summed zero coverage. The
+supplied reference shows the expected behaviour — a coloured ID view plus a
+tool to choose objects from the image.
+
+`exr_io` now exposes `CRYPTO_VIEW_COMBINED` / `CRYPTO_VIEW_MATTE`,
+`decode_combined()`, `id_color()` and `pick_id_at()`. Combined mode assigns a
+stable colour to every ID and weights it by coverage, so the pass is visible
+immediately without a selection. The node's **View Mode** parameter defaults
+to Combined; Matte keeps the previous premultiplied white matte behaviour.
+The inspector adds a **Pick** button: the viewer cursor becomes a crosshair,
+a click maps the displayed pixel to normalised EXR coordinates, the ID with the
+greatest coverage is resolved against the header manifest (or its raw hex ID
+when no manifest exists), and the name is appended to **Objects**. Picking
+switches the node to Matte so the result is visible at once. **Esc** or a
+right-click cancels.
+
+Regressions added/updated: `discovers_and_decodes_a_cryptomatte_set` (combined
+decode, stable ID colours, picker), `cryptomatte_node_shows_combined_view_without_a_selection`,
+`cryptomatte_pick_adds_each_object_once` and the Cryptomatte node default check.
+Added `Comps/Crypto Object.noda` as a headless reference comp.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Compile | Pass | `cargo check --all-targets` |
+| Full validation | Pass | `cargo test --all-targets`: 593 library + 2 binary tests, 0 failures |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=101.31`, `full_frame_render_ms=86.59`, `memory_peak_bytes=58982400`, `status: pass` |
+| Real multilayer EXR | Pass | node 2 of `Comps/Crypto Object.noda`, frame 10, scale 0.25: `center=[0.32104826, 0.45764476, 0.5356999, 0.9873047]`, `logs=None` |
+| Reference render | Pass | `Comps/EXR Extraction2.noda` node 37 frame 10 still returns `center=[0.98046875, 0.7739097, 0.21383178, 0.98046875]`, `logs=None` |
+| Portable | Pass | binaries, README, VERSION, both reference comps refreshed; `sha256sum -c SHA256SUMS.txt` clean over 173 files |
+
+Release and distribution hashes:
+
+```text
+target/release/noda.exe  SHA-256 eccb220fc9d15bb9af098c032b7c912956fa9d327331dc04a38e59402e652335
+dist/Noda-Portable/noda.exe
+                         SHA-256 eccb220fc9d15bb9af098c032b7c912956fa9d327331dc04a38e59402e652335
+SHA256SUMS.txt           SHA-256 0c58f75938375a2ab97b0b98fd243fbd6b4b1a64e74d87b77470e3bb4e669285
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 a0469a3f895b50cf4301ff2e763a9d706b3c7d457a812c225f512832306ab1f7
+```
+
+No project version, node kind, socket, parameter key or alias changed; the new
+`view_mode` parameter is additive and old projects merge to Combined. Snapshot:
+`Developpement/versions/2026-12-02-1955-cryptomatte-combined-picker/`.
+
+## Addendum — native OpenColorIO / ACES colour management (2026-12-02 23:10)
+
+Adds colour management as a core 2D deliverable. Noda now reads `.ocio`
+configuration files directly and evaluates their transforms on the CPU. Nothing
+links against, vendors or requires the OpenColorIO library at build or run
+time.
+
+### What changed
+
+* **New engine**, `src/engine/ocio/`: a YAML reader for the OCIO subset, the
+  colourimetry (primaries, matrices, transfer functions), the transform types
+  the ACES and studio configs use, and a full ACES 2.0 output transform. About
+  3 000 lines plus 34 tests.
+* **Bundled config.** `assets/ocio/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio`,
+  the official CG config from OpenColorIO-Config-ACES v4.0.0, is compiled into
+  the binary with `include_str!`. Its BSD-3-Clause licence ships beside it.
+* **Viewer.** A **View:** menu in the viewer toolbar selects display device and
+  view transform. The `LUT` and gamma controls are disabled while OCIO is on,
+  because the view transform owns the encoding.
+* **`ColorSpace` node.** New `OCIO` mode (index 4, appended so existing comps
+  keep their meaning) converts between two colour spaces named from the config.
+  Two additive parameters, `source_space` and `dest_space`, store names rather
+  than indices.
+* **Output.** `write_still_display` routes PNG, TIFF, TGA, DPX and movies
+  through the comp's display transform. EXR stays scene-linear on purpose.
+* **Persistence.** `Project` gained an optional `colour` field
+  (`ColourSettings`). It is additive with behaviour-preserving defaults, so
+  `PROJECT_VERSION` stays at 20 and older builds ignore the field harmlessly.
+* **Headless.** `--project-render` gained an optional sixth argument that
+  overrides the view, and now writes the PNG through the display transform.
+* **Portable distribution** ships a readable copy of the config under
+  `config/` plus its licence. It is not required at runtime.
+
+### Licence and provenance
+
+| Component | Licence | Status |
+|---|---|---|
+| `cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio` | BSD-3-Clause, Copyright Contributors to the OpenColorIO Project | Bundled, licence text in `assets/ocio/LICENSE-OpenColorIO-Config-ACES` |
+| ACES 2.0 specification and reference transforms | Apache-2.0 (Academy of Motion Picture Arts and Sciences) | Numerical re-implementation; compatible with Noda's MIT |
+| OpenColorIO | BSD-3-Clause | Used as a validation oracle only; no source ported |
+| Blender `config.ocio` | GPL-2.0-or-later | **Not copied.** Consulted as a usage reference only |
+
+`NOTICE` gained an "OpenColorIO and ACES" section recording all four rows.
+
+### Validation
+
+| Check | Result | Evidence |
+|---|---|---|
+| Compile | Pass | `cargo check --all-targets`, no warnings |
+| Full validation | Pass | `cargo test --all-targets`: 633 library + 2 binary tests, 0 failures, 2 ignored diagnostics |
+| Benchmark | Pass | `cargo bench --bench interaction`: `graph_eval_p95_ms=92.80`, `full_frame_render_ms=90.29`, `memory_peak_bytes=58982400`, `status: pass` |
+| Analytic agreement | Pass | 34 OCIO unit tests; ACES 2.0 SDR/P3/HDR presets match PyOpenColorIO 2.6 to 2e-6 |
+| End-to-end agreement | Pass | `Comps/OCIO Reference.noda`, 12 sampled bytes across 2 views, **all 12 identical** to OCIO |
+| Default is a no-op | Pass | `default_settings_reproduce_the_legacy_srgb_encode`, `ocio_display_encode_matches_the_gamma_path_by_default` |
+| `ColorSpace` node | Pass | `colorspace_node_converts_through_the_config`, `colorspace_node_without_a_config_passes_through` |
+| Persistence | Pass | `colour_settings_round_trip_through_json`, `comps_without_colour_settings_load_with_the_neutral_defaults` |
+| Fallback | Pass | `a_missing_config_falls_back_to_the_bundled_one`, `a_missing_config_reports_instead_of_panicking` |
+| Selftest | Pass | `noda.exe --selftest` |
+| Portable, restricted PATH | Pass | `PATH` reduced to system directories: selftest, ACES view and un-tone-mapped view all pass |
+| Archive extracted | Pass | `Expand-Archive` then selftest plus both views; render byte-identical to the evidence PNG |
+
+Reference values (PyOpenColorIO 2.6, `OPTIMIZATION_NONE`, `ACEScg` →
+`sRGB - Display`):
+
+```text
+input      Un-tone-mapped   ACES 2.0 SDR 100 nits (Rec.709)
+0.00417    13               0
+0.50417    188              145
+1.00417    255              180
+2.00417    255              209
+4.00417    255              229
+7.99583    255              242
+```
+
+Noda's rendered PNGs reproduce every one of those bytes. Full detail and the
+comparison image are in `evidence/q1/ocio/`.
+
+### Measured cost
+
+Full-HD display encode, 24 cores, release build: legacy sRGB curve 9 ms,
+`Un-tone-mapped` 12 ms, `ACES 2.0 - SDR 100 nits (Rec.709)` 102 ms. The GPU
+preview shader only implements the four legacy transfer functions, so
+colour-managed comps use the CPU display path; the float node chain is still
+cached and only the display encode moves. A baked 3D LUT is the recorded
+follow-up.
+
+### Known limits
+
+* Looks are not applied. The bundled config's only look,
+  `ACES 1.3 Reference Gamut Compression`, is an unimplemented builtin style; it
+  parses as a warning and is not selectable. It is a creative LMT, not part of
+  the viewing chain.
+* Transform coverage is the set the CG config uses. A config built on
+  `FileTransform`, `FixedFunctionTransform` or `GradingPrimaryTransform` loads
+  but reports those transforms as warnings instead of approximating them.
+* The GPU display shader does not evaluate OCIO transforms.
+
+### Hashes
+
+The shipped copies are the reference: they are the files a user receives and
+the only ones whose digests are stable. Rust does not produce bit-identical
+binaries across rebuilds in this environment (embedded paths and codegen unit
+ordering vary), so a locally rebuilt `target/release/noda.exe` will not match
+the shipped digest even from identical sources. Compare behaviour, not bytes,
+for a local build; the two renders below are the check for that.
+
+```text
+dist/Noda-Portable/noda.exe
+                         SHA-256 754aefafeaa96a21ce1091001e0baac9af2b0baa3d76be98704927c750a635a8
+dist/Noda-Portable/config/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio
+                         SHA-256 9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff
+SHA256SUMS.txt           SHA-256 f5ac1043480b26305c92d1a31f02ade0e214dc6fecc720c9d3665132e6bf7aa9
+dist/Noda-Portable-2026-12-02.zip
+                         SHA-256 2ba79247fb57204ae28883b691e8503d0c645061454b8edece1dfd51d9a177c1
+```
+
+177 files in the portable folder, `sha256sum -c SHA256SUMS.txt` clean.
+
+Rebuild equivalence, checked with the shipped binary and again with a fresh
+`cargo build --release` (different bytes, same result):
+
+```text
+Un-tone-mapped            410ed736f3305ab6d451d2a89eda124dc6b0889d4e86aa0b14455a6597a4e198
+ACES 2.0 - SDR 100 nits   790e01ff409b6bfee138e22a8a7167e55dfb5deab51b7327eb42cc3ade934097
+```
+
+Both match `evidence/q1/ocio/view-untonemapped.png` and `view-aces2-sdr.png`
+byte for byte.
+
+No project version, node kind, socket, parameter key or alias changed. The new
+`colour` project field and the `source_space` / `dest_space` node parameters are
+additive; `ColorSpace` mode 4 is a new enumeration entry appended after the four
+existing ones. Snapshot:
+`Developpement/versions/2026-12-02-2310-ocio-colour-management/`.
+
+## Addendum — 3D space: cards, cameras and scanline rendering (2026-12-03 07:15)
+
+Adds the first 3D milestone: image-carrying cards placed in space, rendered
+through one or more cameras back into the ordinary image stream. The scope was
+set by the maintainer — **CPU first, cards and cameras only, a dedicated 3D
+viewport** — and Fyrox was named as a technique reference.
+
+### What changed
+
+* **New engine**, `src/engine/scene/`: `math.rs` (Vec3/Vec4/Mat4, ZXY Euler,
+  look-at, general inverse), `camera.rs` (focal length + film back, perspective
+  and orthographic projection, frustum corners), `compile.rs` (scene compiler)
+  and `raster.rs` (CPU scanline rasteriser). About 3 900 lines including the
+  viewport, with 76 unit tests across the five files.
+* **Four node kinds** in a new **3D** shelf category: `Camera3D` (no inputs),
+  `Card3D` (**Source**, now named **IMG**), `Transform3D` (**Input**) and `ScanlineRender`
+  (**Scene**, **Camera**, **Mask**). `NodeKind::ALL` grows from 76 to 80 and
+  `Category::ALL` from 8 to 9.
+* **Scene as a reading of the graph.** There is no second document. The
+  renderer walks upstream from `ScanlineRender`'s **Scene** socket with a
+  transform stack, a visited set and a depth cap, so cards inside `Grade`,
+  `Null`, `Merge` or Custools wrappers are still found, shared cards are counted
+  once and cycles terminate. Cards live on the normal undo stack and save into
+  the same `.noda` file.
+* **Rasteriser.** Backface culling in world space, painter's sort, Sutherland–
+  Hodgman near clip, projection carrying `1/w`, scanline fill with edge
+  functions, `z/w` depth test, perspective-correct UVs, premultiplied `over`,
+  and box-filtered supersampling at 1–8 samples per axis.
+* **Viewport**, `src/ui/viewport3d.rs`: a **Viewer / 3D** switch in the viewer
+  panel. Orbit camera, 1-2-5 grid stepping, look-through a scene camera, camera
+  frustum wireframes, card picking, and translate/rotate/scale gizmos whose axes
+  come from the card's parent transform.
+* **Reference comp**, `Comps/3D Cards.noda`, and evidence under
+  `evidence/q1/3d/`.
+
+### Correction found during validation
+
+The first orthographic projection derived its scale from the lens, which framed
+about 0.86 world units — useless for a scene laid out in units of one to ten.
+The projection now ignores the lens (a focal length describes an angle, and an
+orthographic camera has none) and uses an explicit **Ortho Height** parameter,
+default 10 world units, the way a DCC exposes an orthographic width. The
+viewport's look-through gained the matching orthographic branch, so it shows the
+same framing the render produces. `ortho_height` is additive; a project without
+it falls back to 10, so `PROJECT_VERSION` stays at 20.
+
+### Licence and provenance
+
+| Component | Licence | Status |
+|---|---|---|
+| Fyrox | MIT | Technique reference only. Not linked, not vendored, no source copied. |
+| Blender (OCIO usage) | GPL-2.0-or-later | Reference only, as already recorded. |
+
+Fyrox builds on `wgpu` and `winit`; Noda's window is `eframe`/`egui` on `glow`
+and its renderer is headless, so linking it would duplicate both stacks. The
+same reasoning applied to Blender for colour management. Noda's 3D code is
+original: vector maths, camera model, compiler, rasteriser and viewport.
+`NOTICE` and the README provenance section record this.
+
+### Validation
+
+```text
+cargo check --all-targets                       PASS, no warnings
+cargo test --all-targets                        721 lib + 2 bin, 0 failures, 2 ignored
+cargo bench --bench interaction                 status: pass
+                                                graph_eval_p95_ms 96.54
+                                                full_frame_render_ms 85.80
+                                                memory_peak_bytes 58982400
+cargo build --release                           PASS
+noda.exe --selftest                             PASS
+--project-render "Comps/3D Cards.noda"          PASS, 1280x720, 65-94 ms
+    perspective                                 byte-identical to evidence/q1/3d/cards-full.png
+    orthographic                                byte-identical to evidence/q1/3d/cards-orthographic.png
+portable, PATH=system only, selftest + both     PASS
+archive extracted, selftest + 3D + Python       PASS
+sha256sum -c SHA256SUMS.txt                     PASS, 178 files
+```
+
+The 3D tests cover, among others: frame-edge projection, the 39.5978° field of
+view, ZXY rotation order, general matrix inverse, near-plane clipping with
+interpolated UVs, perspective-correct texture ratio, depth-test order, backface
+culling, texture origin, orthographic framing, scene scoping through nested
+transforms, cycle termination, camera selection by socket, gizmo hit-testing and
+drag arithmetic.
+
+### Determinism
+
+The rasteriser produces byte-identical output from the debug build, the release
+build and the portable binary:
+
+```text
+cards-full.png          2af4eda9f5e31bdd243f7f794acdeccc9ecb167ebfbf8b300427a2267407f39c
+cards-orthographic.png  aedc3ca773be05b54c5a231a6f6947c36783b4da2b097a213cdb0c2a45900d38
+```
+
+### Known limits
+
+* Cards and cameras only. No meshes, lights, shadows, materials or raytracing.
+* `ScanlineRender` returns RGBA; it does not emit a Z pass, so 2D defocus still
+  reads depth from a depth plate.
+* At this milestone the rasteriser was CPU-only. The opt-in `wgpu` backend and
+  CPU/GPU shadows were added later; this CPU implementation remains the
+  reference.
+* Cards are single quads and cannot bend. Subdivision is not implemented.
+* The 3D viewport draws card textures capped at 512 px for interaction cost; the
+  render always samples the full-resolution image.
+
+### Hashes
+
+```text
+dist/Noda-Portable/noda.exe
+                         SHA-256 9f1ca971c2d124e8f78ceaff75318fce19057680758ee4334915701e84c593c0
+dist/Noda-Portable/Comps/3D Cards.noda
+                         SHA-256 ba6b35229956d1e02768de1fc65c7290ae2cdfd48ab5c71a63d29c571ed5a515
+SHA256SUMS.txt           SHA-256 48af82049b7477fa8d299dbe1e4f8bf02239f275a81d627a846ded5fb57de5cb
+dist/Noda-Portable-2026-12-03.zip
+                         SHA-256 c976e762175fdb0d5be8032eeec7dbd5d8a6842c68833d4123d1731b4c7544aa
+```
+
+Rust does not produce bit-identical binaries across rebuilds in this
+environment, so a local `target/release/noda.exe` will not match the shipped
+digest even from identical sources. Compare renders instead; the two PNG
+digests above are the check.
+
+`PROJECT_VERSION` stays at 20. The four node kinds are appended to
+`NodeKind::ALL`, the `3D` category is appended to `Category::ALL`, and
+`ortho_height` is additive. Existing comps are unaffected; `Comps/3D Cards.noda`
+is new. Snapshot:
+`Developpement/versions/2026-12-03-0715-3d-space/`.
+
+## Addendum — Backdrop / Group hybrid (2026-12-03 12:55)
+
+### Request and behaviour
+
+A Backdrop now doubles as a Group. It still behaves exactly as before while
+open — a resizable frame painted behind its contents, with a label and colour —
+but its title bar carries a thick arrow: **▲** while the frame is open and
+**▼** once it is closed. Clicking the arrow toggles the state. A closed frame
+is drawn as one ordinary-looking node tile whose title is `G_` plus the label
+the artist gave the Backdrop. A shelf-created Backdrop keeps the placeholder
+label `Backdrop`, so it falls back to the numbered node name and reads
+`G_Backdrop1`; `Backdrop Selection` already copies the node name into the
+label. Renaming the tile updates both node name and label, so the `G_` title
+follows. The inspector exposes the same switch as a **Group** checkbox next to
+Bypass.
+
+### Model and persistence
+
+`Node` gains two additive, `#[serde(default)]` fields: `collapsed: bool` and
+`members: Vec<NodeId>`. No node kind, category or file-version constant
+changed, so `PROJECT_VERSION` stays at 20 and a project written before this
+feature loads as an open Backdrop.
+
+Closing snapshots membership with `Graph::frame_members()` — the nodes whose
+centres sit inside the frame at that moment — into `members`. Membership is
+frozen rather than recomputed: a group cannot silently gain or lose contents
+when something is moved nearby, and dragging the tile carries exactly the
+nodes it was closed with. The frame's `pos`, `width` and `height` are never
+rewritten, so reopening restores the original rectangle. Deleting the tile
+does not delete its contents; deleting a member prunes its id from the frozen
+list. Duplicating a Backdrop and exporting one into a Custool both reset the
+group state, so copies start open with no inherited membership.
+
+`Graph::hidden_ids()` returns every node that must not be drawn or picked: the
+frozen members of each closed group plus the contents of any open frame nested
+inside one. It iterates to a fixed point instead of recursing, so a cyclic or
+stale list cannot spin. Graph bounds, marquee, finder, framing and viewer
+buttons all skip those ids.
+
+### Graph-view integration
+
+Open Backdrops remain in the background pass. Closed ones are painted with the
+nodes, as a tile with a tinted title strip, the `G_` title and the arrow. The
+painter and the hit test share `grouping::arrow_hit_rect()`, and a unit test
+checks that the target stays inside the title strip at zooms 0.3, 0.6, 1.0 and
+2.0. Boundary ports are derived from links crossing a closed group's border:
+incoming sources map to evenly spaced points on the tile's top edge, outgoing
+internal sources to its bottom edge, and links with both ends hidden produce
+no port. Noodles are shortened to those ports so the canvas still reads as a
+wired graph. `Action::SetBackdropCollapsed` is the single mutation path, so
+opening and closing are undoable with the existing full-project snapshot.
+
+### Reference comp and evidence
+
+`Comps/Backdrop Group.noda` is saved with a closed `G_Beauty Pass` tile holding
+two frozen members, with a Viewer outside still connected through a boundary
+port. Evidence and the headless-vs-interactive testing rationale are in
+`evidence/q1/groups/README.md`.
+
+### Validation
+
+```text
+cargo test --lib --bins                        both test targets compiled
+lib tests (run directly)                       735 passed, 0 failed, 2 ignored
+                                                finished in 889.04 s
+bin tests (run directly)                       2 passed, 0 failed
+targeted group-title test after the fix        1 passed, 736 filtered out
+cargo build --release                          PASS, finished in 8 m 55 s
+noda.exe --selftest                            PASS
+--project-render "Comps/Backdrop Group.noda" 3 0 1
+    -> 640x360 center=[0.060111213, 0.2355143, 0.3105835, 1.0]
+       elapsed_ms=25, logs=None                PASS
+portable, PATH=system only, selftest + render  PASS
+archive extracted, selftest + render           PASS
+sha256sum -c SHA256SUMS.txt                    PASS, 179 files
+```
+
+The Windows build cache stalled Cargo twice after it had already produced the
+test and release binaries — a recurrence of the stale-lock issue recorded in
+the 3D addendum, not a source error. The stalled processes were stopped and
+the compiled test binaries were executed directly. The final `cargo build
+--release` and the targeted `cargo test --lib` both completed normally, the
+latter rebuilding the library test target after the naming fix.
+
+The group tests cover, among others: the tile size and `G_` title, the
+placeholder-label fallback, no doubled prefix, frame size preserved after
+collapse, frozen membership, hidden nested frames, membership pruning on
+delete, legacy serde load, boundary ports for crossing links, no ports for
+internal links, port spread and ordering, arrow hit area at zooms 0.3–2.0, a
+closed group picked as a node, dragging a group with its contents, noodles
+into hidden groups not being clickable, and hidden nodes not stretching finder
+or framing bounds.
+
+### Known limits
+
+* Boundary ports are visual only. They are not yet drop targets for rewiring
+  a noodle into or out of a closed group; opening the group is the current way
+  to edit internal connections.
+* Reopening clears the frozen list. The next close recomputes it from the
+  frame's current contents, which is the intended behaviour for a group whose
+  membership is a snapshot rather than a stored subgraph.
+* A closed group has no image sockets of its own and does not change rendering;
+  it is a graph-organisation feature only.
+
+### Hashes and snapshot
+
+```text
+dist/Noda-Portable/noda.exe
+                        SHA-256 b4a2dbc39b63fcf124c727b45aa719e7646b0215c145258ce7c619b6496592f7
+Comps/Backdrop Group.noda
+                        SHA-256 6473daa80a617ca354fe2c1eccbc1e84f0204a60dd1c180068698a15c5213ae9
+dist/Noda-Portable/SHA256SUMS.txt
+                        SHA-256 ee0179078c7320bb1582f3e9c6ae88d95d98e2da9b1930cb8fb77fad518367c2
+dist/Noda-Portable-2026-12-03.zip
+                        SHA-256 21c53cd2f92b3eaf3a1af2c76b6011af2104dcf98a831112d636e2c82765bf97
+```
+
+As recorded in the 3D addendum, Rust does not produce bit-identical binaries
+across rebuilds here, so compare renders rather than a locally rebuilt
+`target/release/noda.exe`.
+
+`PROJECT_VERSION` stays at 20. The two new `Node` fields are additive and
+serde-defaulted, and no node kind or category was added. Existing comps are
+unaffected; `Comps/Backdrop Group.noda` is new. Snapshot:
+`Developpement/versions/2026-12-03-1305-backdrop-group/`.
+
+## Addendum — Scene 3D hub and plane objects (2026-12-03 13:50)
+
+### Request and reference model
+
+After pausing further 3D work for the Backdrop/Group feature, the maintainer
+asked for a **Scene 3D** node that connects the 3D elements to each other, the
+way Fusion does, and clarified that the 3D cards are plane objects. Blackmagic's
+own Fusion description was used as the reference: a 3D merge "lets you add an
+unlimited number of objects, lights and cameras into your scene", and 2D images
+are placed in 3D "on 3D shapes such as image planes". Noda already had the
+plane (`Card3D`) and the camera; the missing piece was the explicit gather node.
+
+### Implementation
+
+* **New node kind** `Scene3D` (`Scene 3D`, aliases `scene`, `merge3d`) in the
+  existing `3D` category. `NodeKind::ALL` grows from 80 to 81; `Category::ALL`
+  is unchanged.
+* **Variadic Object sockets.** `SCENE_MIN_INPUTS = 2`,
+  `SCENE_MAX_INPUTS = 16`. `Node::input_labels()` calls them `Object 1…N`, and
+  `set_scene_inputs()` grows or shrinks the socket list. The inspector offers
+  **+ Object** / **− Object**; the action is undoable like other graph edits.
+  Project loading clamps a saved hub to the same range, and script creation
+  grows the hub so a call can wire every object at once.
+* **Cards are plane objects.** `Card3D` keeps its class name for compatibility
+  and gains the `plane3d` alias; its description, README entry and compiler
+  comments now call it the textured plane that carries an image into space.
+* **Compiler.** `Scene3D` is transparent to the scene walk except that every
+  Object socket is visited and the optional **Inherit Transform** flag can
+  reset the parent matrix. Cameras connected into the hub join the same scene,
+  so a render can use them without a separate Camera socket. Nested hubs are
+  flattened by the existing visited set; cycles and depth are still bounded.
+* **Rendering.** `Scene3D` evaluates as a pass-through on its own, so a
+  half-wired scene does not black out the viewer. `ScanlineRender` needs no
+  change: its **Scene** socket now simply points at the hub instead of a 2D
+  Merge. `PROJECT_VERSION` stays at 20 — the node is additive and old comps
+  keep working through the direct Scene-socket walk.
+* **Reference comp** `Comps/3D Scene.noda` uses one `Scene3D` node to gather
+  two plane objects, a `Transform 3D` branch and the camera. It renders
+  byte-identically to `Comps/3D Cards.noda`, which still uses a 2D Merge.
+
+### Validation
+
+```text
+cargo check --all-targets                       PASS, no warnings
+cargo test --all-targets                        739 lib + 2 bin tests
+                                                0 failures, 2 ignored
+cargo bench --bench interaction                 status: pass
+                                                graph_eval_p95_ms 88.58
+                                                full_frame_render_ms 86.36
+                                                memory_peak_bytes 58982400
+cargo build --release                           PASS, finished in 1 m 37 s
+noda.exe --selftest                             PASS
+--project-render "Comps/3D Cards.noda" 8 0 1
+    -> 1280x720 center=[0.84999996, 0.55, 0.25, 1.0]  PASS, logs=None
+--project-render "Comps/3D Scene.noda" 8 0 1
+    -> 1280x720 center=[0.84999996, 0.55, 0.25, 1.0]  PASS, logs=None
+    PNG byte-identical to the Cards comp and to evidence/q1/3d/cards-full.png
+portable, PATH=system only, selftest + scene render   PASS
+archive extracted, scene render                  PASS
+sha256sum -c SHA256SUMS.txt                     PASS, 180 files
+```
+
+The new tests cover the variadic socket range and captions, class aliases, no
+Strength control, gathering planes/transforms/cameras from several sockets,
+nested hubs, transform inheritance on and off, and the absence of geometry on
+the hub itself.
+
+### Determinism
+
+`scene-hub.png` and `cards-full.png` share the same digest:
+
+```text
+2af4eda9f5e31bdd243f7f794acdeccc9ecb167ebfbf8b300427a2267407f39c
+```
+
+The scene hub changes how the objects are gathered, not how they are sorted,
+projected or rasterised, so this equality is expected.
+
+### Known limits
+
+* The hub gathers what the compiler understands today: plane objects,
+  transforms, cameras and nested hubs. Lights, meshes and materials are not
+  implemented yet.
+* Object sockets are ordinary graph sockets; removing one with **− Object**
+  drops its connection. There is no separate scene-editor document.
+* `Inherit Transform` affects the whole hub; per-object transform isolation is
+  done with `Transform 3D` nodes instead.
+
+### Hashes and snapshot
+
+```text
+dist/Noda-Portable/noda.exe
+                        SHA-256 82487b6b80ef17fc85620d4491dd3b57ecd32556b5e9c1b7dccb5c802ba4cfaf
+Comps/3D Scene.noda
+                        SHA-256 df07083214372418645491710242649561ccf492094a7c8bf96b0223cbc3124f
+evidence/q1/3d/scene-hub.png
+                        SHA-256 2af4eda9f5e31bdd243f7f794acdeccc9ecb167ebfbf8b300427a2267407f39c
+dist/Noda-Portable/SHA256SUMS.txt
+                        SHA-256 3f4337eb92ab285a83836171532fbb5daff9a8056d4cfa35270e44b7563d75a2
+dist/Noda-Portable-2026-12-03.zip
+                        SHA-256 743a514400da3d37a1228ce900a9f2d5dfb9bd228cf6aea36a637de87de013c3
+```
+
+As before, Rust does not produce bit-identical binaries across rebuilds here;
+compare renders rather than a locally rebuilt `target/release/noda.exe`.
+
+Snapshot: `Developpement/versions/2026-12-03-1350-scene-3d-hub/`.
+
+## Addendum — 3D viewport controls, OBJ icons and GLB/PBR (2026-12-03)
+
+### Scope
+
+This addendum covers the second 3D batch: the requested mouse mapping in the
+dedicated viewport, camera and light icons built from the supplied OBJ meshes,
+`.glb` import with metallic/roughness materials, and the light-aware CPU
+rasteriser. It supersedes the "lights, meshes and materials are not implemented
+yet" limit in the Scene 3D addendum above.
+
+### What was validated
+
+* **Mouse mapping.** `navigation_gesture` maps the secondary button to orbit,
+  the middle button to pan (winning when both are held), and leaves the primary
+  button to picking and gizmos. The wheel still dollies. Test:
+  `mouse_buttons_map_to_one_navigation_gesture`.
+* **OBJ icons.** A dependency-free OBJ reader parses `v`, `vt`, `vn` and `f`
+  corners (`v/vt/vn`, `v//vn`, bare `v`, negative indices, quad fan
+  triangulation). The five icons in `3DIcons/` are embedded with `include_str!`
+  and parsed once. They are drawn flat-shaded, back-to-front, at a normalised
+  size and are selectable by left-click.
+* **Lights.** At this milestone `Light3D` had four types (point, direct,
+  ambient, planar), colour, intensity, range and placement. `ScenePlan.lights`
+  carries their world transforms through the same parent stack as cards; the
+  compiler test checks type, colour, intensity and an inherited `Transform3D`.
+  Later stages renamed `Planar` to `Area` and added `Spot`.
+* **GLB.** A self-contained reader handles GLB 2.0 JSON/BIN chunks, indexed and
+  non-indexed triangle primitives, POSITION/NORMAL/TEXCOORD_0, TRS and matrix
+  nodes, metallic/roughness materials and embedded PNG/JPEG/WebP base-colour
+  textures. Models are cached by canonical path plus mtime. Tests cover a
+  generated GLB and malformed input.
+* **PBR.** `PbrMaterial` implements the glTF metallic/roughness model with a
+  Cook-Torrance GGX/Smith/Schlick BRDF; textures are converted from sRGB to
+  linear. The lit raster path interpolates world position, normal and UV
+  perspective-correctly, evaluates every light per pixel and shares the card
+  depth buffer. Regression tests prove a point light brightens an imported
+  quad and that a front card still occludes a mesh.
+
+### Results
+
+```text
+cargo check --all-targets            ok
+cargo test --lib                     756 passed; 0 failed; 2 ignored
+cargo test --lib engine::scene        75 passed; 0 failed
+cargo test --lib viewport3d           21 passed; 0 failed
+cargo build --release                 ok
+--project-render 3D Model.noda        1280x720 center=[0.63135123, 0.45407555, 0.1910482, 1.0], logs=None
+--project-render 3D Lighting.noda      640x360  center=[0.84999996, 0.55, 0.25, 1.0], logs=None
+```
+
+The existing plane-card renders are unchanged after adding the lit path:
+`cards-full.png` and `scene-hub.png` still hash to
+`2af4eda9f5e31bdd243f7f794acdeccc9ecb167ebfbf8b300427a2267407f39c`.
+
+### Known limits
+
+* GLB covers static triangle geometry only: no skinning, morph targets,
+  animation, Draco, KTX2, external buffers/images or `KHR_materials_*` extras.
+  Unsupported primitives are skipped rather than aborting the scene.
+* Lights affect imported PBR meshes only. Plane cards stay unlit by design, so
+  older comps are bit-identical.
+* The viewport's mesh display is a layout silhouette tinted by base colour; it
+  does not run the PBR BRDF. The Viewer is the shaded render.
+* Icons are flat-shaded without a depth buffer; triangles are sorted by
+  centroid depth, which is adequate for small markers but not for dense meshes.
+
+
+### Hashes and snapshot
+
+```text
+dist/Noda-Portable/noda.exe
+                        SHA-256 b791204d1571a811d69e228c48bab564e9852b72c681a2b91af70e9245dfa8db
+Comps/3D Model.noda
+                        SHA-256 d9fbb70d2417b7338bc454a21e132d85ee663570f20831bccb50b3c3bdedaa16
+Comps/3D Lighting.noda
+                        SHA-256 eab7090625e24b4c19c34612c165cf2f2ae2c73aa380320e374777045f386f6a
+Comps/SampleCube.glb
+                        SHA-256 b3555a75f5fa86e8333424f6661ae9ceebd3d9e348fb74351da86563e18ac12d
+evidence/q1/3d/model-pbr.png
+                        SHA-256 9570674d44459d4e7b0011e6c7a69dad00c13104635d8ccbed77752674403a21
+dist/Noda-Portable/SHA256SUMS.txt
+                        SHA-256 933a853dc957a7c2c969edcb5ce66a841b7e3feccdd6ed1affcddb926d05b170
+dist/Noda-Portable-2026-12-03.zip
+                        SHA-256 2626e4638e40afef61fa62ec6ed6de2b81b773100d369fc513d83ac5c16f542a
+```
+
+The portable folder was verified in place (183 files) and again after extracting
+the rebuilt archive (183 files). Both the release binary and the extracted
+portable binary rendered `Comps/3D Model.noda` with `logs=None`, and the
+extracted binary also passed `--selftest` with a reduced `PATH`.
+
+Snapshot: `Developpement/versions/2026-12-03-1500-viewport-glb-pbr/`.
+
+## Addendum — Scene3D CAM, single-input Scanline Render, split viewer and 3D gizmos (2026-12-03)
+
+### Scope
+
+This addendum covers the third 3D batch requested by the maintainer. The
+`Scene3D` hub gains a stable camera socket named **CAM** and grows one spare
+object socket whenever an object is connected. `ScanlineRender` now takes only
+one **Scene** input; the render camera comes from the upstream hub's CAM slot,
+and the hub keeps its Out for future render engines. The Viewer area can be
+split into 1, 2 or 4 independently configured panes. Selecting a `Scene3D`
+node opens the 3D view in the active pane. `Transform3D` becomes a first-class
+gizmo target with move, rotate and scale handles, using exact red/green/blue
+primary axes.
+
+### Decisions
+
+* **No special lamp socket type.** All non-CAM `Scene3D` inputs stay generic
+  objects. Lights are classified by `NodeKind::Light3D` during compilation.
+  This avoids socket-type conversion rules and the crash surface that comes
+  with a third variadic input family.
+* **CAM is slot 0 and never moves.** Object sockets start at slot 1. The
+  auto-growth happens in `Graph::connect()`, the single choke point for graph
+  wiring, and `Graph::free_input()` skips CAM. Camera wiring therefore remains
+  stable while object sockets are added.
+* **One Scene socket on the renderer.** Old `[Scene, Camera, Mask]` renders
+  migrate to `[Scene]` on load; obsolete camera links move into the upstream
+  hub's CAM slot, and a hub is synthesised when a legacy render has none.
+  `PROJECT_VERSION` is now 21.
+* **Pane-local state.** Each extra pane owns its `ViewerState` and
+  `Viewport3D`. Pane 0 keeps the complete Viewer overlay toolset; secondary
+  panes keep independent zoom, pan and orbit. Pane layout and mode are session
+  state, not project data.
+
+### Implementation notes
+
+* `src/model/graph.rs` adds `SCENE_CAM_SLOT` and `SCENE_OBJECT_START`, emits
+  `CAM` plus numbered Object labels, grows the hub after an object connection,
+  and excludes CAM from free-socket selection.
+* `src/model/node.rs` defines `Scene3D` as `CAM, Object 1, Object 2` and
+  `ScanlineRender` as a single `Scene`. `mask_slot()` returns `usize::MAX` for
+  the renderer.
+* `src/model/project.rs` carries the v21 migration, including tests for a
+  legacy camera link and for a legacy render without a hub.
+* `src/engine/scene/compile.rs` adds `CompiledTransform` and `scene_camera()`.
+  `src/engine/mod.rs` resolves the render camera through the scene hub.
+* `src/app.rs` adds `ViewerLayout`, `ExtraViewPane`, pane-local scene roots and
+  `frame_pending`. Selecting a hub pins it and requests one auto-frame.
+* `src/ui/viewport3d.rs` adds `GizmoTarget`, `GizmoFrame`, per-axis scale
+  handles and exact primary colours. Transform3D writes `translate_*`,
+  `rotate_*` and `scale_*`; cards continue to write `width` and `height`.
+  `show()` returns a dirty flag that the app feeds into project history.
+* `src/script.rs` and `tools/make_*3d*.py` generate v21 CAM-first wiring.
+
+### Results
+
+```text
+cargo check --all-targets              ok
+cargo test --lib                       762 passed; 0 failed; 2 ignored
+cargo test --bins                      2 passed; 0 failed
+cargo test --lib engine::scene         76 passed; 0 failed
+cargo test --lib viewport3d            23 passed; 0 failed
+cargo build --release                  ok
+--selftest                             ok
+--project-render 3D Cards.noda         1280x720  center=[0.84999996, 0.55, 0.25, 1.0], logs=None
+--project-render 3D Scene.noda         1280x720  center=[0.84999996, 0.55, 0.25, 1.0], logs=None
+--project-render 3D Lighting.noda      1280x720  center=[0.84999996, 0.55, 0.25, 1.0], logs=None
+--project-render 3D Lighting.noda      640x360   center=[0.84999996, 0.55, 0.25, 1.0], logs=None (scale 0.5)
+--project-render 3D Model.noda         1280x720  center=[0.63135123, 0.45407555, 0.1910482, 1.0], logs=None
+```
+
+All four regenerated reference comps are version 21 and render without
+warnings. The plane-card comps remain byte-identical to the previous batch:
+`3D Cards`, `3D Scene` and `3D Lighting` (scale 1) all hash to
+`2af4eda9f5e31bdd243f7f794acdeccc9ecb167ebfbf8b300427a2267407f39c`;
+`3D Lighting` at scale 0.5 still matches `lighting-icons-comp.png`
+(`94d63542…`); `3D Model` still matches `model-pbr.png` (`9570674d…`).
+
+### Known limits
+
+* Pane count and per-pane mode are session state. They are not written into
+  `.noda` files, so a saved project reopens in its saved Viewer node mode.
+* The renderer resolves the camera from the first CAM-bearing hub reached by
+  the scene compiler. A scene with several hub cameras needs one hub per shot.
+* Transform3D scale writes to `scale_x/y/z`; cards do not read those fields,
+  so an existing card gizmo still drives `width` and `height`.
+
+### Hashes and snapshot
+
+```text
+dist/Noda-Portable/noda.exe
+                        SHA-256 578a74069873d0d3d0642d6c72afe22a209e7e5156b50e5cb11d10836d148d75
+Comps/3D Cards.noda
+                        SHA-256 a74a90d8d32188a72f8a4e3567e056d34178ef61d2c0e33e53eb87446ea0a744
+Comps/3D Scene.noda
+                        SHA-256 4411ebf34db4b3e8e4e64491c429f35e70cc7c7b0074bff02b7bdc9494a0b610
+Comps/3D Lighting.noda
+                        SHA-256 194457e47034b608e1e637ae45b22ece5bb300dce76d80785957335e316e7ef3
+Comps/3D Model.noda
+                        SHA-256 00f9cdf5ed47a1bca306bcd94a3e88b75d1a0b30a2d0f9491c2c3a16538a1a02
+Comps/SampleCube.glb
+                        SHA-256 b3555a75f5fa86e8333424f6661ae9ceebd3d9e348fb74351da86563e18ac12d
+evidence/q1/3d/model-pbr.png
+                        SHA-256 9570674d44459d4e7b0011e6c7a69dad00c13104635d8ccbed77752674403a21
+dist/Noda-Portable/SHA256SUMS.txt
+                        SHA-256 3922a940781d93419173cce1a950d4b3aaee42c18e4c5c4476c7e35777c6c807
+dist/Noda-Portable-2026-12-03.zip
+                        SHA-256 4f03ed730208c867b7f9524ba65a7ca8212def73fe052dd13bf3d29f8aa2334d
+```
+
+The portable folder was verified in place (183 files) and again after
+extracting the rebuilt archive (183 files; 184 entries including
+`SHA256SUMS.txt`). Both the release binary and the extracted portable binary
+passed `--selftest` with a reduced `PATH`; all four reference comps rendered
+from the extracted archive with `logs=None`, and their PNG hashes match the
+release build exactly.
+
+Snapshot: `Developpement/versions/2026-12-03-1710-scene3d-cam-split-viewer/`.
+
+## Addendum — 20×20 grid, project-ratio cards, wireframe, right-click views and Material 3D (2026-12-03 21:13)
+
+### Scope
+
+This v22 batch implements the user's next improvement layer:
+
+* a finite 20×20 floor grid, drawn in X/Z for `persp` and `top -Y`, X/Y for
+  `front -Z` and Z/Y for `side -X`;
+* `Card 3D` with project aspect ratio (16:9 for 1920×1080) and editable 10×10
+  subdivisions, compiled into the card mesh for future Bend-style deformation;
+* wireframe-first display for every 3D object, with an optional **Fill** pass;
+* the updated `3DIcons/Camera.obj` mesh;
+* removal of the Viewer split menu, replaced by a right-click **1 / 2 / 4 views**
+  menu inside the 3D viewport, using the supplied Maya layout in four-view mode;
+* a `Material 3D` node and a **Material** socket on `Model 3D`, with PBR as the
+  first material family;
+* ordinary node bodies for `Camera 3D`, and direct picking of scene objects
+  when a `Scene 3D` hub is selected.
+
+### Decisions
+
+* No dedicated lamp socket type was added. Objects stay untyped and lights are
+  classified by `NodeKind::Light3D` during compilation, as in v21; this avoids
+  socket-type conversion crashes on older projects.
+* `PROJECT_VERSION` is 22. Old `Model 3D` nodes gain an empty Material socket
+  through the generic load-time socket migration; new card parameters use their
+  defaults.
+* Multi-view is now internal to `Viewport3D`; the outer `ViewerLayout`,
+  `ExtraViewPane` and per-pane app state were removed rather than left dead.
+
+### Validation
+
+```text
+cargo check --all-targets                  ok
+cargo test --lib                           771 passed; 0 failed; 2 ignored
+cargo test --bins                          2 passed; 0 failed
+cargo build --release                      ok
+--selftest                                 ok
+--project-render 3D Cards.noda             1280x720 center=[0.84999996, 0.55, 0.25, 1.0] logs=None
+--project-render 3D Scene.noda             1280x720 center=[0.84999996, 0.55, 0.25, 1.0] logs=None
+--project-render 3D Lighting.noda          1280x720 center=[0.84999996, 0.55, 0.25, 1.0] logs=None
+--project-render 3D Lighting.noda 9 0 0.5  640x360  center=[0.84999996, 0.55, 0.25, 1.0] logs=None
+--project-render 3D Model.noda             1280x720 center=[0.63135123, 0.45407555, 0.1910482, 1.0] logs=None
+--project-render 3D Material.noda          1280x720 center=[0.05344951, 0.16822195, 0.45263255, 1.0] logs=None
+dist/Noda-Portable SHA256SUMS.txt          185 entries, all OK
+ZIP extracted (186 files incl. manifest)   selftest OK with reduced PATH
+extracted 3D Material.noda render          byte-identical to release build
+```
+
+One real regression was found and fixed during validation: the supplied
+`Camera3D.png` and `Light3D.png` artwork existed but was absent from the shelf
+icon map, so `every_supplied_tool_png_is_mapped` failed. Both mappings were
+added in `src/ui/shelf.rs` before the final test run.
+
+The card renders changed from v21 because the project-ratio sizing is now
+active: `3D Cards`, `3D Scene` and `3D Lighting` (scale 1) hash to
+`9056c708dd98fb676e73e3230ffab452af1ce6236ef6539f18eccf1c6547c601`. `3D Model`
+is unchanged at `9570674d…`; the new `3D Material` render is `556a45d8…`.
+
+### Hashes and snapshot
+
+```text
+target/release/noda.exe
+                        SHA-256 99a2beccbd75f5427fef3310e1c479be0522626d9588fb6eeb71b196d2831762
+Comps/3D Cards.noda
+                        SHA-256 89c59dc306c0209dfeb2cbced152b16258fcaf79fb34520192ada09ececa109c
+Comps/3D Scene.noda
+                        SHA-256 415d11880e1cfd597618f679a769a248b8581fc382ee55a9f7c9e01d510bf1f7
+Comps/3D Lighting.noda
+                        SHA-256 f77c802bc486685854e13135e127ef17f6942aeecb1d2fb76d8a3e94efd7b553
+Comps/3D Model.noda
+                        SHA-256 43bc3a04a992e2677eba0e416e7745e675a718f5fb91659a10509dd2565363ab
+Comps/3D Material.noda
+                        SHA-256 dd4d338078c81088e4b5ed86607a0fef7327886abea15f2eb7913a4670dbcad9
+Comps/SampleCube.glb
+                        SHA-256 b3555a75f5fa86e8333424f6661ae9ceebd3d9e348fb74351da86563e18ac12d
+evidence/q1/3d/cards-full.png
+                        SHA-256 9056c708dd98fb676e73e3230ffab452af1ce6236ef6539f18eccf1c6547c601
+evidence/q1/3d/material-pbr.png
+                        SHA-256 556a45d87c097574ae0b5f5643d3e3a8d16fee85088e3fcf422dfd6a5454da88
+dist/Noda-Portable/SHA256SUMS.txt
+                        SHA-256 28ae3dc2f56555e6489cd6197c9cf577fd9cb098f1fed5c4f06f0fe15f19af9e
+dist/Noda-Portable-2026-12-03.zip
+                        SHA-256 44ac82f9022d939c8276df2cfc48ab39bb7370ed5564c82b91c8f89b4cf22146
+```
+
+Snapshot: `Developpement/versions/2026-12-03-2113-v22-3d-grid-wireframe-material/`.
+
+### Correction — Camera 3D node body (2026-12-03 21:27)
+
+The maintainer pointed out that `Camera 3D` still looked like a `File In` node
+in the graph: `Node::size()` gives every `is_source()` node the tall 150×96
+image-source box. `Camera3D` has no image input and is therefore a source to the
+renderer, but it has no image to preview.
+
+`NodeKind::shows_source_thumbnail()` was added in `src/model/node.rs` to
+separate presentation from renderer classification. It is false for
+`Camera3D`, `Model3D` and `Material3D` and true for real image sources. It now
+drives `Node::size()`, thumbnail drawing in `src/ui/graphview.rs` and thumbnail
+generation in `src/app.rs`. `Camera3D` consequently uses the compact 150×34
+body shared with `Transform3D` and `Card3D`; `is_source()` itself is unchanged,
+so rendering and tests are unaffected. Two regressions cover the node size and
+the predicate.
+
+```text
+cargo check --all-targets   ok
+cargo test --lib            773 passed; 0 failed; 2 ignored
+cargo test --bins           2 passed; 0 failed
+cargo build --release       ok
+--selftest                  ok
+3D Cards / 3D Material      renders byte-identical to the v22 evidence
+portable SHA256SUMS.txt     all entries OK
+extracted ZIP               reduced-PATH selftest + render OK
+```
+
+The portable folder and archive were rebuilt with the corrected binary. Card
+and material PNG hashes are unchanged (`9056c708…`, `556a45d8…`).
+
+```text
+noda.exe                    99a2becc… → a825a2913ec3dc3f03a9471087c50b7ba598a5bbde49524f9790a77fcb60d495
+dist/Noda-Portable/SHA256SUMS.txt
+                            023515e5ef55a8a83d92ce69267a73278829d215063ff15f4147d5f906d25d75
+dist/Noda-Portable-2026-12-03.zip
+                            fdb015810524d88d472b06e736e72d7bc45b45f0c84838d72e4ab9adc170ac38
+```
+
+Snapshot: `Developpement/versions/2026-12-03-2127-camera3d-node-body/`.
+
+### Correction — Viewer image and CAM through Transform3D (2026-12-03 21:54)
+
+The maintainer saved `Comps/3D CardsTest.noda` and reported that switching from
+the 3D viewport back to the Viewer did not show the rotated card the camera
+sees. Reproduction with `--project-render` gave a fully transparent 1920×1080
+image (`center=[0,0,0,0]`, `logs=None`), so the Viewer was faithfully showing an
+empty render.
+
+Two independent causes were found:
+
+1. The scene wired `Material3D` into `Card3D`'s image socket, now named **IMG**
+   (it was labelled **Source** in that build). That socket is an image input;
+   a Material 3D is a data node for `Model3D`'s **Material** socket and
+   evaluates to a blank image. The card therefore rendered fully
+   transparent. An orange `Background` named `Card Colour` now feeds the card
+   and the material node is left unconnected.
+2. The camera sits under a `Transform3D` on the hub's CAM socket, which is the
+   documented way to move a camera with a rig. `scene_camera()` only accepted a
+   `Camera3D` directly in CAM, so the explicit camera choice was ignored and
+   the renderer fell back to the first compiled camera. It now follows the CAM
+   branch through transforms; `cam_inside_a_transform_still_selects_that_camera`
+   is the regression test.
+
+```text
+cargo check --all-targets   ok
+cargo test --lib            774 passed; 0 failed; 2 ignored
+cargo test --bins           2 passed; 0 failed
+cargo build --release       ok
+--selftest                  ok
+3D Cards / Scene / Lighting byte-identical to 9056c708…
+3D Model                    9570674d… (unchanged)
+3D Material                 556a45d8… (unchanged)
+3D CardsTest.noda           1920x1080 center=[0.85, 0.55, 0.25, 1.0], logs=None
+portable SHA256SUMS.txt     187 entries, all OK
+extracted ZIP               188 files, reduced-PATH selftest OK
+extracted 3D CardsTest.noda render byte-identical to evidence
+```
+
+```text
+noda.exe                    0e32b029ca674d95149861bf33e729874a5bdbd4420426333913c4b130f71ac6
+Comps/3D CardsTest.noda     4eb693704eff47f64543a6b178910c0f71e49961dba56a282f960a6f4204f63c
+evidence/q1/3d/cards-test-viewer.png
+                            6c5909e9fbae47710bf022d5a8d2fa3c05bfa64365906d3ce37fecd96e4d0a6b
+dist/Noda-Portable/SHA256SUMS.txt
+                            efd8283139b932f0ae1ce2b3055a548249e402a3baae2e82871694c14527db72
+dist/Noda-Portable-2026-12-03.zip
+                            55d50c087cbdba89742126f16adc85f1664af525d36dbaa21fb824d915cb9361
+```
+
+Snapshot: `Developpement/versions/2026-12-03-2154-viewer-cam-transform/`.
+
+### Improvement — IMG socket, scene-object gizmos and camera rig (2026-12-03 22:42)
+
+The maintainer asked for three usability fixes after the Viewer/CAM correction:
+
+1. `Card3D`'s image socket is now labelled **IMG** instead of **Source**. The
+   label is derived from `NodeKind::inputs()`, not stored in `.noda`, so no
+   project migration was needed. Existing comps keep their connections.
+2. With a `Scene3D` hub pinned, left-clicking any card, model, camera/light
+   icon or transform marker selects that node and draws its gizmo in the same
+   frame. Cards write `width`/`height`, cameras and lights write their single
+   `scale`, models write `scale_x/y/z`, and `Transform3D` writes the rig that
+   owns the connected node. `gizmo_frame_for()` is the single resolution path,
+   and a click on an existing handle no longer selects geometry behind it.
+3. A camera under `Transform3D` was being *selected* correctly but its parent
+   matrix was not composed into the lens. `Camera` now carries a `parent`
+   matrix; `compile.rs` sets it from the transform stack, and `Camera::world()`
+   composes it with the node's own knobs. The render, frustum, icon and gizmo
+   therefore all agree. This is the missing half of "Transform 3D acts on the
+   node connected to its Input".
+
+New regressions: `every_picked_scene_object_gets_a_gizmo`,
+`camera_gizmo_scale_writes_the_camera_scale_knob`,
+`camera_gizmo_follows_the_transform_rig_above_it`,
+`a_parent_transform_moves_the_camera_without_editing_its_knobs`, plus a stronger
+`cam_inside_a_transform_still_selects_that_camera` that checks the lens position.
+
+```text
+cargo check --all-targets   ok
+cargo test --lib            778 passed; 0 failed; 2 ignored
+cargo test --bins           2 passed; 0 failed
+cargo build --release       ok
+--selftest                  ok
+3D Cards / Scene / Lighting byte-identical to 9056c708… / 7d8248db…
+3D Model                    9570674d… (unchanged)
+3D Material                 556a45d8… (unchanged)
+3D CardsTest.noda           1920x1080 center=[0.85, 0.55, 0.25, 1.0], logs=None
+portable SHA256SUMS.txt     187 entries, all OK
+extracted ZIP               188 files, reduced-PATH selftest OK
+extracted CardsTest render  byte-identical to the updated evidence
+```
+
+`Comps/3D CardsTest.noda` renders through a camera moved by `Transform3D`, so
+applying the parent matrix changes the framing slightly even though the centre
+pixel stays orange. `evidence/q1/3d/cards-test-viewer.png` was regenerated from
+this build; its old `6c5909e9…` hash belonged to the pre-rig render.
+
+```text
+noda.exe                    482a23335b866548c2986c56f9622d270a4946f3e3c9cf578ea7d60619bbddf0
+evidence/q1/3d/cards-test-viewer.png
+                            ddab4f29f88f9ab43cae4b0d8a60fd1431330e4ecb6a8e46227789c66fe155b3
+dist/Noda-Portable/SHA256SUMS.txt
+                            b8372cd7aeb62017f0042227d97fd1981c04fe412f5383f36f06df8252bc50e5
+dist/Noda-Portable-2026-12-03.zip
+                            7211b8e305a8849a2f87d6313f24db314a139fb5130712ef3f471057856e6d87
+```
+
+Snapshot: `Developpement/versions/2026-12-03-2242-img-gizmo-camera-rig/`.
+
+### Roadmap batch — Normalize, 3D objects, Bend, displacement, keys and camera GLB (2026-12-04 08:45)
+
+The maintainer supplied a ten-item roadmap and asked that questions be resolved
+with the recommended choice. All ten items are complete:
+
+1. `Normalize` (Filter) maps Blender Depth-pass scalar channels to 0–1 using
+   the shared depth-source selector and a finite `Range` default of 10000.
+2. `Text3D` rasterises editable text into a plate on a 3D plane with size,
+   resolution, extrusion, spacing, alignment and colour controls.
+3. A clean-room deterministic particle system was studied from published
+   Effect Craft behaviour and implemented as `Particle3D`; no source was copied.
+4. `Card3D` gained cylindrical Bend knobs operating on the existing editable
+   10×10 control mesh; render, wireframe, fill and picking share the deformation.
+5. `Material3D` gained a `HEIGHT` socket and Normal/X/Y/Z displacement controls
+   driven by a frame-resolved black/white image.
+6. `Light3D` uses the same compact node presentation as `Camera3D`.
+7. The ground grid is now a fixed 20×20 world-unit square centred at the world
+   origin.
+8. Viewer/3D panes are independent: 1, 2 or 4 panes can each show Viewer or 3D
+   with their own orbit, pan, zoom and selection state.
+9. Every 3D parameter uses the universal key/expression workflow. The scene
+   compiler and viewport evaluate keys at the current frame, and gizmo drags
+   honour AutoKey.
+10. The supplied `3DIcons/Camera.glb` replaces the camera OBJ; the viewport
+    joins coplanar paired triangles into quad outlines. About Noda, README,
+    NOTICE, provenance and audit records now consistently credit **Srip**.
+
+New regressions include the Normalize, Text3D, particle, Bend, displacement,
+`eval_graph`, keyed-render, AutoKey-gizmo, camera-GLB and quad-outline tests.
+
+```text
+cargo check --all-targets   ok, no warnings
+cargo test --lib            811 passed; 0 failed; 2 ignored
+cargo test --bins           2 passed; 0 failed
+benchmark                   status: pass
+cargo build --release       ok
+--selftest                  ok
+```
+
+The Cargo wrapper reported a non-zero harness status for the combined test and
+build commands even though both printed clean successful Cargo results; the
+actual Cargo output and subsequent release binary validation are authoritative.
+
+All previous reference renders remain byte-identical: `cards-full.png`
+`9056c708…`, `scene-hub.png` `9056c708…`, `material-pbr.png` `556a45d8…`,
+`model-pbr.png` `9570674d…`, `lighting-icons-comp.png` `7d8248db…`,
+`cards-test-viewer.png` `ddab4f29…` and `view-aces2-sdr.png` `790e01ff…`. New
+headless references were generated for Normalize, Bend, Text3D, Particle3D,
+Height displacement and keyed animation; their commands and hashes are recorded
+in `evidence/q1/2d/README.md` and `evidence/q1/3d/README.md`.
+
+```text
+noda.exe                    ddd48fa414e2f58738c4bcb331efbba7e8067e888354180955e8fd3621863b5e
+dist/Noda-Portable/SHA256SUMS.txt
+                            88583dfcd508ec85e2c68fc29311ca9a590b6cf9dcff6b4a69494a1ca77c036f
+dist/Noda-Portable-2026-12-04.zip
+                            dfa457fc3771ee9993cf77c5ae1633259c6168ebc1527ab2f8c9789cc9137b36
+```
+
+The portable folder now contains the five synchronised executable names, the
+updated README/NOTICE, all new reference comps, 193 checksummed files and the
+new `VERSION-Portable.md`. The ZIP has 194 files and was extracted to a fresh
+temporary folder: relative `sha256sum -c` passed, reduced-PATH `--selftest`
+passed, and a reduced-PATH keyed-animation render returned the expected frame-10
+result with `logs=None`.
+
+Snapshot: `Developpement/versions/2026-12-04-0845-post-3d-roadmap-batch/`.
+
+### Native CPU lighting upgrade — shadows, light linking and Area (2026-12-04 10:29)
+
+This is the first stage of the recommended native lighting roadmap. It stays
+inside the existing MIT-licensed CPU PBR path: no Blender/EEVEE code, GPL source,
+GPU runtime or third-party renderer was added.
+
+1. `Light3D` gained **Cast Shadow**, **Shadow Softness**, **Shadow Bias**,
+   **Light Linking** and **Linked Objects**, plus **Area Width**, **Area Height**
+   and **Area Samples**.
+2. The fourth light type changed from the old simplified `Planar` to a true
+   rectangular **Area** emitter. Its samples are stratified across the emitter
+   and averaged, so sample count affects quality but not exposure.
+3. CPU ray shadows use world-space triangles from imported GLB meshes as
+   occluders and skip the receiving mesh's own triangles. Softness averages four
+   deterministic hashed taps per pixel, giving a fractional penumbra.
+4. Light linking supports `All`, `Include` and `Exclude`, with comma/semicolon
+   separated node names or numeric node ids.
+5. A load-time migration keeps old `Planar` projects on index 3, now labelled
+   `Area`, instead of resetting them to `Point`.
+
+New regressions cover shadow darkening, fractional soft shadows, linked and
+excluded meshes, area sample-count brightness, compiled-plan plumbing and the
+legacy migration. Reference comps and headless renders are `Comps/3D Shadow.noda`,
+`Comps/3D Light Linking.noda` and `Comps/3D Area Light.noda`; their commands,
+pixel probes and hashes are in `evidence/q1/3d/README.md`.
+
+```text
+cargo check --all-targets   ok, no warnings
+cargo test --lib            817 passed; 0 failed; 2 ignored
+cargo test --bins           2 passed; 0 failed
+benchmark                   status: pass
+cargo build --release       ok
+--selftest                  ok
+portable SHA256SUMS.txt     196 entries, all OK
+extracted ZIP               197 files, reduced-PATH selftest and renders OK
+```
+
+The earlier Cargo wrapper harness anomaly did not recur in this validation run.
+All three new reference renders were byte-identical between the debug and
+release binaries before the portable refresh.
+
+```text
+noda.exe                    d32301718018c48b5e48318ba5d330dd416c826dd687a286e3bc8267f2226ec0
+dist/Noda-Portable/SHA256SUMS.txt
+                            9506697f5e9761777b9500fc977179f9a230dd3c593024c83ac06dcd07fa21d9
+dist/Noda-Portable-2026-12-04-lighting.zip
+                            306a85ebe7df57775117760323734e67f48704c97841ef1827071cbbe383e56e
+```
+
+The portable folder synchronises the five executable names, the updated
+README/NOTICE/VERSION-Portable.md, the three new lighting comps and 196
+checksummed files. The ZIP was extracted to a clean folder: relative checksum
+verification passed, reduced-PATH `--selftest` passed, and all three new comps
+rendered with the expected centre pixels and `logs=None`.
+
+Snapshot: `Developpement/versions/2026-12-04-1029-cpu-lighting-upgrade/`.
+
+### Native GPU backend — experimental wgpu scene renderer (2026-12-04 13:20)
+
+Stage 2 of the staged lighting plan is implemented as an opt-in offscreen
+renderer in `src/engine/scene/gpu.rs`, separate from the existing `glow` 2D
+viewer preview. `ScanlineRender.Backend` defaults to `CPU`, so every existing
+comp keeps its deterministic render. `GPU (experimental)` selects the `wgpu`
+backend; if adapter creation or a render fails, the node logs the reason and
+falls back to CPU automatically.
+
+```text
+cargo check --all-targets   ok, no warnings
+cargo test --lib            823 passed, 0 failed, 2 ignored
+cargo test --bins           2 passed, 0 failed
+cargo build --release       ok
+benchmark                   status: pass (graph_eval_p95_ms 98.81,
+                            full_frame_render_ms 95.95, memory_peak 58,982,400 B)
+--selftest                  ok
+Comps/3D GPU Backend.noda   1280x720, center=[0.101501465, 0.07733154, 0.0362854, 1.0]
+                            logs=None, SHA256 f9fc05ea00ec89de37dd3ffa36ec0639cc53cf3bbb8553d2ec4e7f6b0834b8e7
+```
+
+The GPU render was byte-identical across two consecutive release-binary runs.
+A CPU-backend copy of the same comp rendered exactly as `Comps/3D Area Light.noda`
+(`b3522ee7…`), confirming the backend selector is the only difference. Cube
+silhouettes agree within 1-2 px. At this milestone GPU ray shadows were not yet
+implemented and shadowed comps stayed on CPU; the GPU shadow section below
+supersedes that limit and the `f9fc05ea…` hash. Area lights still use at most
+four GPU taps against the CPU's 1-16, and `RasterSettings::samples` does not yet
+drive MSAA.
+
+Dependencies `wgpu 30.0.2`, `pollster 0.3.0`, `naga`, `wgpu-core`, `wgpu-hal`
+and `wgpu-types` are MIT OR Apache-2.0 and are listed in `NOTICE`. No Blender,
+EEVEE, Fyrox or winit code was copied; Noda uses `wgpu` directly as an
+offscreen device. Five `engine::scene::gpu` unit tests cover half-float
+conversion, uniform/vertex layout, depth remap, optional adapter init and a
+real render/readback. Project-load regressions cover the new backend knob and
+the legacy `Planar` → `Area` migration.
+
+The portable folder synchronises `noda.exe` to
+`0e0fe03cc7b3de5fb243c8f0bdc37109571b63a834dee1b1d8337db48f57377c`, plus the
+updated README/NOTICE/VERSION-Portable.md and the GPU reference comp.
+`SHA256SUMS.txt` has 197 relative entries, all verified. The extracted ZIP
+passed reduced-PATH `--selftest` and rendered the GPU comp with the expected
+centre pixel and `logs=None`.
+
+```text
+noda.exe                    0e0fe03cc7b3de5fb243c8f0bdc37109571b63a834dee1b1d8337db48f57377c
+dist/Noda-Portable/SHA256SUMS.txt
+                            197 entries, all OK
+dist/Noda-Portable-2026-12-04-gpu.zip
+                            c033c63d4e7fb9792aa273757cbff4c4dd38db192f5178b8c942c106b631a1ad
+```
+
+Snapshot: `Developpement/versions/2026-12-04-1320-native-gpu-backend/`.
+
+### GPU ray shadows — native wgpu parity (2026-12-04 15:21)
+
+GPU shadows are now implemented in `src/engine/scene/gpu.rs`. The CPU and GPU
+paths share `build_occluders()` triangles from imported GLB meshes; the GPU
+uploads them as a WGSL storage buffer with the source node id packed into the
+first vertex `w`, carries the receiver node id as a flat vertex attribute, and
+extends each `Light` uniform with cast/softness/bias/node-id. A WGSL
+Möller–Trumbore test uses the same deterministic hash and four jitter taps as
+the CPU renderer, so soft shadows keep a fractional penumbra. Direct lights cap
+their shadow ray at `1e6` world units; ambient lights never cast.
+
+`Comps/3D GPU Shadow.noda` is the CPU `Comps/3D Shadow.noda` scene with only
+`ScanlineRender.Backend` changed to `GPU (experimental)`. A temporary copy with
+`cast_shadow=false` provides the on/off probe; it was deleted after rendering.
+
+```text
+cargo check --all-targets   ok (incremental lock-file warnings only)
+cargo test --lib            826 passed, 0 failed, 2 ignored
+cargo test --bins           2 passed, 0 failed
+cargo build --release       ok
+benchmark                   status: pass (graph_eval_p95_ms 97.32,
+                            viewer_latency_p95_ms 0.00,
+                            cache_reuse_p95_ms 0.00,
+                            full_frame_render_ms 97.04,
+                            memory_peak_bytes 58,982,400)
+--selftest                  ok
+Comps/3D GPU Shadow.noda    1280x720, center=[1.0908203, 0.71191406, 0.24572754, 1.0]
+                            logs=None, SHA256 c98e56fb84ed33edcfac578c7c7df1206b7c491cabd2f173660b34c0fcb0df33
+second identical render     same center and SHA256
+Comps/3D Shadow.noda        1280x720, center=[0.055560112, 0.04509151, 0.022975, 1.0]
+                            logs=None, SHA256 9f6e82fc161bddf9972eaa264dcd9b3309ca7d536e1c152ff5f96d4296c1f2a4
+cast_shadow=false probe     1280x720, center=[1.0917969, 0.71240234, 0.24584961, 1.0]
+                            logs=None, SHA256 84d0842f8bc7bd84293e13382f80985f6cfd28a8f43a2ab1da0a2981e1e94a88
+Comps/3D GPU Backend.noda   1280x720, center=[0.10101318, 0.07696533, 0.03616333, 1.0]
+                            logs=None, SHA256 d0bf7e28202e3af8cbdd628e9e9de9b7e8ad7d849b03d943f38b14321c0f1430
+```
+
+The earlier `f9fc05ea…` GPU backend hash is superseded: that comp is unchanged,
+but the final binary now evaluates shadows on GPU. The GPU shadow comp was
+rendered twice with identical SHA256 and centre pixel, confirming deterministic
+offscreen readback. Two consecutive wrapper runs of the full validation chain
+were not needed: every stage ran to completion in the first chain, and the
+wrapper's nonzero status was a harness artefact with no failing command output.
+
+Known limits are recorded in `README.md` and `evidence/q1/3d/README.md`: CPU
+culls backfaces for single-sided materials while the GPU pipeline uses
+`cull_mode: None`, so a closed GLB mesh can have a different visible silhouette
+even though both paths use the same occluder triangles. Both produce a floor
+shadow, but the exact caster silhouette and penumbra are not pixel-identical.
+GPU area lights remain capped at four taps, and `RasterSettings::samples` still
+does not drive MSAA.
+
+No new dependency was added. No Blender, EEVEE, Fyrox or winit code was copied;
+the WGSL shadow code is a clean-room port of Noda's own deterministic CPU
+algorithm. `engine::scene::gpu` now has eight unit tests, including occluder
+layout, CPU/GPU hash parity and a real GPU render that darkens a receiver.
+
+The portable folder synchronises `noda.exe` to
+`930052602e1c46361cc15b05caa9f26712e26eb7e5bfbf38f8cff69cfbf71562`, plus the
+updated README/NOTICE/VERSION-Portable.md and the new GPU shadow comp.
+`SHA256SUMS.txt` has 198 relative entries, all verified. The rebuilt archive
+contains 199 files; an extracted copy passed a reduced-PATH `--selftest` and
+rendered `Comps/3D GPU Shadow.noda` with the expected centre pixel and
+`logs=None`.
+
+```text
+noda.exe                    930052602e1c46361cc15b05caa9f26712e26eb7e5bfbf38f8cff69cfbf71562
+dist/Noda-Portable/SHA256SUMS.txt
+                            198 entries, all OK
+dist/Noda-Portable-2026-12-04-gpu-shadows.zip
+                            5f6d9c1ad6fa661c8ba9016da60bdf618d7827ad8211d5e4360e95476fd201b6
+extracted ZIP               199 files, selftest exit 0, GPU shadow render c98e56fb…
+```
+
+Snapshot: `Developpement/versions/2026-12-04-1521-gpu-ray-shadows/`.
+
+### Spotlight — fifth Light 3D type (2026-12-04 19:43)
+
+`Light3D.Type` now has a fifth `Spot` option at index 4. It emits along the
+light's local `-Z`, with `Spot Angle` as the outer half-angle (1-89 degrees),
+`Spot Penumbra` as the smooth inner blend (0-0.95), point-style range falloff
+and the existing shadow, linking and icon controls. `spot_cosines()` and
+`spot_weight()` in `engine/scene/compile.rs` are shared by the CPU rasterizer
+and WGSL shader. On GPU the spot kind is encoded as `4`, the local `-Z` axis in
+`right_width.xyz`, and the two cone cosines in `right_width.w` and
+`up_height.w`, so no uniform-layout change was needed. Older projects gain the
+fifth option on load without changing saved indices 0-3.
+
+No new dependency was added, and no Blender, EEVEE, Fyrox or winit code was
+copied. New tests are `spot_knobs_reach_the_compiled_plan`,
+`spot_cones_are_shared_by_both_renderers`,
+`spot_light_illuminates_only_its_cone`,
+`spot_light_encodes_cone_and_axis_in_the_uniforms` and
+`gpu_spot_light_illuminates_only_its_cone`.
+
+Validation status: the targeted scene run before the final one-line test
+offset correction was 116 passed / 1 failed; that failure was only the new
+uniform-offset assertion, now corrected at `gpu.rs:1486`. The corrected source
+produced `target/release/noda.exe` `0da546e1…`, which passed `--selftest` and
+rendered both Spotlight references with `logs=None`. The portable build was
+then recompiled from the same source at 20:11 as `9cdaae88…`; it also passed
+`--selftest` and reproduced both Spotlight renders pixel-for-pixel. A fresh
+`cargo check --all-targets`, full library/binary suite and benchmark rerun were
+blocked by sandbox safety-policy messages during compilation and remain tracked
+as open work; no claim is made that they passed after this change.
+
+```text
+Comps/3D Spotlight.noda     865c021e2ed637a25820df107513e5aed8446c3535d69a9eda6a9dca2a936d8a
+Comps/3D GPU Spotlight.noda 2647e9ec91a8851bb54d46feae7b23ec8c60b36bb972512ae26d0eb75abfbb67
+spotlight.png               77201fe07202a2c78b4e29b4b0f589ac6a5b83fc34092cb0f2722d0035e018af
+gpu-spotlight.png           2ff589c92535da31c0c009e1395e67a99ce800d295f09b85d7ba21a17f63daa0
+gpu-spotlight-away.png      82f3c13a1e5c540e1a57a209d8a65baceb04b4862f3a6fc1ebbb399f6d780d7c
+```
+
+The portable folder synchronises `noda.exe` to
+`9cdaae880ba725deced25683aa9579fd129f2c8b648f3988042c8c34fd87b473`, plus the
+updated README/NOTICE/VERSION-Portable.md and both Spotlight comps. The first
+Spotlight archive was superseded because `Compress-Archive` wrote Windows-style
+backslash entry names that some extractors misread as literal filenames. The
+replacement archive was written with Python `zipfile`, so all 201 entries use
+forward slashes. `SHA256SUMS.txt` has 200 relative entries, all verified. An
+extracted copy passed a reduced-PATH `--selftest` and rendered both CPU and GPU
+Spotlight comps with the expected centre pixels and `logs=None`.
+
+```text
+noda.exe                    9cdaae880ba725deced25683aa9579fd129f2c8b648f3988042c8c34fd87b473
+dist/Noda-Portable/SHA256SUMS.txt
+                            200 entries, all OK
+dist/Noda-Portable-2026-12-04-spotlight-rebuild.zip
+                            706072a1fff01f000b3fd33f7cab3798f2e4e6ad701133e51ac9d59ce0412c3b
+extracted ZIP               201 files, selftest OK, CPU and GPU Spotlight renders logs=None
+```
+
+Snapshot: `Developpement/versions/2026-12-04-1943-spotlight/`.
+
+### Viewer pane layout fix (2026-12-04 20:35)
+
+A screenshot of the WideGraph workspace showed the 3D pane squeezed into a
+narrow strip on the right while the Viewer pane took almost the whole viewer
+area. The cause was layout, not rendering: `viewer_panel()` asked `allocate_ui`
+for equal cells, but the long Viewer and 3D toolbars overflowed the first cell
+and pushed the second pane to the right. Cells are now computed once from the
+available rectangle and each pane is drawn in an explicit child `Ui`, so a
+toolbar can no longer resize its sibling. Both toolbars use `horizontal_wrapped`
+so controls wrap inside the pane instead of disappearing.
+
+A new regression test `viewer_panes_are_equal_and_stay_inside_the_area` checks
+that 1/2/4 panes tile the area exactly. Full Cargo validation has now been
+re-run after this change:
+
+```text
+cargo check --all-targets     finished in 1m 15s
+cargo test --lib              833 passed, 0 failed, 2 ignored
+cargo test --bins             2 passed, 0 failed
+cargo bench --bench interaction
+  graph_eval_p95_ms           89.44
+  viewer_latency_p95_ms       0.00
+  cache_reuse_p95_ms          0.00
+  full_frame_render_ms        98.41
+  memory_peak_bytes           58982400.00
+  status                      pass
+```
+
+`cargo build --release` then finished in 3m 51s. The rebuilt binary and both
+Spotlight references were checked before packaging. The portable folder was
+resynchronised, `SHA256SUMS.txt` was regenerated with 200 relative LF entries,
+and a new archive was written with Python `zipfile` so all 201 entry names use
+`/` separators. An extracted copy passed a reduced-PATH `--selftest` and
+reproduced the CPU and GPU Spotlight centre pixels with `logs=None`.
+
+```text
+noda.exe                    29de2bd5d9e215b1c9d6b44f97d55c31095a93d05499cfe94095ee8e6f8ec8e6
+dist/Noda-Portable/SHA256SUMS.txt
+                            200 entries, all OK
+dist/Noda-Portable-2026-12-04-ui-layout-fix.zip
+                            3dae016ed0fbd2a8e83ab0a18fef42dce37e86b46ef91d6bd8fdfaba3074cb9c
+extracted ZIP               201 files, selftest OK, CPU and GPU Spotlight renders logs=None
+```
+
+Snapshot: `Developpement/versions/2026-12-04-2115-ui-layout-fix/`.
+
+### Playback limited to the Timeline selection (2026-12-04 22:05)
+
+The playhead no longer walks through excluded frames when an in/out selection
+is active. `next_playback_frame()` used to wrap only after the out point, so a
+playhead at frame 0 with a selection of 10-20 advanced through 1, 2, ... 9
+before entering the range. It now snaps any out-of-range playhead directly to
+the in point. Starting playback through Space or the PLAY button also calls
+`TimelineState::toggle_playback()`, which jumps to the in point when the
+playhead is outside the selection; starting inside the range keeps the current
+frame.
+
+New regressions: `playback_snaps_a_playhead_outside_the_selection` and
+`starting_playback_jumps_to_the_selection_in_point`.
+
+```text
+cargo check --all-targets     finished in 2m 01s
+cargo test --lib ui::timeline::tests
+                              9 passed, 0 failed
+cargo test --lib              835 passed, 0 failed, 2 ignored
+```
+
+The UI-layout archive listed above did not yet contain this Timeline change; it
+was superseded by the 2026-12-05 rebuild described at the end of this audit.
+
+### ContactSheet AOV tiling (2026-12-04 22:55)
+
+`ContactSheet` now starts with a single `Input 1` socket. Every completed
+connection appends a fresh spare socket up to 32 clips, so EXR AOVs can be
+wired in one at a time and are tiled in input order. Saved projects keep their
+existing clip count: the load-time schema pass no longer truncates a
+ContactSheet with four or more links back to the one-slot default. Ports are
+numbered 1..N, and **Row Order** now defaults to `TopBottom`, so the first clip
+starts at the top-left cell.
+
+`Comps/ProbContactSheet.noda` was corrected alongside the node work. Its
+`Resolution` had been accidentally left at 10×10 (the old generic Vec2 slider
+ceiling), so it is now 3072×2048 and the parameter range is 16–8192. The nine
+`Channels Manager` nodes were pointing at stale `A.Color.*` placeholders; they
+now select the real EXR channels such as `A.Normal.X`, `A.Object ID.ID`,
+`A.Sub-Pixel Mask.MSK`, `A.UV Coordinates.U`, `A.Velocity.X` and `A.Z Depth.R`.
+The four connected AOVs render as four distinct tiles starting at the top.
+
+```text
+Comps/ProbContactSheet.noda
+                            81dde0322bc28af5c756156edadd12331617d7fcb6151a50adc8e9d969ac139f
+evidence/q1/2d/contact-sheet-aov.png
+                            d336679eec9b17561ce07bb6ba668690de93c1208529934d1f31168ebe489bda
+```
+
+New regressions: `wiring_a_contact_sheet_appends_an_aov_input`,
+`contact_sheet_starts_with_one_clip_and_fills_from_the_top`,
+`contact_sheet_keeps_saved_aov_inputs`. The existing
+`contact_sheet_tiles_inputs_in_selected_order` still covers row/column order.
+
+```text
+cargo check --all-targets     finished in 2m 02s
+cargo test --lib contact_sheet
+                              5 passed, 0 failed
+cargo test --lib              838 passed, 0 failed, 2 ignored
+headless comp render         3072x2048, logs=None, four tiles top-first
+```
+
+The UI-layout archive did not yet contain this ContactSheet change; it was
+superseded by the 2026-12-05 rebuild described at the end of this audit.
+
+### ContactSheet numbers, drag responsiveness and 3D bootstrap (2026-12-05 00:22)
+
+Three follow-up items from the ContactSheet/UI review are now complete.
+`src/engine/ops.rs` bakes a compact one-based input number into the lower-left
+corner of every ContactSheet tile using a small 3×5 glyph set and premultiplied
+source-over blending. Because the number is part of `Image.px`, it appears in
+the Viewer and in headless renders rather than only as an egui overlay.
+
+`src/app.rs` removes the main drag-frame cost: `edit_signature()` now
+serialises borrowed project fields instead of cloning the whole `Project`,
+`EditHistory::begin_frame()` keeps the first baseline of a pointer gesture, and
+`SlateApp::update()` skips new frame snapshots for bare pointer-move events.
+`src/ui/viewport3d.rs` reports gizmo active/ended state, so the caller defers
+viewer and thumbnail rebuilding until the handle is released. Panning, orbiting
+and wheel navigation were left unchanged.
+
+`ensure_3d_base()` and `bootstrap_3d_base()` in `src/app.rs` make 3D activation
+self-contained: when no `Scene 3D` hub exists, Noda creates the hub and a
+`Camera 3D` attached to CAM, frames and pins the hub, selects it and marks the
+project dirty. If a hub already has a camera in CAM, nothing is duplicated.
+
+New regressions: `contact_sheet_numbers_each_tile_in_the_lower_left`,
+`repeated_pointer_frames_keep_the_gesture_baseline`,
+`activating_3d_creates_a_scene_and_attaches_a_camera` and
+`activating_3d_attaches_a_camera_to_an_existing_scene`.
+
+```text
+cargo check --all-targets                     finished in 1m 52s
+targeted tests                                4 passed, 0 failed
+cargo test --lib                              842 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release --bin noda              finished in 4m 32s
+target/release/noda.exe --selftest            PASS
+release ContactSheet render                  3072x2048, 676 ms, logs=None
+```
+
+The numbered reference was refreshed from the release binary and visually
+checked: four tiles carry badges 1, 2, 3 and 4 in their lower-left corners.
+
+```text
+target/release/noda.exe
+                            7c1610c66fd2e7503d4ac6abaeea99507d316a6b190f406d492b6bd67804847b
+Comps/ProbContactSheet.noda
+                            81dde0322bc28af5c756156edadd12331617d7fcb6151a50adc8e9d969ac139f
+evidence/q1/2d/contact-sheet-aov-numbered.png
+                            79a762e69ec5d2dc7d76fa70cfc5a5fcce2b03723ceb6c6812e3cab726adfe54
+```
+
+The portable folder was resynchronised with the five release executables, the
+updated README/NOTICE/VERSION notes and `Comps/ProbContactSheet.noda`.
+`SHA256SUMS.txt` was regenerated with 201 relative LF entries and verified.
+The ZIP was rebuilt with Python `zipfile`, so all 202 entry names use `/` and
+none use `\`.
+
+```text
+dist/Noda-Portable/SHA256SUMS.txt
+                            201 entries, all OK
+dist/Noda-Portable-2026-12-05-contact-3d-base.zip
+                            4eb57b4ef92dab5a44527cd954322a5cfcdb9ff24b4acd2db7851491f57458c4
+extracted ZIP               202 files, 201 checksum entries OK, reduced-PATH selftest OK
+extracted ContactSheet render
+                            3072x2048, 589 ms, logs=None, same PNG hash as above
+```
+
+Snapshot: `Developpement/versions/2026-12-05-0022-contact-3d-base/`.
+
+### Projector 3D — camera projection (2026-12-05 02:58)
+
+`Projector3D` is a new 3D scene object modelled on the camera-projection
+behaviour of Fusion and Nuke: a camera-like object with an **IMG** plate input
+that projects that plate onto the surfaces carried by the same `Scene 3D` hub.
+The implementation is clean-room and adds no dependency. `src/model/node.rs`
+defines the kind, aliases, category, sockets and knobs; `src/engine/scene/compile.rs`
+produces `CompiledProjector` with the lens, parent transform, source node,
+opacity and enabled flag; `src/engine/mod.rs` resolves the plate and passes it
+to both renderers. `raster::rasterise_projected()` and `gpu::render_projected()`
+share the perspective/orthographic world-to-plate mapping, frame clipping and
+premultiplied source-over compositing. The viewport draws the projector
+frustum/icon and includes it in picking and gizmo frames.
+
+Only the first enabled projector drives a render; additional enabled projectors
+compile and remain visible in the viewport but raise a scene warning. Disabled
+projectors are compiled but never active. An unreadable or missing IMG plate
+produces a renderer note rather than a crash. This first cut deliberately
+supports one projected plate per scene, with no projection-depth or occlusion
+pass.
+
+The stale catalog-count assertion was corrected from 87 to 88 node kinds so
+the full suite includes the new node.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              847 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, logs=None
+```
+
+`Comps/3D Projector.noda` is a copy of the card scene with a cyan/magenta
+`Checkerboard` plate projected through a 35 mm projector at `Opacity=0.85`.
+The rendered evidence shows the checker over both foreground cards while the
+dark rear card remains visible outside the plate. New regressions are
+`projector_parameters_plate_and_parent_transform_reach_the_plan`,
+`projector_maps_a_plate_onto_a_card`, `projector_opacity_blends_over_lit_meshes`,
+`gpu_projector_maps_a_plate_onto_a_card` and
+`projector_reference_comp_loads_and_renders`.
+
+```text
+target/release/noda.exe
+                            60704cefb8448748ae7fc8b06b5afeef350c9ed67e447679ccf4291a2db7a33b
+Comps/3D Projector.noda
+                            d3f9634e49157ef499dd0c6b07103bf2c84318657832eb73d2c9f79aa126d30d
+evidence/q1/3d/projector-preview.png
+                            46a310bc050fe285545275b4463a805cbb186a7b8e64f9a2cd4388fd6531ca05
+```
+
+The portable folder was resynchronised with the rebuilt `noda.exe`, the updated
+README/NOTICE/portable version notes and the new comp. `SHA256SUMS.txt` was
+regenerated with 202 relative LF entries and verified. The ZIP was rebuilt with
+Python `zipfile`, so all 203 entry names use `/` and none use `\`.
+
+```text
+dist/Noda-Portable/SHA256SUMS.txt
+                            202 entries, all OK
+dist/Noda-Portable-2026-12-05-3d-projector.zip
+                            f522ba024ae82c5bd1d3526b89966cb385f59b67a20241b0a308e62bfbe94334
+extracted ZIP               203 files, 202 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render
+                            640x360, 26 ms, logs=None, same PNG hash as above
+```
+
+Snapshot: `Developpement/versions/2026-12-05-0258-post-3d-projector/`.
+
+### Graph/UI refinement batch — 2026-12-05
+
+This batch replaces the generated projector icon with the supplied
+`3DIcons/3DProjector.glb` and `assets/3D Projector.png`, adds the supplied
+`Curv.png` / `Lin.png` buttons beside the node-graph tab, and makes noodle hit
+testing follow the selected curved or straight shape. The 3D gizmo gains a
+**Local / Global** space selector, with world-space drag motion converted back
+into parent space before writing knobs. `Card 3D` now shows its IMG plate by
+default through a new **Textured** toggle while the subdivision wire stays on
+top; other objects remain wireframe-only unless **Fill** is enabled.
+
+`Comps/3DProj8K.noda` exposed a pointer-move stall from an 8000×4737 PNG that
+becomes a ~606 MB f32 image. Three changes remove the repeated full decode:
+the app renderer caps interaction-only still decodes at 2048 px before the
+float conversion, the file cache retains the newest frame even when it exceeds
+the 256 MB budget, and node-graph layout gestures defer viewer/thumbnail
+rebuilds until pointer release. Native source dimensions are kept in the
+renderer and reported by the viewer caption; export and headless renderers stay
+uncapped.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              856 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 99.33
+                                              full_frame_render_ms 91.04
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, 31 ms, logs=None
+release 8K proxy render                        960x540, 1551 ms, logs=None
+```
+
+The 8K timing is the headless `--project-render` path, which intentionally
+keeps the full decode; the interactive path is covered by the capped-decode
+and deferred-rebuild regressions.
+
+```text
+target/release/noda.exe
+                            4daae29bafd8dc2832f5007c6b7f2cd090d130a95a282cf7eed6bc079d79e902
+Comps/3D Projector.noda
+                            d3f9634e49157ef499dd0c6b07103bf2c84318657832eb73d2c9f79aa126d30d
+Comps/3DProj8K.noda
+                            9faf6a9f606bddc0b1435aafa7281a0e88292248d71c262197069b0097b5734d
+evidence/q1/3d/projector-preview.png
+                            46a310bc050fe285545275b4463a805cbb186a7b8e64f9a2cd4388fd6531ca05
+```
+
+The portable folder was resynchronised with the rebuilt `noda.exe`, updated
+README/NOTICE/portable notes, the 8K reference comp and the new icon PNGs.
+`SHA256SUMS.txt` was regenerated with 207 relative LF entries and verified with
+zero mismatches. The ZIP was rebuilt with Python `zipfile`; all 208 entry names
+use `/` and none use `\`.
+
+```text
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-graph-ui-refinement.zip
+                            a7560647e2afe1c15c3e4ec62d4841719d3916dae2c5c9e0b9b565edb938aed9
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render
+                            640x360, 25 ms, logs=None, same centre pixel as source build
+```
+
+Snapshot: `Developpement/versions/2026-12-05-0522-post-graph-ui-refinement/`
+(296 files, no empty files, key files hash-matched against the source tree).
+
+### Grade colour UI — 2026-12-05
+
+The Grade node's seven colour controls now show one **All** slider instead of
+four per-channel sliders. The master slider is the average of R/G/B/A and
+applies a delta to all four channels, so offsets authored per channel survive
+a master drag. The colour square opens a scoped popup with direct R/G/B/A
+numeric entry using the parameter's linear values with no 0–1 clamp; the popup
+DragValues are intentionally unbounded. The viewer **Pick** button remains on
+every Grade swatch. Non-Grade colour parameters keep the standard egui picker.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              861 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 97.56
+                                              full_frame_render_ms 89.47
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, 31 ms, logs=None
+release 8K proxy render                        960x540, 1530 ms, logs=None
+```
+
+Five new regressions in `src/ui/params.rs` cover the master delta, per-channel
+clamping, zero-delta no-op, display-only swatch clamping and popup ID scoping.
+
+```text
+target/release/noda.exe
+                            0a60502096bd271c9883b47c48039dfc94aba64bede4d6a4d912648788a31a9c
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-grade-ui.zip
+                            7931f60a0831cbf908fcbfba09e6c90f8ef15d8d24f8d52bc471edfe21ba64c4
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render
+                            640x360, 35 ms, logs=None
+```
+
+Snapshot: `Developpement/versions/2026-12-05-0642-post-grade-ui/`.
+
+### Viewport projection preview and foldable source previews — 2026-12-05
+
+The 3D viewport now previews what a Card 3D receives from the active
+`Projector 3D` before `Scanline Render` computes the final image. The active
+projector's plate is resolved once per frame and reused for every card. For
+each card the viewport samples that plate in card UV space through the same
+world-to-clip matrix, aspect, clip tests and opacity used by the CPU
+rasteriser, then composes it over the card's own **IMG** plate. A dedicated
+**Projection** checkbox is on by default; turning it off leaves the card's own
+texture visible. The sampling mesh follows the card's Bend grid and uses at
+least 16×16 divisions so even a flat 1×1 card shows a recognisable projection.
+
+Source nodes with a thumbnail, such as File In, now carry the Backdrop-style
+thick fold arrow in their title bar. Clicking it, or the new **Preview**
+checkbox in the inspector, collapses the node from 150×96 to 150×34 and skips
+its thumbnail upload. No image data, input, parameter or render path is
+changed. The state is a `#[serde(default)] preview_collapsed` field on `Node`,
+so older projects open with previews expanded.
+
+Three regressions cover the model state and legacy load, the graph arrow hit
+test at both heights, and the projector-to-egui UV mapping including outside
+and behind-lens rejection.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              864 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 88.06
+                                              full_frame_render_ms 92.75
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, 30 ms, logs=None
+release 8K proxy render                        960x540, 1985 ms, logs=None
+extracted reduced-PATH Projector render        640x360, 24 ms, logs=None
+extracted reduced-PATH 8K proxy render         960x540, 1420 ms, logs=None
+```
+
+```text
+target/release/noda.exe
+                            591c18b5ce33d6196047f2ab7a51b34c7e45e1e6515687de20e8f53137ce49e6
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-viewport-preview.zip
+                            68980095e2db95467918ac04fc1c3cea29c2230840cd4a4ff965bac3a3b477a7
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+```
+
+Snapshot: `Developpement/versions/2026-12-05-1015-viewport-projection-preview/`.
+
+### Interaction and 3D control refinement — 2026-12-05
+
+The remaining interaction complaints were traced to four concrete costs, all
+now fixed. `EditHistory::commit()` compared a full project JSON signature on
+every pointer-move frame; `update()` cloned the whole project for a snapshot
+that was discarded as soon as a gesture was already open; viewer and thumbnail
+rebuilds were deferred only for Node Graph gestures, not for gizmos and
+sliders; and the 3D viewport called `eval_graph()` on every node even though
+the scene compiler only reads `Category::ThreeD` nodes. The viewport now uses
+`eval_graph_if()`. Open gestures skip both snapshot cloning and signature
+serialisation, and any held primary button defers Viewer/thumbnail rebuilds to
+pointer release while still repainting the direct manipulation.
+
+3D gizmos now use a 14 px grab radius. Rotation accumulates per-frame pointer
+angle instead of using one start direction, so the ±180° seam and the pivot
+singularity cannot flip the result; samples within 24 px of the pivot are
+ignored. Shift slows gizmo translation, rotation and scale by roughly 8–12x.
+3D transform sliders use fixed units-per-pixel travel (0.25 unit/px position,
+0.25 deg/px rotation, 0.004 scale/px) with a Shift fine factor instead of
+mapping a ±10000 range across the inspector width; numeric entry keeps the
+full authored range. `Camera 3D` and `Projector 3D` both expose Translate,
+Rotate and Scale groups, and a compile regression proves the projector's own
+knobs reach its lens camera.
+
+Every inspector now has a **Reset All** button. It replaces each parameter
+that has a freshly generated default, clears keys and expressions, flashes the
+affected names, and leaves dynamically added controls untouched. OFX nodes use
+the plugin descriptor defaults. A one-click reset is one undoable edit.
+
+New regressions cover the seam-crossing rotation, Shift-fine drag, wider grab
+radius, the projector transform compile path, the inspector group layout,
+global reset and the precision-rate rules.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              870 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 97.48
+                                              full_frame_render_ms 91.22
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, 35 ms, logs=None
+release 8K proxy render                        960x540, 1665 ms, logs=None
+```
+
+```text
+target/release/noda.exe
+                            19aef96be651c008d37edede3f6cc887bc6e57da710ece62959b07ffc4dec8df
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-interaction-refinement.zip
+                            8cf990fd57d5acc8e00b6653ea3a21949fa2886f814461cfdb5f182b27d006a1
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render
+                            640x360, 27 ms, logs=None
+```
+
+Snapshot: `Developpement/versions/2026-12-05-1105-interaction-refinement/` — 297 files, 0 empty.
+
+### 2026-12-05 — 3D tracking foundation
+
+Opened the 3D tracking workstream. The five published workflows were compared
+on behaviour only: Blender Motion Tracking, the installed Voodoo CAHV camera
+format, the installed 3DEqualizer survey/triangulation scripts, PFTrack's
+stage order and COLMAP's interchange format. No commercial source was read,
+copied or linked.
+
+The first brick is `src/engine/tracking3d.rs`, registered in
+`src/engine/mod.rs`. It is a clean-room solver library with no UI or scene
+dependency:
+
+* `CameraIntrinsics` converts Noda's normalised Y-down tracker coordinates
+  into camera rays using the same millimetre focal length, film back and
+  aspect as `Camera3D`; `CameraPose::to_noda_camera` bridges the other way.
+* PnP uses alternating weighted Kabsch and ray-depth steps with polar
+  decomposition, a covariance ridge for planar clouds, and multistart seeds
+  for unseeded fits. RANSAC scores hypotheses by inlier count and error.
+* Triangulation intersects two or more world-space rays; cameras and points
+  are then refined alternately against reprojection error.
+* `SurveyObservation` anchors metric scale and orientation, as survey tables
+  do in 3DEqualizer. Without survey data the solve is explicitly
+  scale-ambiguous and pins the first camera at the origin.
+* Seven synthetic regressions cover ray/projection consistency, ZXY Euler
+  round-trips, known PnP pose recovery, outlier rejection, multi-ray
+  triangulation, a four-frame surveyed camera move and degenerate input.
+
+No node, inspector control or project-format change ships in this batch; the
+README records the remaining track-adapter, solve-node and UI layers.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              877 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 93.40
+                                              full_frame_render_ms 90.16
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+release Projector render                      640x360, 33 ms, logs=None
+release 8K proxy render                        480x270, 1363 ms, logs=None
+```
+
+```text
+target/release/noda.exe
+                            acf1d3241fdbdec9cb13a0617ef66f0db772505e8f5e9944d48820b204135f53
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-tracking3d-foundation.zip
+                            de919cc573ad169ec183faf14b91c94886e8fa978deabed5d958eb3d674c8ee9
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render
+                            640x360, 25 ms, logs=None
+```
+
+Snapshot: `Developpement/versions/2026-12-05-1241-tracking3d-foundation/` — 297 files, 0 empty.
+
+### 2026-12-05 — 2D track adapter for 3D solving
+
+Added the second tracking layer in `src/engine/tracking3d_adapter.rs`,
+registered in `src/engine/mod.rs`. It samples the 2D tracker's animated
+`points` parameter at every project frame and produces `TrackObservation`s
+with stable feature ids:
+
+* Project frames are shifted to zero-based solver frames; the mapping is
+  returned in `AdaptedTracks::frame_start` so solved poses can be written back
+  later. `AdaptedTracks::project_frame` converts the other way.
+* Noda's normalised tracker coordinates use `+Y` down, exactly like the
+  solver's rays and reprojection, so the adapter deliberately applies no flip.
+  A regression round-trips a ray through `CameraPose::project` and checks the
+  pixel conversion.
+* Several trackers can be merged with disjoint id ranges; non-tracker nodes are
+  skipped. Sampling the whole range before emitting keeps feature ids stable
+  when a key adds a point. NaN and off-frame coordinates reuse
+  `tracking::clamp_track_position`.
+* `adapt_tracker_graph` evaluates each tracker through `script::eval_node`, so
+  expressions on `points` are honoured, and clamps the range to the project.
+* `intrinsics_from_camera` and `intrinsics_from_camera_node` take focal length
+  and film back from a `Camera3D` and width/height from the `Format`.
+  Orthographic cameras, non-positive lenses and degenerate formats are
+  rejected instead of silently solving a false pinhole model.
+* Eight focused regressions cover sampling, coordinate convention, id
+  stability, multi-tracker merging, clamping, intrinsics, rejection cases and
+  an end-to-end camera move solved from tracker keys.
+
+This remains a library stage: no solve node, inspector control or
+project-format change ships in this batch. The README now records the math and
+adapter layers as done, with the solve node and scene/UI layers remaining.
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              885 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 99.15
+                                              full_frame_render_ms 99.76
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+extracted Projector render                    640x360, 27 ms, logs=None
+extracted 8K proxy render                     480x270, 8 ms, missing external
+                                              plate logged, image produced
+```
+
+```text
+target/release/noda.exe
+                            4a40c7313fac0d82f2132c4adeae76bf3adbfbaefdbca8483d83077208bd8187
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-track-adapter.zip
+                            43a0b96623bef170a813467ce1f17b04a4276b271adc61123b428d8e0e57389b
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+```
+
+The benchmark pass rebuilt `target/release/noda.exe` under the bench profile;
+a final `cargo build --release` restored the release binary, which was then
+copied into the portable folder and repackaged. The hashes above are from that
+final artifact.
+
+The 8K proxy render still produces its 480×270 image; its log names an
+absolute plate path outside the portable bundle. This is a missing source
+asset in the supplied comp, not a regression from the adapter.
+
+Snapshot: `Developpement/versions/2026-12-05-1422-track-adapter/` — 298 files, 0 empty.
+
+### 2026-12-05 — Camera Tracker 3D solve node
+
+Added the third tracking layer and the first user-facing solve. New files and
+entry points:
+
+* `src/engine/tracking3d_solve.rs` orchestrates graph input discovery, lens
+  extraction, solver settings, the existing PnP/RANSAC/triangulation/refinement
+  maths, key writing and report storage. Solving is an explicit action, not a
+  render-time side effect.
+* `NodeKind::CameraTracker3D` in `src/model/node.rs` supplies Tracks and CAM
+  data sockets, solve/refine/output/report controls and script aliases.
+* `Action::SolveCameraTracker` in `src/ui/mod.rs` is dispatched by
+  `SlateApp::solve_camera_tracker` in `src/app.rs`. An empty CAM socket creates
+  and connects a `Camera3D` beside the solver. A connected CAM socket must
+  resolve to a `Camera3D`; routing through `Transform3D` is accepted, while the
+  parent transform stays as authored.
+* The inspector has a **Solve Camera** button and a compact report. Report
+  parameters are hidden from the generic grid and shown in the solver section.
+* A newly created solver takes the selected tracker on Tracks through a
+  dedicated `connect_upstream_by_default` case; Scene/Transform socket rules
+  are unchanged.
+
+The solve writes linear keys on `translate_x/y/z` and `rotate_x/y/z` at one
+key per solved project frame. `Replace Camera Keys` clears only the channels
+that will be rewritten. The report records solved frames, inliers, rejected
+observations and global RMS. This stage remains monocular: overall scale is
+arbitrary and the first frame is pinned, as the inspector text states.
+
+Validation:
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              891 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 98.40
+                                              full_frame_render_ms 101.98
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+```
+
+The benchmark pass again rebuilt `target/release/noda.exe` under the bench
+profile; the final release build restored the shipping binary before the
+portable folder was refreshed. The benchmark numbers are within the previous
+batch's range (99.15 ms and 99.76 ms respectively), so the new node does not
+cost graph or render time until its Solve button is pressed.
+
+```text
+target/release/noda.exe
+                            0456d7220868b7c3b4e47d1cba5a586a22f2887dd431b413d5aea71bcc11fb38
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-camera-tracker.zip
+                            bc1aa1bdde3d12bf821139dc4e7e0cf2144059f57d02044d3a60ab8699a21708
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render  640x360, 27 ms, logs=None
+extracted 8K proxy render   960x540, 26 ms, missing external plate logged, image produced
+```
+
+The 8K proxy render still names an absolute plate path outside the portable
+bundle. The image is produced and the log is unchanged from the previous
+batch; it is a missing source asset, not a solver regression.
+
+Snapshot: `Developpement/versions/2026-12-05-1502-camera-tracker/` — 299 files, 0 empty.
+
+### 2026-12-05 — Node Graph usability fixes
+
+The user supplied `C:/Users/MU/Desktop/MHC_Prep.noda` after reporting that a
+node could be moved once and then became almost impossible to move again. The
+project was inspected directly: 20 nodes, `next_id` 22, valid selection id 21,
+ten File In, seven Null, one Viewer, one ContactSheet and one Backdrop. Its
+headless render produced a 3072×2048 image, so the scene itself was not the
+failure.
+
+Two interaction faults explained the report. First, `GraphViewState` kept a
+private selection that only graph gestures wrote, while the app owned the
+authoritative project selection. A selection changed elsewhere could leave the
+graph view targeting an old node set on the next drag. Second, a pointer-up
+delivered outside the graph widget could leave `drag`, `link`, `marquee` or
+resize state latched, swallowing all later gestures.
+
+`src/ui/graphview.rs` now has `sync_selection_from_app()` and
+`clear_pointer_gesture()`. Both run early in `show()`. The selection sync is
+skipped while a gesture is active so a drag keeps the set it started with.
+Gesture cleanup is deliberately skipped on the egui release frame:
+`primary_down()` is already false then, while `drag_stopped_by()` is true and
+the end-drag block still needs the gesture to commit links, marquees, shakes
+and node drops. `should_clear_pointer_gesture()` locks that distinction and has
+its own regression. Three graph regressions cover the new behaviour.
+
+For Backdrop creation, `add_backdrop()` in `src/app.rs` already computed a
+bounding box over all selected non-Backdrop nodes with a 36 px horizontal pad
+and a 28 px header. The new `move_node_to_back()` helper moves the created
+frame to graph index 0, so the frame is behind the enclosed nodes for hit
+priority and nesting, not only for the dedicated frame drawing pass. A focused
+test confirms the order.
+
+The File In EXR action is now labelled **AOV** in `src/ui/params.rs`. Its
+tooltip says it creates one Channels Manager per EXR AOV, and the app status
+messages say `AOV: ...` and report `AOV(s)`. The generated node remains a
+Channels Manager, so existing project files are unchanged. README and portable
+notes that documented the old button label were updated to match.
+
+Validation:
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              895 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 102.98
+                                              full_frame_render_ms 100.84
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+MHC_Prep.noda headless render                 3072x2048, 1273 ms, logs=None
+```
+
+The benchmark pass rebuilt `target/release/noda.exe` under the bench profile;
+the final `cargo build --release` restored the shipping binary before the
+portable folder was refreshed. The chained runner reported a shell-wrapper
+timeout after the last checksum file had been written; each stage log was
+inspected individually and all eight stages show success.
+
+```text
+target/release/noda.exe
+                            93f2a1c595c966ca7719dab0bc62d9580dd0d9641cd843215471c68ec57e1e7b
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-node-graph-usability.zip
+                            607bf53a55ce507413a44082a2a8375aa8dccc71965e2681db21f34bdc0e7689
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted Projector render  426x240, 12 ms, logs=None
+extracted 8K proxy render   960x540, 26 ms, missing external plate logged, image produced
+extracted MHC_Prep render   3072x2048, 579 ms, logs=None
+```
+
+The 8K proxy log still names `D:\SourcesCompo\MHC\MHC\Nebuleuse_Orange_2.png`
+outside the portable bundle. The image is produced and the log is unchanged
+from earlier batches, so it remains a missing source asset rather than a
+regression.
+
+Snapshot: `Developpement/versions/2026-12-05-1621-node-graph-usability/` — 299 files, 0 empty.
+
+### 2026-12-05 — File In TIFF and DPX sequences
+
+The maintainer asked for `File In` to load `.tiff` and `.dpx` sequences in
+addition to the existing PNG/EXR behaviour. `Sequence::detect()` was already
+extension-agnostic inside a directory, so it already found numbered TIFF and
+DPX files and built `#`/`%04d` patterns with `first`, `last`, `step` and
+`timeline_span()`. The missing parts were dialog filters, TIFF sequence proof
+and a real DPX decoder: the `image` crate has the `tiff` feature enabled but no
+DPX reader.
+
+`src/engine/dpx_io.rs` is a new clean-room DPX reader. It parses `SDPX`/`XPDS`
+headers, dimensions, descriptor, transfer function, bit depth, packing, data
+offset and end-of-line padding. It decodes uncompressed single-element 8-,
+10-, 12- and 16-bit unsigned samples for `RGB`, `RGBA`, `ABGR` and
+single-channel descriptors, with proxy target sampling and a transfer hint.
+RLE and unsupported descriptors fail with explicit errors. `src/engine/mod.rs`
+uses it for both `dimensions()` and `load_image_scaled()` when the path ends in
+`.dpx`, leaving all other formats on the existing paths. `file_in_path()` maps
+confirmed sequence frames with `seq_first`, `seq_last`, `seq_step` and
+`seq_start`, and holds the last file beyond the sequence end.
+
+A real camera sequence on the Desktop was used as the acceptance source:
+`C:/Users/MU/Desktop/MHC/MHC/LA_SEQ004_SC144/A022_C009_1105JW_1244897.dpx`,
+3840×2160, `SDPX` big-endian, image offset 8192, descriptor 50 (`RGB`), 10-bit,
+packing 1, FFprobe `pix_fmt=gbrp10le`. Two faults were found and fixed against
+it. First, 10-bit RGB occupies one 32-bit word per pixel, so the row stride had
+to become `width * (components * 10).div_ceil(32) * 4`; the previous continuous
+30-bit assumption logged `truncated DPX scanline`. Second, the sample scratch
+buffer started with alpha `0.0`, so premultiplication made RGB frames black;
+it now starts with alpha `1.0`. Synthetic DPX tests were also corrected for a
+header-writer resize panic and for the exact `512 / 1023` normalisation of a
+10-bit sample.
+
+Validation:
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              900 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 99.08
+                                              full_frame_render_ms 88.72
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+DPX sequence frame 0                          384x216
+                                              center=[0.2627077, 0.22262952, 0.21627566, 1.0]
+                                              logs=None, 215 ms
+DPX sequence frame 10                         384x216
+                                              center=[0.2759042, 0.21260998, 0.21798632, 1.0]
+                                              logs=None, 215 ms
+TIFF sequence frame 0                         320x180, center=[1,1,0,1], logs=None
+TIFF sequence frame 2                         320x180, center=[1,1,0,1], logs=None
+MHC_Prep.noda headless render                 3072x2048, 1266 ms, logs=None
+3D Projector reference                        1280x720
+                                              center=[0.84999996, 0.55, 0.25, 1.0]
+                                              logs=None
+```
+
+The benchmark pass rebuilt `target/release/noda.exe` under the bench profile.
+A final `cargo build --release` restored the shipping binary before the
+portable folder was refreshed, so the hashes below come from the same binary
+used for all headless proofs.
+
+```text
+target/release/noda.exe
+                            13b795955bb28f6bf32d320432479872fd8721c9251bcb9767c7d39eb55494b5
+dist/Noda-Portable/SHA256SUMS.txt
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-filein-sequences.zip
+                            a5fead612985227dcda615d91d0b884ee3593488941e8d79293043c9cda98983
+extracted ZIP               208 files, 207 checksum entries OK, reduced-PATH selftest OK
+extracted DPX render        384x216, 220 ms, logs=None
+extracted TIFF render       320x180, 3 ms, logs=None
+```
+
+README and portable release notes now describe TIFF and DPX input, the native
+DPX limitations and the new validations. Source snapshot:
+`Developpement/versions/2026-12-05-1712-filein-sequences/` — 299 files, 0 empty.
+
+### 2026-12-05 — Preferences and automatic backups
+
+The maintainer asked for an Edit-menu preferences window, a configurable number
+of automatic backups with a `.nodabckp` extension, and a configurable backup
+folder. The request also invited other settings worth fixing before production
+testing; autosave on/off and interval were added because they control how often
+that backup path is exercised.
+
+`src/model/preferences.rs` stores `Preferences` as JSON under
+`%APPDATA%\Noda\preferences.json`, with a `~/.config/noda/` fallback. Missing
+fields fall back through `#[serde(default)]`, and `normalise()` clamps the
+interval to `10..=3600` seconds and the count to `0..=50`. `src/ui/preferences.rs`
+draws the window, and `src/app.rs` opens it from **Edit → Preferences…**,
+persists changes atomically and restarts the autosave timer when a setting
+changes. `SlateApp::autosave()` fires only when the project is dirty, has a
+path and no history gesture, range render, tracking job or preview is active.
+
+`src/model/backup.rs` now owns the shared `save_project()` sequence. A copy of
+the previous project is staged into the configured folder first; `Project::save()`
+then performs its existing atomic replace and `.bak` copy; only after that
+success is the staged file committed as `<stem>_<path-hash>_<UTC>.nodabckp`.
+Backup and prune failures are reported in the status line without turning a
+successful project save into a failed one. A failed project save cancels the
+staged file. `prune()` keeps only the newest backups for the same project key
+and deliberately treats `keep == 0` as "no new backups", preserving history
+already on disk.
+
+An end-to-end regression saves four versions of a project into a temporary
+folder with a custom backup directory. It proves the first save makes no
+backup, later saves contain the expected previous versions, rotation leaves
+only two files, no `.nodabckp` leaks into the project folder, `.bak` still
+holds the immediately previous save, and the live project holds the latest
+version. Five preference tests and six backup tests pass.
+
+Validation:
+
+```text
+cargo check --all-targets                     PASS
+cargo test --lib                              911 passed, 0 failed, 2 ignored
+cargo test --bins                             2 passed, 0 failed
+cargo build --release                         PASS
+cargo bench --bench interaction                status: pass
+                                              graph_eval_p95_ms 102.59
+                                              full_frame_render_ms 104.70
+                                              memory_peak_bytes 58982400
+target/release/noda.exe --selftest            PASS
+MHC_Prep.noda headless render                 3072x2048, 2061 ms, logs=None
+```
+
+As in earlier batches, the benchmark pass rebuilt `target/release/noda.exe`
+under the bench profile. A final `cargo build --release` restored the shipping
+binary before the portable folder was refreshed, so the hashes below come from
+the same binary used for the self-test and headless render.
+
+```text
+target/release/noda.exe
+                            b0cde20f54261e030e5b7b4a75230504022849ff359b74f3a31e7526a92be300
+dist/Noda-Portable/SHA256SUMS.txt
+                            01fb7ed03323195c6236324c87d51c4a27c9c9687fe5db3d5f03912931a2d378
+                            207 entries, all OK
+dist/Noda-Portable-2026-12-05-preferences-backups.zip
+                            fa61f431f34e0018055e9bf27bd2f808297459595e88f0e9beacfb5196a306f7
+extracted ZIP               208 files, 207 checksum entries OK, zero backslash entry names
+extracted reduced-PATH selftest
+                            PASS
+extracted reduced-PATH render
+                            MHC_Prep.noda 3072x2048, 1152 ms, logs=None
+```
+
+README and portable release notes now describe the Preferences window,
+autosave guard conditions, rotating `.nodabckp` history and the unchanged
+`.bak` recovery copy. Source snapshot:
+`Developpement/versions/2026-12-05-1715-preferences-backups/` — 303 files,
+0 empty.
+
+### 2026-12-05 — Crash reporting and render isolation
+
+Reported symptom: Noda disappeared after several images and image sequences
+were loaded while the composition was being prepared, with no message, no
+Windows Application Error record and no dump.
+
+Investigation: the composition renders cleanly on every headless path — frames
+0/50/100/145 at 3840×2160, and every node id 1–41 at 0.25 scale — so the fault
+is not in graph evaluation as the CLI exercises it. The GUI differs in three
+ways that the CLI never reproduced: the 2048 px interaction decode cap, the
+proxy scale, and the thumbnail sweep. A new regression now runs all three over
+the supplied composition (38 nodes × 3 frames × 3 scales, plus thumbnails and
+the display conversion) and passes, which rules out a panic in that path.
+
+Three defects were found and fixed anyway, each capable of ending the process
+with no visible message:
+
+- `channels_manager::layer_planes` returned planes sized to the clip they were
+  lifted from, while `render_with_uv_mapping` indexed them with A's pixel
+  count. Extracting a layer from a smaller B clip — a second plate, a contact
+  sheet, an unconnected input before the alias — indexed past the plane. The
+  planes now carry their source size, are normalised to the destination, and
+  are read through a clamped index. Truncated sidecar planes degrade instead
+  of panicking.
+- Channel and layer names were sliced by byte length. EXR channel names come
+  from the file and the output layer from a free-text field, so a multi-byte
+  name panicked inside a viewer render. All prefix tests now go through
+  `strip_prefix_ignore_case`, which cannot split a character.
+- `image_bytes()` counted only `px`. A multi-layer EXR keeps every AOV beside
+  the colour pixels, so the 256 MB file cache could hold several gigabytes
+  while believing it was inside budget. Sidecar planes are now counted, which
+  bounds the cache for multi-layer plates.
+
+Rendering is also isolated: `render_guarded()` catches a panic from the engine,
+resets the renderer's transient state (the unwind skips the recursion guard),
+and reports the node in the status line instead of closing the session. A
+thumbnail failure costs only that thumbnail.
+
+`src/crash.rs` installs a panic hook before anything else runs and writes to
+`%APPDATA%\Noda\crashes\`: a report with version, UTC timestamp, thread,
+location, message, project path, breadcrumbs and backtrace; a copy of the open
+project as it was on disk; and an append-only `session.log` that also survives
+an abort. Reports are capped at eight per run and the log rolls over at 2000
+lines. `noda scene.noda` opens a project at launch, and `noda --crash-test`
+panics on purpose to verify the pipeline.
+
+Also fixed: `assets/Material3D.png`, `ScanlineRender.png` and `DrawMask.png`
+were supplied but unmapped, so those tools had no shelf icon.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets   PASS
+CARGO_INCREMENTAL=0 cargo test --lib            928 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins           2 passed / 0 failed
+GUI-path render regression (MHC_Prep.noda)      PASS, 38 nodes × 3 frames × 3 scales
+CARGO_INCREMENTAL=0 cargo build --release       PASS
+target/release/noda.exe --selftest              PASS
+target/release/noda.exe --crash-test            exit 101, report + session log written
+MHC_Prep.noda headless render                   3840x2160, 513 ms, logs=None
+```
+
+Incremental compilation had to be disabled: rustc stalled on a stale
+incremental lock in `target/debug/incremental`, which is also why earlier
+builds in this batch appeared to hang. The supplied composition is unchanged:
+`e525f4d070b6c4d52bf42e068595f4d62a665cac9627628c81dd4466b73a1622`.
+
+```text
+target/release/noda.exe
+                            dafd591bc52e2d80325d3a8b9b6d7d6276fbcebf73ea6a95afdd201ab3ce0793
+```
+
+The portable folder and ZIP were not refreshed in that pass: the crash was
+not yet reproduced with the new binary, and the diagnosis needed the user to
+retry first.
+
+### 2026-12-06 — Node Graph zoom-out crash fixed and portable refreshed
+
+The user reproduced the failure with `target/release/noda.exe` after loading
+sources, moving nodes and zooming out. The new panic reporter supplied the
+exact cause, from two independent sessions:
+
+```text
+thread       main
+location     core/src/num/f32.rs:1605:9
+message      min > max, or either was NaN. min = 12.0, max = 11.179016
+             (second report: max = 10.7091675)
+backtrace    slate::ui::graphview::show -> node_header_rect
+```
+
+`node_header_rect` and `viewer_button_rect` both used
+`((header_px) * zoom).clamp(12.0, r.height())`. `f32::clamp` panics when
+`min > max`, and a node's on-screen height drops below 12 px at low zoom: a
+34 px Switch at the 0.18 wheel-zoom minimum is 6.12 px high. The same clamp
+also explains the first report shortly after opening a 38-node composition,
+where `fit()` can land at 0.20 and a short node is 10.7 px high.
+
+Both call sites now use `clamp_header_height()`, which lowers the floor to the
+space actually available. A focused regression first failed on the unfixed
+code with `min = 12.0, max = 6.119999`, then passed after the change. A second
+test draws every node of the supplied 38-node project at zoom 0.18 using real
+`egui` input frames; it passes. The reporter's breadcrumbs, `render_guarded()`
+and the crash-self-test from the previous addendum remain unchanged.
+
+The user's reference scene was edited during composition preparation, so its
+hash is now `29b6c532bad6ef501ea93336c88c1a27b3a60b1bf70fea5295bbf46059b919c3`
+and its format is 8000×4737. It was only read during validation.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 931 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_Prep.noda headless render                        8000x4737, 5198 ms, logs=None
+portable extracted --selftest                        PASS
+portable extracted MHC_Prep.noda render              8000x4737, 3550 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+```text
+target/release/noda.exe
+                            e1a3b7c2e4c1b2d0a65902d10165065c76bf974715e37bddf7802b7fb3c802b8
+dist/Noda-Portable-2026-12-06-crash-zoom.zip
+                            f9a301fa2e02340f1e5336476d2c6c43a64751a78e7a4f890610595b1bc7a91a
+
+### 2026-12-06 — Generalised reversed-bound hardening
+
+The zoom-out crash was one instance of a wider class: `f32::clamp` and
+`i32::clamp` panic when their bounds are reversed, and `f32::clamp` also panics
+on NaN bounds. Derived UI bounds can become inverted through a tiny panel, a
+stale animation range or a corrupted parameter loaded from disk, so an
+interaction that should merely be ignored could close the whole application.
+
+`src/util.rs` introduces `clamp_f32()` and `clamp_i32()`. Invalid bounds
+collapse to the available limit instead of panicking; non-finite values fall
+back to the lower bound. The helper now guards the Node Graph header geometry,
+Dope Sheet clip-edge drags, Curve Editor label placement and scroll ranges,
+parameter precision drags, Grade master-slider channel clamping and viewer
+colour sampling. The existing `clamp_header_height()` regression still passes,
+and new tests cover reversed `f32`/`i32` bounds, NaN bounds and a stale Dope
+Sheet clip range that previously had reversed edges.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 936 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_Prep.noda headless render                        8000x4737, 5153 ms, logs=None
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_Prep.noda render              8000x4737, 3537 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+```text
+target/release/noda.exe
+                            678bde89d73e56ea8bf0a77c87dceea0f1d580d501cd1e54d02040a87a6d9300
+dist/Noda-Portable-2026-12-06-safe-clamp.zip
+                            9a30a9a8a5f7256efd749937a745b70cad98f3aa90c47779fc0d81d07e497dc3
+```
+
+### 2026-12-06 — Autotrack and per-track relevance
+
+The 2D and 3D tracking workstreams were joined through measured track quality.
+`Tracking2D` can now seed itself from image features: **Auto Tracks** is the
+requested ceiling (1-64, default 20) and **Auto Separation (px)** is the minimum
+candidate distance (default 24). A clean-room, behaviour-only detector uses the
+smaller eigenvalue of the local structure tensor and deterministic non-maximum
+suppression, so corners and textured intersections win while flat areas and
+single edges are ignored. **Auto Track** replaces the point list and runs both
+directions from the current frame.
+
+Each track is now evaluated from match strength, valid frames, held frames,
+stop events and a round-trip error obtained by tracking each shot endpoint back
+to the reference frame. The resulting `confidence` in `[0, 1]` is shown in the
+tracker list and selected-track readout. It is stored on the existing
+`MaskPoint` record as `track_confidence`, defaulting to `1.0`, so masks, roto
+splines and all older projects keep their previous meaning and no curve-editor
+component index changes.
+
+`TrackObservation` gained a clamped `weight` field, also defaulting to `1.0`.
+The 2D→3D adapter maps per-point confidence to observation weight, and the
+solver uses those weights in bootstrap correspondences and weighted Kabsch
+camera refinement. Triangulation, RANSAC thresholds and the RMS report are
+unchanged; neutral-weight projects therefore solve exactly as before. The
+regressions cover deterministic feature detection, flat frames, stable versus
+held/stopped relevance, round-trip penalties, legacy JSON loading, confidence
+interpolation, adapter weights, and reduced influence of a low-weight
+corrupted observation.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 946 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_Prep.noda headless render                        8000x4737, 5027 ms, logs=None
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_Prep.noda render              8000x4737, 3305 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+```text
+target/release/noda.exe
+                            42d75606e76211b8b17e1fb940a3b26deb7ea19ffedba1686645f55c9cf37314
+dist/Noda-Portable-2026-12-06-autotrack.zip
+                            24c390d38829b3385e7309440bb38a7a84a13636cffee7001b8b1325692f8a74
+```
+
+### 2026-12-06 — Layout-only graph edits no longer rebuild the image
+
+The remaining Node Graph latency came from editor-only actions that still set
+the render dirty flag. `add_backdrop()`, `set_backdrop_collapsed()`,
+`set_preview_collapsed()` and `rename_node()` in `src/app.rs` now delegate to
+pure helpers that return whether the compositor output actually changed. Backdrop
+framing and membership, group open/close state, folded source thumbnails and
+node names are persisted and remain single undo steps through `edit_signature`,
+but none of them invalidates the Viewer or the thumbnail cache. Expression
+references are still rewritten on rename, so expression meaning is unchanged.
+
+The regression `canvas_layout_edits_are_persisted_without_render_invalidation`
+asserts that each helper changes the saved signature while returning no render
+invalidation. Continuous node drags keep the existing gesture deferral: no
+rebuild during pointer movement and no rebuild after release for a layout-only
+gesture.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 947 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_Prep.noda headless render                        8000x4737, 4869 ms, logs=None
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_Prep.noda render              8000x4737, 3555 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+```text
+target/release/noda.exe
+                            79b4a2e2dd6ca4d2f8187ac31761550471bb79c5e114fb6006c4f236ee060880
+dist/Noda-Portable-2026-12-06-layout-only.zip
+                            a64b7ae1383b19cceac062dcb3ed43104be819f74fe274cb3978f66e546b1a23
+```
+
+### 2026-12-06 — UI responsiveness and bounded cache invalidation
+
+This release implements the validated first wave of the UX audit in
+`docs/ux/UX_AUDIT_REPORT.md`. The high-severity audit hypotheses about full
+project clones, repeated JSON serialisation and Curve Editor tessellation were
+rejected by direct measurement, so they were deliberately left unchanged.
+
+`rebuild()` no longer calls `Renderer::clear()` for every edit. It compares one
+global signature (project format and colour settings) plus one signature per
+node (kind, params, inputs, bypass). Local edits call
+`Renderer::invalidate_from()`, which drops only the changed node and its
+downstream chain while preserving decoded plates and unrelated branches.
+Node layout, collapsed groups, preview folding and rename are excluded from
+both signatures. Thumbnails moved to a dedicated renderer with a 256 px decode
+cap, a fixed 320×196 render size and a signature that excludes proxy scale.
+Actions are applied before rebuild scheduling, the full-resolution rebuild
+waits 1.2 s after the last gesture, and the Dope Sheet, Curve Editor, shelf,
+rename field and autosave interaction fixes from the audit are included.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 951 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+CARGO_INCREMENTAL=0 cargo bench --bench interaction  pass
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_Prep.noda headless render                        3840x2160, 653 ms, logs=None
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_Prep.noda render              3840x2160, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+Synthetic interaction benchmark:
+
+```text
+graph_eval_p95_ms: 99.62
+viewer_latency_p95_ms: 0.00
+cache_reuse_p95_ms: 0.00
+full_frame_render_ms: 100.79
+memory_peak_bytes: 58982400.00
+```
+
+```text
+target/release/noda.exe
+                            33a5fcba28073265cbffed755b05e54573e12265d5f1f4750cdbdee0f39313ba
+dist/Noda-Portable-2026-12-06-ux-responsive.zip
+                            3325beb3d35ff2fa6752105aa73d3a8737128b87e071aaad62ada533e35148dc
+
+### 2026-12-06 — Maximal UI optimisation: bounded Roto and Viewer-scoped invalidation
+
+This release implements Phases 0 and 1 of `docs/ux/UX_OPTIMIZATION_PLAN.md` on
+`MHC_V01.noda`. `Viewport3D::is_interacting()` now reports gizmo drags to the
+app, so moving a Card 3D defers 2D Viewer work until release. Render signatures
+cover only nodes reachable from the active Viewer, and the reachable-id set is
+part of the global signature so rewiring forces one deliberate clear. Each
+rebuild logs signature, invalidation, render, texture, thumbnail and total
+times in `session.log`. The Roto inspector no longer displays a feather width
+the engine does not use: enabling feather persists `DEFAULT_FEATHER`, and the
+slider always edits the stored value.
+
+Roto mattes are now rasterised in feather/falloff-expanded bounding boxes and
+cached by geometry, with six Bezier segments per span in proxy previews and
+twelve in full renders. A scene regression compares every bounded matte against
+the original full-frame raster for all 14 shapes; it caught and fixed an
+incorrect margin that used `max(feather, falloff)` instead of their sum.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 956 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+CARGO_INCREMENTAL=0 cargo bench --bench interaction  pass
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_V01.noda Roto proxy 0.50                        854 ms -> 44 ms
+MHC_V01.noda Roto full 1.00                         3441 ms -> 175 ms
+MHC_V01.noda full composition                       3769 ms -> 626 ms
+MHC_V01.noda output PNG                             SHA256 identical to previous release
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_V01.noda render              3840x2160, 491 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+Synthetic interaction benchmark:
+
+```text
+graph_eval_p95_ms: 93.90
+viewer_latency_p95_ms: 0.00
+cache_reuse_p95_ms: 0.00
+full_frame_render_ms: 92.60
+memory_peak_bytes: 58982400.00
+status: pass
+```
+
+```text
+target/release/noda.exe
+                            ab8558c79c32094249c7b29549c6c32d9f3facf8e18945fe38ec27c6b3e7497a
+dist/Noda-Portable-2026-12-06-ux-max.zip
+                            e121b816a661c2282a893e10821a69bc0911c68c2b4aeea3c7150c9f1378ad05
+MHC_V01.noda reference render PNG
+                            584c2b4a369e83784a9af189787f349a92dea6c4a2173b3a2a1e87776088e150
+```
+```
+
+### 2026-12-06 — Camera Tracking 3D P0+P1 completion
+
+This release completes the P0+P1 scope authorised after the Camera Tracking 3D
+audit. The solve now reports per-frame and per-track RMS, unsolved frames,
+degeneracy reasons and a red/green reprojection overlay in the Viewer. RANSAC,
+triangulation and refinement use each 2D track's confidence weight. A JSON
+`survey_points` table anchors the reconstruction in metric space when six or
+more measured points are present on every solve frame; malformed tables are
+rejected before any camera key is written. `Camera 3D` exposes radial,
+tangential and principal-point distortion, with undistortion before solving and
+redistortion for the overlay. The pinhole path is still an exact identity.
+
+Solving is a cancellable background job. Only solved camera channels and report
+fields return to the UI thread, inside one undo transaction. Key writing can
+clamp isolated jumps, reconstruct interior gaps, smooth once and thin to every
+N frames while preserving finite values and endpoint keys. `Max Jump` is a
+multiple of the solve's own typical per-frame step, so one threshold covers
+world-unit translation and degree rotation.
+
+The solver stores a self-contained export snapshot. The inspector writes a
+generic CSV, a Blender Python script with linear matrix keys and the
++Y-up→+Z-up world conversion, or a COLMAP folder with `cameras.txt`,
+`images.txt` and `points3D.txt`. COLMAP uses the -Z-forward→+Z-forward quaternion
+conversion, omits unsolved frames and keeps tracks with at least two inlier
+observations. Exports do not mutate the project. `.chan` and 3DE/PFTrack text
+exports remain P2 work.
+
+```text
+CARGO_INCREMENTAL=0 cargo check --all-targets        PASS
+CARGO_INCREMENTAL=0 cargo test --lib                 978 passed / 0 failed / 2 ignored
+CARGO_INCREMENTAL=0 cargo test --bins                2 passed / 0 failed
+CARGO_INCREMENTAL=0 cargo build --release            PASS
+CARGO_INCREMENTAL=0 cargo bench --bench interaction  pass
+target/release/noda.exe --selftest                   PASS
+target/release/noda.exe --crash-test                 exit 101, report written
+MHC_V01.noda headless render                        3840x2160, 611 ms, logs=None
+portable extracted --selftest                        PASS (reduced PATH)
+portable extracted MHC_V01.noda render              3840x2160, 487 ms, logs=None
+portable SHA256SUMS.txt                              207 files OK
+```
+
+Synthetic interaction benchmark:
+
+```text
+graph_eval_p95_ms: 98.50
+viewer_latency_p95_ms: 0.00
+cache_reuse_p95_ms: 0.00
+full_frame_render_ms: 104.48
+memory_peak_bytes: 58982400.00
+status: pass
+```
+
+```text
+target/release/noda.exe
+                            dbd70d2c4444f19ca77aeaf63f7a849b134c55fac266e9d57a3065759a6f1689
+dist/Noda-Portable-2026-12-06-camera-track-3d-p1.zip
+                            b462b3130b3575ab04a6c71f9a56b9c521eef3d1901cfa6791d01061767dc5de
+MHC_V01.noda reference render PNG
+                            584c2b4a369e83784a9af189787f349a92dea6c4a2173b3a2a1e87776088e150
+```
+
+### 2026-12-07 — Unified Camera Tracker UX and 3D view presets
+
+This release is the first portable build after the P0+P1 archive. It carries
+the source-only Camera Tracker work: a four-tab `Camera Tracker 3D` node with
+built-in bidirectional 2D tracking, coloured relevance dots, Camera Info,
+analytic focal estimation from surveyed points, a Solve Summary with the
+`< 0.1 px` acceptance rule, visible solve progress, track filtering that
+re-solves without re-tracking, and export plus validation-scene actions.
+`Tracking 2D` gained an Abort button and a coarse-pyramid search path that
+reduced the supplied `Track3DSource` matching cost from about 22 s/frame to
+2.09 s/frame. Solved point clouds are shown in the 3D viewports, framed
+automatically, exported as CSV, and used by the one-click validation scene.
+
+The 3D viewport right-click menu now owns two sections. **View** selects
+`persp`, `top -Y`, `front -Z`, `side -X` or `cam` for the pane under the
+pointer; the choice is stored per pane and cleared when the **Layout** section
+changes the number of panes. `cam` looks through the camera chosen by
+**Look through**, then the first camera in the compiled scene, and falls back
+to orbit with the editing grid when no camera exists. Building a solve
+validation scene selects the solved `Camera 3D` and switches the first pane to
+`cam`. Regressions cover the camera view, the scene-camera fallback, the
+no-camera fallback, per-pane overrides and the menu labels.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                  994 passed / 0 failed / 3 ignored
+cargo test --bins                                 2 passed / 0 failed
+cargo build --release                              PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 files
+portable extracted --selftest                      PASS
+portable extracted 3D Cards.noda render           1280x720, 70 ms, logs=None
+portable extracted MHC_V01.noda render            3840x2160, 302 ms,
+                                                  logs=missing E: DPX source media
+```
+
+`MHC_V01.noda` still renders to a 3840×2160 image, but the source DPX sequence
+is not present on this machine, so the diagnostic log names the missing file;
+the bundled `3D Cards.noda` gives a clean render and is used as the byte-level
+reference for this archive.
+
+A post-release, test-only correction was made to the ignored `Track3DSource`
+benchmark: it now seeds solver frame 0 with the reference-frame features. The
+previous run left frame 0 empty and reported zero solved cameras. On the
+supplied 4K EXR sequence, 73 frames now decode in 13.1 s, detect features in
+4.9 s, match in 119.6 s (1.66 s/frame) and solve in 19.1 s, recovering 73 of
+73 camera poses. This change is inside `#[cfg(test)]`; the shipped executable
+and the archive hash below are unchanged.
+
+```text
+dist/Noda-Portable/noda.exe
+                            e13be7a744fd45ed3a0928b78a7d3788e7b714fbb690644ff32c3217dcb30727
+dist/Noda-Portable-2026-12-07-camera-tracker-ux-cam-view.zip
+                            d7280b94551d9e4a3c74f1c100367d34976066e20aac4cbc6f79ed99522ec4d7
+3D Cards.noda reference render PNG
+                            9056c708dd98fb676e73e3230ffab452af1ce6236ef6539f18eccf1c6547c601
+```
+
+### 2026-12-07 — Node parameter presets
+
+This portable build adds a **Presets** menu to every node inspector, beside
+`Reset All`. A user-entered name stores the current static values of all static
+parameters in `%APPDATA%\Noda\preferences.json`; saved names are listed in the
+same menu and can be loaded or deleted there. Presets are scoped by node class,
+and OFX presets also carry the plugin id, so Blur values cannot leak into a
+Sharpen node and one plugin's look cannot be loaded into another. Loading a
+preset clears keys and expressions on the stored parameters, so the displayed
+numbers are exactly the saved values; the edit remains one undo step. The
+pre-existing click-on-parameter-name reset and `Reset All` are unchanged, as
+are the expression Presets row and Film Look's stock looks.
+
+The build also carries the test-only EXR benchmark correction recorded in the
+previous entry. It changes no shipped code.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                  996 passed / 0 failed / 3 ignored
+cargo test --bins                                 2 passed / 0 failed
+cargo build --release                              PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            056357877356082eed514a39955c949682ae32f8a6cdb7c18d5c7b565f3ea3f5
+dist/Noda-Portable-2026-12-07-node-presets.zip
+                            a8f99ac11fcfcf6ee7d41df1902ee9d3b63ab8ff78cee556137b6251d07b488c
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+### 2026-12-07 — Camera tracker refinement
+
+This build closes the explicit-refinement half of #784 and implements the
+ground-reference workflow of #783. The Camera Tracker Solve tab now has a
+**Track Quality** table listing every stored solved point, its authored source,
+RMS, `good` / `weak` / `reject` / `no 3D` validity, observation count, a **Use**
+checkbox and a **Ground** checkbox. `Use` writes a sorted `track_exclusions`
+list on the solver node; `Ground` writes a `ground_tracks` list. Both are
+ordinary undoable node edits, and both are hidden from the generic parameter
+list because the table owns them. `Re-solve With Track Table` calls the same
+graph solver as `Solve Camera`, so it applies exclusions and the existing
+short-track/error filters from stored 2D keys without re-running tracking.
+`apply_track_filters()` now honours explicit exclusions independently of the
+automatic error filter, reindexes observations and source mappings together,
+and returns a clear error instead of solving with zero tracks.
+
+`Build Ground Survey` fits a plane to the selected solved points, maps their
+spread onto a metric `Y = 0` rectangle using the artist-supplied Width and
+Depth, and writes one survey row per observation into `Survey Points`. The
+status line reports fitted points, generated rows and frames that still have
+fewer than `MIN_PNP_POINTS` measurements. The regression covers four ground
+points across two frames, verifies all generated world points lie on `Y = 0`,
+checks that the authored width/depth spans are recovered on one of the two
+plane axes, and confirms that an empty selection is rejected before any
+survey table is written.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                  999 passed / 0 failed / 3 ignored
+cargo test --bins                                 2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            eee8d0bfd42ed3730764820d1cde23a93ed5272aaabf76a743831462b85ca2f8
+dist/Noda-Portable-2026-12-07-tracking-refinement.zip
+                            6d0c2b6bc993eb97d5c8cbf2297e822141dc0d5f074aa14a68b9ea583f676a14
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-07 — AOV contact sheet board
+
+The File In **AOV** action still generates one Channels Manager per logical
+EXR layer, then additionally connects a ContactSheet to File In and to every
+generated pass and wraps File In, all passes and the sheet in one Backdrop.
+The sheet is fixed at 1920 px wide with three 640 px columns, so every
+thumbnail is at least 630 px wide; height is `640 × ceil(tiles / 3)` and is
+exemplified by 1920 × 8320 for 39 tiles. Resolution now allows up to 32768 px
+and 64 rows, and ContactSheet sockets up to 64. Regressions cover the geometry,
+the configured grid/centring, the wired sources and Backdrop membership.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                  1002 passed / 0 failed / 3 ignored
+cargo test --bins                                 2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            5fb879df52709db0da5aa74c4094f35c34b4d16cb79f2c6ac1f2730bc377c683
+dist/Noda-Portable-2026-12-07-aov-contact-sheet.zip
+                            4a9269139cc0206b6a1f77804cf6d68240a0254410d5b2b3e1f4d32b10abb1c2
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-07 — AOV channel names on contact sheet tiles
+
+ContactSheet tiles fed by named nodes now badge the channel name rather than
+the input number: generated Channels Managers use their EXR layer name and
+File In uses `RGBA`. Multi-frame ranges append the frame number. Labels are
+rasterised with the bundled Eurofurence face, cached per name and cell width,
+and fall back to the numbered badge when no name is available. The existing
+`contact_sheet` entry point is unchanged; the renderer uses
+`contact_sheet_with_labels`.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1003 passed / 0 failed / 3 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            96160646a43a28273f71bdb126a3b0620e6d5f90d1926fdb67ffd15e4c9fe22c
+dist/Noda-Portable-2026-12-07-aov-channel-labels.zip
+                            c9d4acab10910af92bb01d27eea244163b804ab9414698e84792f43717c14531
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-07 — Larger tool shelf icons
+
+Shelf tool artwork is drawn at 1.5x the previous size. `src/ui/shelf.rs` now
+derives the tile geometry from `TOOL_ICON_SCALE`: 36 -> 54 px icon area,
+64x58 -> 96x76 tile, 60x32 -> 90x48 painted PNG, with the fallback glyph,
+inset, accent strip and label baseline scaled together. A regression checks
+the exact geometry and the 1.5x texture ratio.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1004 passed / 0 failed / 3 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            fe4eafa4bcb048a68cedd6d49d06b427cb14d31a4fec57f65ed623eb882d02f6
+dist/Noda-Portable-2026-12-07-larger-tool-icons.zip
+                            cc6f95e02da0b3299e14aea1ca46d3c0490f66750a1d7ca81cd040d1e12dd575
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-07 — Adjustable tool icon size
+
+Tool icon scale became a persisted preference instead of a fixed 1.5x build
+option. The shelf header offers 1x, 1.5x, 2x and 3x presets; 3x doubles the
+previous default. `src/model/preferences.rs` stores `tool_icon_scale` with a
+1.0–3.0 clamp and a 1.5 default, `src/ui/mod.rs` carries the action, and
+`src/app.rs` saves it immediately. `src/ui/shelf.rs` derives all tile geometry
+from the preference. Regressions cover preset geometry, the exact 2x relation
+between 1.5x and 3x, clamping and preference round-trip.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1005 passed / 0 failed / 3 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            677216f4b79e5be428571b08a6656982081911aa74c8de88e81b82b1c5e90905
+dist/Noda-Portable-2026-12-07-adjustable-tool-icons.zip
+                            a7fdfd78572afebe2275cff20777ceeb60e463e4b6e8ab4e051a6cfcc76c26e0
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-07 — 2× shelf icons, dedicated tracker icon and animation navigation
+
+The persisted shelf icon default is now 2x. `src/model/preferences.rs`
+defaults `tool_icon_scale` to 2.0, while `src/ui/shelf.rs` keeps the 1.0-3.0
+clamp and uses one `named_tile()` renderer for native tools, OFX plugins and
+Custools entries. Camera Tracker 3D maps to its own `CameraTracker3D.png`.
+The Curve Editor F shortcut now uses a proportional 2% margin around the
+selected keys, letting two close keys fill the plot. Dope Sheet and Curve
+Editor wheel input zooms time around the pointer up to 5000 px/frame,
+horizontal wheel input pans time, and middle-drag pans time with the row or
+value axis.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1007 passed / 0 failed / 3 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                           207 files OK
+portable ZIP integrity                            OK, 208 extracted files
+portable extracted SHA256SUMS.txt                  207 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            0507d61d43c4e1c881551c5cbee247eed75ea4a42a362a337a7d7a108889cb45
+dist/Noda-Portable-2026-12-07-icons-2x-unified-shelf-anim-nav.zip
+                            08d3247a3bc25f89881f45b4fb4934c0fa40fb43a5ebc6c011d38ce68d6798e9
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-08 — Responsive Parameters header, working Camera Tracker Auto Track and supplied icons
+
+The Parameters header is now split by `param_header_should_wrap()` below a
+620 px panel width: node name/class stay on the first row and the action row
+uses a second one. Camera Tracker Auto Track was blocked because
+`analyze_tracker_impl()` rejected `NodeKind::CameraTracker3D` and its later
+point-tracking branch treated every non-Tracking2D kind as planar. The node is
+now accepted, uses internal 21 px pattern / 71 px search defaults and the
+Tracking 2D matcher path, streams progress and keys through `TrackEvent`, and
+has quality scoring. Tracker dots are also visible through a dedicated Viewer
+node because the overlay target now uses `viewer_content_source()` rather than
+the Viewer node id.
+
+The supplied `Light3D.png` is mapped by the shelf, and `nodaAlt.png` replaces
+`noda.png` for the window icon; a new six-resolution `noda.ico` was generated
+from it. The previous artwork is preserved as `noda-nodegraph.png`.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1010 passed / 0 failed / 3 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+CameraTrack_V01.noda proxy render                  PASS, 960x540, 208 ms, logs=None
+portable SHA256SUMS.txt                           210 files OK
+portable ZIP integrity                            OK, 211 extracted files
+portable extracted SHA256SUMS.txt                  210 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            3a50be3920064c25e573bd2584cbb059c3c6326cec4736ee49b74bac2660f2b9
+dist/Noda-Portable-2026-12-08-responsive-params-autotrack-icons.zip
+                            e92bf896ff71d7d171e88df3c07a9ee6aa8886b8ecb1ee1e83f8714c5fb92d22
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-08 — Spatial Auto Track spread and bounded ContrastLum slider
+
+`detect_features()` now reserves one candidate per aspect-aware spatial cell
+before filling remaining slots from the global response ranking. This prevents
+a single high-contrast band from taking every tracker. On the saved
+`CameraTrack_V01.noda` with `ContrastLum` at 1.05, the 64 seeded points went
+from one horizontal band and 12 empty 4x4 cells to all 16 cells occupied:
+`[4,1,3,1 / 5,7,8,5 / 4,6,5,5 / 2,3,2,3]`. An ignored diagnostic test keeps
+the exact comp measurement available.
+
+`param_slider_range()` gives `ContrastLum.contrast` a 0.75-1.25 slider range.
+The `DragValue` still uses the authored 0.0-4.0 range, so manual entry outside
+the narrow slider band remains possible. `ContrastRGB` is unchanged.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1012 passed / 0 failed / 4 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+CameraTrack_V01.noda proxy render                  PASS, 960x540, 217 ms, logs=None
+portable SHA256SUMS.txt                           210 files OK
+portable ZIP integrity                            OK, 211 extracted files
+portable extracted SHA256SUMS.txt                  210 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            90d379bd7938f01a5a009b7478f28214fbd8aa10a9bc426b2162695dfdd28cb2
+dist/Noda-Portable-2026-12-08-autotrack-spread-contrast-slider.zip
+                            79de407c5e321a5b18569551f7d026ac2266734651e2a767c56279bae72c5f93
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Multithread tracking and solve, 300 trackers, explicit round trip — 2026-12-08
+
+Response to the user question about single-thread tracking/solve, a previous
+solve crash, and the impression that the Camera Tracker only tracks one way.
+
+Measured with `RAYON_NUM_THREADS=1` and with the default 24-thread pool:
+
+```text
+300 points, 1920x1080, detect + one matcher step
+  RAYON_NUM_THREADS=1   detect 1851 ms, step 2382 ms, total 4233 ms
+  default pool          detect  414 ms, step  183 ms, total  597 ms
+
+synthetic 5-frame, 300-track camera solve
+  RAYON_NUM_THREADS=1  1499 ms
+  default pool           ~180-575 ms (RANSAC hypotheses also parallelised)
+```
+
+Implementation:
+
+* `src/engine/tracking.rs`: Rayon row scans for luma, gradients, structure
+  tensor and pre-blur; one independent parallel matcher per point; reusable
+  patch/candidate buffers; spatial-hash separation test; `MAX_AUTO_TRACKS =
+  512`.
+* `src/engine/tracking3d.rs`: parallel undistortion, bootstrapping depths,
+  RANSAC hypotheses, survey triangulation, camera refits, point retriangulation
+  and reprojection scoring. Results are collected and applied in original
+  order so runs stay deterministic.
+* `src/engine/tracking3d_solve.rs`: internal `min_shared_tracks` ceiling raised
+  from 128 to `MAX_AUTO_TRACKS`; `key_every` modulo guarded against zero.
+* `src/model/node.rs` / `src/app.rs`: Auto Tracks, Active Track and AutoTrack
+  clamp raised to 512.
+* `src/app.rs` / `src/ui/params.rs`: explicit `Track Both` on the Camera
+  Tracker Track tab; status bar reports `N backward + M forward` and mean
+  round-trip error. Both directions were already being written before this
+  release; the missing part was the visible confirmation.
+
+Crash note: no crash report was found under `%APPDATA%\Noda\crashes` for the
+reported solve crash (the newest files are crash-reporter self-tests from
+2026-12-06). This release therefore does not claim a specific line was fixed;
+it adds full-node 300-track coverage (`solve_node_handles_300_tracks_without_panicking`),
+a divide-by-zero guard and the raised internal ceiling, then validates the
+whole path.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1017 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+CameraTrack_V01.noda proxy render                  PASS, 960x540, 278 ms, logs=None
+portable SHA256SUMS.txt                           210 files OK
+portable ZIP integrity                            OK, 211 extracted files
+portable extracted SHA256SUMS.txt                  210 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            ebd956bdb5033174c7a04eea484de18921cb2efb3e9750a8b9415202dbb33bdc
+dist/Noda-Portable-2026-12-08-multithread-track-solve-300.zip
+                            3411f58b35693630b7f9f6d42e0fd617b1b27fe36fce2cc23d47a2b6ab00a7e6
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+
+## Parallel core operators — 2026-12-08
+
+Completed tasks `#807`, `#808`, `#809` and `#810`. The Rayon work was extended
+from tracking and solving to the CPU operators on the interactive path:
+`src/engine/keying.rs`, `degrain.rs`, `filter_ops.rs`, `normal_map.rs`,
+`uv_warp.rs`, `channels_manager.rs`, `roto.rs`, `procedural_depth.rs` and the
+shared `depth_map::box_blur()`.
+
+Every parallel path writes to disjoint buffers and preserves input order.
+Roto keeps layer compositing sequential in table order; brush stamps stay
+serial per stamp so `build_up` keeps stroke order; motion-blur subframes render
+in parallel but are reduced in sample order.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1017 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+CameraTrack_V01.noda proxy render                  PASS, 960x540, 218 ms, logs=None
+portable SHA256SUMS.txt                           210 files OK
+portable ZIP integrity                            OK, 211 extracted files
+portable extracted SHA256SUMS.txt                  210 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged from previous release
+```
+
+Incremental compilation emitted non-fatal lock-file warnings; all checks and
+tests completed successfully.
+
+```text
+dist/Noda-Portable/noda.exe
+                            f89d19a36e07dd340dcaff3ffbe6d551fecc2f2cef1cb6d02fdbcb3f86153ac9
+dist/Noda-Portable-2026-12-08-engine-rayon-core-ops.zip
+                            5bce650732c2dd27a7a02824200c956a270251a81ab55e57eb54613b15cd40ee
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+
+## Camera Tracker solve crash hardening — 2026-12-08
+
+User report: solving the camera in `CameraTrack_V01.noda` closed Noda.
+
+Evidence: `crash-20261208-110826.log` reports
+`egui-0.29.1/src/hit_test.rs:269`, message `called Option::unwrap() on a None
+value`, on the main thread. The saved crash project was loaded and its camera
+solve ran headlessly without error, so the solver maths was not the failing
+path. The live comp was resaved at 12:07:52, 34 seconds before the crash; the
+pre-crash backup was used as the stable render reference.
+
+Fix in `src/ui/params.rs`:
+* `Solve Camera` / `Cancel Solve` now use one `Button` widget at one source
+  location instead of two `small_button()` call sites, so the widget id stays
+  stable when the solve starts or is cancelled.
+* `finite_full_width()` replaces every `desired_width(f32::INFINITY)` in the
+  inspector, removing non-finite widget geometry from the solve progress bar,
+  survey editor and expression editor.
+* Added `solve_controls_keep_a_stable_widget_rect` regression test.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1018 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+stable pre-crash CameraTrack_V01 backup render     PASS, 960x540, 224 ms, logs=None
+portable SHA256SUMS.txt                           210 files OK
+portable ZIP integrity                            OK, 211 extracted files
+portable extracted SHA256SUMS.txt                  210 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            1db692462158f5872b9c13543f79204f7be7af54dfb509ef851701eb755805f1
+dist/Noda-Portable-2026-12-08-camera-solve-crash-fix.zip
+                            7c480c5a6f94a92fd13ce86552df443324b815c1fcef3e4124f558f447223252
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+```
+```
+
+## Rejected-track clean-up — 2026-12-08
+
+User report: `CameraTrack_V02.noda` solves, but the tracking is not good, and a
+one-click way is needed to delete the rejected trackers.
+
+Evidence from the stored `solve_data`:
+
+```text
+solved frames               73
+observations                21900 (20221 sampled, 1679 behind camera)
+inliers                     9980  (45.6 %)
+RMS                         1.47 px
+tracks with no 3D point     23 / 300
+tracks with zero inliers    35 / 277 points
+per-track RMS range         0.72 .. 2.90 px (median 1.61)
+track_exclusions            [0,1,2,3,4,5]
+```
+
+The Track Quality table judged every row against a fixed 0.1 px "good" ideal,
+so all 300 rows read `reject` and the column carried no information.
+
+Changes:
+
+* `tracking3d_solve::classify_tracks()` is one shared classifier
+  (`NoPoint` / `NoInlier` / `AboveThreshold` / usable) driven by the node's own
+  **Inlier Threshold**, used by both the table labels and the clean-up button so
+  they can never disagree. V02 now reports 96 good, 146 weak, 58 rejected.
+* `tracking3d_solve::prune_rejected_tracks()` deletes the rejected tracks from
+  the solver's own curve — the same slot from the static value and from every
+  keyframe — remaps `track_exclusions` and `ground_tracks` onto the surviving
+  numbering, clears the stale `solve_data` / `solve_overlay` / counters, and
+  reports the survivors. Upstream `Tracking 2D` tracks are skipped and counted
+  separately because that curve is shared.
+* `AdaptedTracks::authored_points` now carries the authored point index through
+  `apply_track_filters`. Before this, the exporter derived the index from the
+  compacted `sources` block, so with six exclusions the table named the wrong
+  point and the clean-up would have deleted the wrong trackers. The exporter
+  and the clean-up both use the explicit mapping.
+* `ops.rs`: the Contact Sheet label badge no longer underflows
+  (`cell_y + cell_h - badge_h - pad`) on a tile shorter than the badge, which
+  panicked in debug builds; the label now falls back to the numeric badge when
+  it cannot fit.
+
+Measurement, so the claim stays honest: pruning the 53 dead tracks on V02
+leaves 247 points, but the re-solve still lands at 1.47 px. The residual is
+geometric, not a track-quality problem — the camera travels 0.103 world units
+at a scene depth of 0.987 (baseline/depth 0.10), giving 5.3 deg of total
+parallax and 0.38 px of median 2D motion per frame.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1023 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable ZIP integrity                             OK, 213 extracted files
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            40255da6010f0e8a2ecfc514e407037d90bf798260c9cc755decfbb73f7a4990
+dist/Noda-Portable-2026-12-08-rejected-track-cleanup.zip
+                            768ee9d2ce46bb9e25d9bf13c92480077ed8b50feb3525fe25cf1080c0daf77b
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## fSpy focal import — 2026-12-08
+
+### Why
+
+`Comps/CameraTrack_V02.noda` had `focal_known = false` and an empty
+`survey_points`. `estimate_focal_length()` in `src/engine/tracking3d.rs` returns
+`None` on its first line when `settings.survey.is_empty()`, so the estimator
+never ran: all 73 frames were solved against the 50 mm seed. The node reported
+`focal_estimated = 50.0`, identical to the seed, which is what made the problem
+visible.
+
+### Measurement
+
+A locked-focal sweep, every other setting untouched, on the real project:
+
+| Focal | RMS px | Inliers | Median frame px |
+|------:|-------:|--------:|----------------:|
+| 120 | 1.5060 | 11399 | — |
+| 85 | 1.5999 | 9449 | — |
+| 50 (seed) | 1.3048 | 12077 | 1.386 |
+| 35 | 1.4127 | 10241 | 1.542 |
+| 28 | 1.2260 | 10630 | — |
+| 25 | 0.9446 | 14264 | 0.963 |
+| 22 | 0.8711 | 14338 | 0.907 |
+| 18 | 0.8623 | 14572 | 0.932 |
+| 14 | 0.9188 | 14464 | 0.954 |
+| 10 | 1.0306 | 14105 | — |
+
+Two checks rule out an artefact. The RMS rises again below 14 mm, so this is a
+minimum rather than a monotonic collapse into a flatter, affine-like solution.
+And the per-frame median improves for every one of the 73 frames (1.386 → 0.963
+at 25 mm, p90 1.638 → 1.046), so the gain is not carried by a subset.
+
+Honest limits recorded with the result: inside the 14–25 mm basin the exact
+value is not identifiable from RMS alone (18 mm wins the aggregate, 22 mm the
+per-frame median), and the recovered baseline/depth ratio still moves between
+0.080 and 0.128 across it, so the geometry remains under-determined. A survey
+constraint is what would settle it. The earlier README claim that "a longer
+lens would be" the fix was wrong and has been corrected: a longer lens measures
+worse, not better.
+
+### Changes
+
+`src/engine/fspy.rs` (new) reads an fSpy project. The file is a binary
+container, not plain JSON: `fspy` file id, format version, state size, image
+size, then the JSON state. The state carries `horizontalFieldOfView` rather
+than a focal length, so the focal is derived. That derivation has a property
+worth stating in code: the solver consumes `focal_mm / aperture_mm`, which
+equals `1 / (2 tan(hfov / 2))` and also `focal_px / image_width`, so the ratio
+is fixed by the field of view alone. An imported focal is geometrically correct
+even when the declared sensor width is wrong; only the millimetre label moves.
+`FspyCamera` keeps `focal_px`, `focal_mm` and `focal_ratio()` so the
+distinction is visible rather than implied.
+
+The reader rejects a wrong file id, an unsupported version, a truncated state or
+image blob, a null `cameraParameters` block (fSpy writes that while the
+vanishing points are still invalid), a state that is not JSON, and a field of
+view outside 1–179°. It is written from the published format description; no
+third-party code or test data is copied, and the test fixtures are synthetic
+byte buffers built in the test module.
+
+`src/ui/params.rs` adds `Import fSpy…` beside the focal readout, plus a
+`set_node_bool` helper. The import writes `focal_known`, `focal`, `cx`, `cy`
+and `focal_source = "authored"` in one edit. Setting the source immediately is
+not cosmetic: the readout shows `focal_estimated` whenever the source is not
+`authored`, so without it the imported value would be invisible until the next
+solve. The status line carries the field of view, the derived millimetres, the
+sensor width they were derived against, the still resolution and the principal
+point.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1035 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable ZIP integrity                             OK, 213 extracted files
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+The library count moved from 1023 to 1035: twelve new tests in
+`engine::fspy`. One process note for the record: the first archive was built
+before `VERSION-Portable.md` was appended, which invalidated one checksum, so
+the checksums and the archive were regenerated and re-verified. Documentation
+has to land before the manifest is generated.
+
+```text
+dist/Noda-Portable/noda.exe
+                            d64d0d522d78f7d63f0d591fef972b369bea3c758e712e5a1ca45ab2cf2dc2b3
+dist/Noda-Portable-2026-12-08-fspy-focal-import.zip
+                            a94ec2ad6d183c14301c233914f7aeed9b8b7db886472533b6e2bf6e3c64c822
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+### Amendment: dead Reference Frame control hidden
+
+The Camera Tracker 3D Track tab showed a `Reference Frame` field that the 3D
+solve never read. Evidence: solving with it set to 1, 12, 36 and 60 produced
+byte-identical results, and `grep -rn reference src/engine/tracking3d*.rs`
+returns nothing at all. Only the 2D tracker reads it — `engine/mod.rs:731`,
+`941`, `1043` — to pick the untracked base frame, and the one place the
+inspector writes it (`tracker_controls`, the 2D inspector) is unrelated to the
+solver.
+
+The field is now hidden on every tab. It stays in the model so existing
+projects keep loading, and the existing `camera_tracker_3d` param-coverage test
+still asserts it is present. The tab-visibility rule moved out of the render
+closure into `camera_tracker_param_visible(key, group, tab)`, which is directly
+testable; two new tests cover it, including a guard that `reference` cannot
+return on any of the four tabs.
+
+This supersedes the binary and archive hashes recorded in the section above. The
+superseded archive was deleted so there is one authoritative artifact.
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1037 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            4c4046be506624662d329509227578946a91279ff1e26b78c190f690e6e52bde
+dist/Noda-Portable-2026-12-08-fspy-import-cleanup.zip
+                            8e498c7f29d1b2886b31745cf2a24e2e430b9f46e2ced942ba69f46ed0d36274
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Solve reliability, inspector legibility and tab layout — 2026-12-08
+
+### Reported symptoms
+
+The artist reported four things after using the panel on a real shot: the
+explanatory text was too small to read; the Solve tab "did not work well"; after
+removing rejected tracks the solve no longer computed — the progress UI appeared
+but no result did; and the fSpy import plus the ground survey were on the wrong
+tabs.
+
+### Diagnosis
+
+The no-result symptom reproduced exactly. Loading `Comps/CameraTrack_V02.noda`
+in its live state (109 points, 73 keyframes, `track_count` 109, `solve_data`
+empty, `filter_enabled` true, `filter_max_error` 0.18) and calling
+`solve_camera_tracker` returned:
+
+```text
+solve failed: need at least 8 shared tracks across two frames
+```
+
+while the adapted tracks carried 109 observations in each of the 73 frames and
+7957 in total — a full histogram of 73 observations per track. The message named
+the one thing that was not wrong.
+
+Instrumenting `solve_camera_tracks` showed two calls per solve: the seed
+evaluation with 109 tracks, then the final solve with **1** track and 73
+observations. `apply_track_filters` had removed 108 of 109 tracks, because
+`filter_max_error` is compared against the solve's per-track residual and the
+shot solves at 1.3 px, not 0.18 px. One track cannot satisfy
+`min_shared_tracks = 8`, so the bootstrap failed. The reason it computed —
+"bootstrap frames do not constrain depth" — was then thrown away by a `?` at
+`let (second_pose, _) = bootstrap?;`.
+
+A third fault hid both. `CameraSolveEvent::Done` handled `Err` by setting
+`self.status` only. The status bar is transient and the panel reads its numbers
+from the node, so a failed solve left the Solve tab showing the previous run's
+figures with no indication that anything had happened.
+
+### Changes
+
+`src/engine/tracking3d.rs` gains `solve_camera_tracks_verbose`, returning
+`Result<CameraTrackSolution, String>`; `solve_camera_tracks` becomes a `.ok()`
+wrapper so existing callers are unchanged. Every early return now carries a
+distinct reason: empty range, no observations, no track ids, no frame sharing a
+track with frame 0, too few shared tracks (with the counts), and the bootstrap
+failure (which names the two frames, the shared-track count and the fact that
+the count is not the problem).
+
+`src/engine/tracking3d_solve.rs` calls the verbose entry point and reports
+`format!("solve failed: {reason}")`. It also guards the filter: if applying it
+would leave fewer tracks than `min_shared_tracks.max(MIN_PNP_POINTS)`, the error
+gate is skipped, `apply_track_filters` runs again with `filter_enabled = false`
+so authored exclusions still apply, and a note is appended to the report status.
+`CameraSolveSettings` already derived `Clone`, so the second pass costs one
+clone of a small struct.
+
+`src/app.rs` writes the failure into `solve_status` on the node and marks the
+project dirty.
+
+`src/model/node.rs` raises `Maximum Track Error (px)` from 0.15 to 2.0. The
+parameter is compared against the solve residual, so the old default rejected
+every track on real footage; 2.0 sits under the 3 px Inlier Threshold and above
+a normal 1080p residual.
+
+`src/ui/params.rs` doubles the inspector body text from 9 pt to 18 pt through
+`CAM_TRACKER_TEXT`, with headings at `CAM_TRACKER_HEADING` (19 pt). Rows that
+share a line with that text now use `horizontal_wrapped` so they wrap instead of
+clipping; the per-track table drops `.small()` and scrolls on both axes. The
+`Average Solve Error` band derives from the Inlier Threshold instead of a fixed
+0.1 px gate. `Import fSpy…` moves to `camera_tracker_camera_controls`, which now
+takes `frame`, `auto_key` and `changed`. `camera_tracker_ground_controls` moves
+from the Solve tab to the top of `camera_tracker_export_controls`, gains an
+introductory paragraph explaining the cross-tab dependency on the Ground column,
+and is retitled `Ground Survey`.
+
+### Measurement
+
+Same project, same 73 frames, 22 mm authored, after the clean-up:
+
+| | Before | After |
+|---|---|---|
+| Solve result | error, no keys written | 73/73 frames, RMS 1.2756 px |
+| Inliers | — | 5548 / 7957 |
+| Tracks reaching the solver | 1 (filter) | 109 (filter skipped, exclusions kept) |
+| Panel after a failure | previous numbers, no reason | reason written to `solve_status` |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --release --lib                         1039 passed / 0 failed / 5 ignored
+cargo test --release --bins                        2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+Two new tests: `track_filter_that_would_destroy_the_solve_is_skipped` (a
+zero-pixel gate still produces a solved camera, `filtered_tracks == 0`, and the
+status names the skip) and
+`solver_names_the_geometry_reason_instead_of_the_track_count` (twelve tracks
+that never move fail with a geometry reason and never with the shared-track
+message). The library count moved from 1037 to 1039.
+
+```text
+dist/Noda-Portable/noda.exe
+                            05e0dced822c7c94be8410a460f90bb1883a2a40cab5cc64a754f87cba1770e1
+dist/Noda-Portable-2026-12-08-solve-reliability-ui.zip
+                            52f40fba0d106421adea37c1a0e9205a8d6fe165df61f6beb6fe7e4e203639f1
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-08 — Inspector text 13 pt
+
+18 pt was readable but oversized; the Camera Tracker 3D body text is now 13 pt
+with 14 pt headings, and the whole node follows the same two constants.
+
+| Item | Before | After |
+| --- | --- | --- |
+| Body text | 18 pt | 13 pt |
+| Headings | 19 pt | 14 pt |
+| Track table header / cells / verdict | 11.5 pt (Body style) | 13 pt |
+| `Track Quality` collapsing header | 11.5 pt | 14 pt |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1040 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+One new test: `camera_tracker_text_stays_in_the_readable_band` holds the size
+inside 12–15 pt, keeps the heading exactly one point above the body, and keeps
+the body above the app's 11.5 pt `Body` style. The library count moved from
+1039 to 1040.
+
+`SHA256SUMS.txt` is now BOM-free with LF endings. The previous manifests used a
+BOM and CRLF, so `sha256sum -c` failed on every line; the manifest now verifies
+with the stock tool instead of a bespoke script.
+
+```text
+dist/Noda-Portable/noda.exe
+                            2a61d34f1707e1f66cf49eb553657b999e74712819272a495584ae23b7970adb
+dist/Noda-Portable-2026-12-08-inspector-text-13pt.zip
+                            183bf294da964b127e4f89f069bf1ade78a7bbd6272b4b52c99fc8337d617b3d
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## 2026-12-08 — Inspector and gizmo pass
+
+| Item | Before | After |
+| --- | --- | --- |
+| Transform 2D Move response | 0.35 of pointer delta | 0.07 (`TRANSFORM_DRAG_SLOWDOWN` 0.2) |
+| Transform 2D rotation response | 1:1 | 0.2 |
+| Transform 2D scale exponent | 0.55 | 0.11 |
+| Numeric box beside a slider | clamped to the parameter range | unbounded, same drag speed |
+| Linked X/Y partner | clamped to the range | follows the delta freely |
+| Adjust HSV Value | box only | box + slider over −1…2, writes back only when moved |
+| Adjust HSV Hue | slider only | colour strip above the slider |
+| File Out | viewable: no · render: menu only | viewable · `Render` + `Range` in its action row |
+| Inspector action row | `ui.horizontal`, clipped under ~350 px | `horizontal_wrapped` |
+| Reset | `Reset All` in header + duplicate in footer | one `Reset`, immediately after Presets |
+
+The clipping was the real cause of "File Out only has Presets": at 340 px the
+row ended at x=349 with `AutoKey` half off the panel and `Bypass` never drawn,
+so both were unreachable on every node, not just FileOut. The footer Reset was
+also worse than the header one — it replaced `node.params` wholesale instead of
+matching by key, so it could drop parameters a newer version had added.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1042 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+Two new tests: `adjust_hsv_draws_the_hue_strip_above_its_slider` renders the
+inspector headlessly and counts gradient meshes (1 for Adjust HSV, 0 for
+Grade), and `adjust_hsv_value_gets_a_slider_without_a_bounded_range` pins the
+unbounded box plus its soft window. Three tests changed with the behaviour they
+described: the gizmo rotation expectations now scale by
+`TRANSFORM_ROTATE_DAMPING`, `view Output1` routes a FileOut into the viewer
+instead of rejecting it, and the graph header button is expected on a FileOut.
+The library count moved from 1040 to 1042.
+
+```text
+dist/Noda-Portable/noda.exe
+                            28e5c3e9801b73c580ab9d4b7394c113ea454c1ef11cfd3a85c0af55a6249352
+dist/Noda-Portable-2026-12-08-inspector-gizmo-pass.zip
+                            0f79b42fdcf17037022d957ffe775e65d2020f3ca8ae9c49399d78f0d85b3c2c
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## File Out render and File In playback cache — 2026-12-08
+
+### What changed
+
+| Item | Before | After |
+| --- | --- | --- |
+| FileOut still write | authored resolution | fitted to project format, resize reported |
+| FileOut range write | frame rejected, empty container | every frame fitted, fitted count reported |
+| Movie FileIn playback | new FFmpeg + full rescan per frame | one sequential decoder for up to 16 frames |
+| Backwards movie scrub | new FFmpeg + full rescan | bounded decoded-frame cache |
+| Movie seek / colour-flag change | same decoder path | new stream at the exact requested frame |
+| Decoder failure | — | frame-accurate `select` fallback |
+
+The root cause was measured, not guessed: `Comps/CameraTrack_V02.noda` has a
+3840×2160 FileIn plate, a 1920×1080 project format and FileOut format index 8
+(MP4). `MovieWriter::write_frame` returned
+`frame is 3840x2160, movie is 1920x1080`; `finish()` still wrote a 261-byte
+container. A one-off harness using the shipped `fit_to_format()` helper wrote
+three frames from that exact project: 3840×2160 → 1920×1080 on every frame,
+**415,159 bytes**, `ffprobe` reporting three frames at 1920×1080. The harness
+was removed after the check; the permanent regression tests cover the same
+mismatch with generated frames.
+
+The playback cache reuses the FFmpeg process only for full-resolution,
+forward playback (`target.is_none()`). Tracker analysis keeps its existing
+proxy stream and single-use frames, so cached viewer frames cannot displace the
+small analysis proxies or change tracker measurements.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1046 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+real CameraTrack_V02 FileOut export                415,159 bytes, 3 frames, 1920x1080
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+Two new tests: `native_playback_stream_matches_frame_exact_decode` compares
+streamed frames with `frame()` on a generated clip, and
+`movie_file_in_reuses_one_decoder_across_playback_frames` proves that three
+played frames share a decoder, a backwards scrub does not advance it, and
+`clear_files()` drops the stream. Both ran with FFmpeg available; no test was
+skipped.
+
+```text
+dist/Noda-Portable/noda.exe
+                            d9a1352a314939916bcee22b149ce6fd027822bbcd8b277060170b345dfd0f3d
+dist/Noda-Portable-2026-12-08-fileout-cache.zip
+                            9b9a799e0c1b5f75b2e8f6f6d5466fff23226ef14aa6608a4c49c11fe69f50c8
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Transform 2D gizmo, second pass — 2026-12-08
+
+| Item | Before | After |
+| --- | --- | --- |
+| Ring radius | `0.22` of shorter side, 40..140 px | `0.11`, 20..70 px |
+| Painted scale square | 9 px | 4.5 px |
+| Painted rotate dot | 5 px | 2.5 px |
+| Painted centre crosshair | ±7 px | ±3.5 px |
+| Handle / ring hit radii | 14 / 9 px | unchanged |
+| Global drag slowdown | 0.2 (5x slower than original) | 0.1 (10x slower than original) |
+| Move / rotation / scale response | 0.07 / 0.2 / exponent 0.11 | 0.035 / 0.1 / exponent 0.055 |
+
+The first pass reported "still too fast" and "2x too big", so both numbers were
+halved rather than inventing a new interaction model. Hit radii were kept
+large: the visible handles are smaller, but grabbing them is not harder.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1048 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+Two new tests: `transform_gizmo_stays_half_the_old_painted_size` pins the ring
+(on a 400x300 rect: 33 px, down from 66; capped at 70, down from 140) and the
+painted handle sizes, while asserting that hit radii remain larger than the
+painted handles. `transform_drag_is_at_least_twice_slower_than_the_first_pass`
+pins a 0.05..0.1 band for the global slowdown so it cannot silently drift back
+up. The scale-direction test was changed to derive its expectations from the
+ring radius instead of hard-coded pixel distances.
+
+```text
+dist/Noda-Portable/noda.exe
+                            e7fa23f22e82bf1bd9a0b63c1b58a86a4d604f2411c2d154ddd8a4650566c3ad
+dist/Noda-Portable-2026-12-08-gizmo-half.zip
+                            41365817f841e01bb2f1c3ad0c96a44a8ea19ae583409389b8717879ae2d3a13
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Direct-manipulation Transform gizmo + File Out Render — 2026-12-08
+
+### Diagnosis
+
+The inspector's Render button was probed headlessly in both the wide and
+narrow header layouts: a simulated press and release pushes exactly one
+`Action::RenderNode(1)`. The click was never dropped. The real defect was in
+the destination: on a movie FileOut, `RenderCurrent` called
+`write_still_display()` with the movie format, which opens `MovieWriter` and
+replaces the finished range clip with a one-frame movie at the same path.
+That is indistinguishable from "the button does nothing".
+
+The gizmo had the same class of mismatch: `apply_transform_drag()` multiplied
+every pointer delta by a damping factor and integrated it into the live value.
+The handle therefore never arrived at the cursor, and halving the factor twice
+only made it arrive more slowly. Damping was removed from normal drags rather
+than retuned again.
+
+### What changed
+
+| Item | Before | After |
+| --- | --- | --- |
+| Move drag | `delta * 0.035`, integrated | exact pointer position from press snapshot |
+| Rotate drag | `delta * 0.1`, integrated | 1:1 accumulated pointer angle |
+| Scale drag | `ratio.powf(0.055)` | `pointer projection / press projection` |
+| Ctrl/Cmd drag | 0.3 of the damped value | 30% toward the exact target |
+| Press snapshot | not stored | `TransformDrag::start`, live values kept for painting only |
+| FileOut Render target | first output node | the FileOut being edited (`RenderNode(id)`) |
+| Movie Render output | one-frame movie over the range file | `Test.0018.png` preview beside it |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1051 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+extracted --selftest PNG hash                      unchanged
+```
+
+Four new tests: `transform_move_handle_is_hooked_to_the_pointer_until_release`
+checks three absolute pointer positions and the Ctrl/Cmd opt-out,
+`transform_scale_handle_reaches_the_pointer_without_compounding` checks that
+successive 1.5x / 2.0x / 0.75x targets do not accumulate,
+`movie_render_button_writes_a_preview_beside_the_movie` pins the preview path
+for both plain and padded movie names, and
+`fileout_inspector_render_button_targets_that_node` clicks the real inspector
+widget headlessly and asserts `RenderNode(1)`. The old damping-band test was
+removed because the damping constants no longer exist.
+
+```text
+dist/Noda-Portable/noda.exe
+                            681b347b3eaad416e55be92310f3d34e5bd25923c62113f0e9665965c04be9e4
+dist/Noda-Portable-2026-12-08-direct-manipulation.zip
+                            af924090bfc08a53642f0c78688e1b24a742e4a3b7f4463fce7e3c4ca2674f00
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Live viewer drags and Graph Editor F framing — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Viewer parameter drag | dirty frames deferred while any pointer was down, downstream picture one frame late | `viewer_edit_pending` requests a Preview rebuild on the same frame |
+| Node-layout drag | deferred | unchanged: still deferred, full refresh waits for release |
+| `F` on Curve tab | routed to the dope-sheet branch with `Rect::NOTHING`, 80 px fallback zoom | routed to `CurveEditor`, frames with the real curve plot |
+| `F` just after switching tabs | stale/cleared rect could use the fallback | last curve geometry retained across tab switches |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1054 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+```
+
+Three new tests: `viewer_parameter_drag_renders_live_while_the_pointer_is_down`
+pins the rebuild request while a pointer is down,
+`f_frames_keys_in_the_hovered_animation_editor` checks the Timeline / Dope /
+Curve routing with the other editor's rect cleared, and
+`curve_tab_f_uses_the_curve_plot_width_not_the_cleared_dope_rect` checks that a
+34-frame span occupies more than 450 px with the real 490 px plot and under
+100 px with the old empty rect.
+
+```text
+dist/Noda-Portable/noda.exe
+                            bcee49e70f6f23c5e666872f0cafd0f26ec58df6e617588eea2050d778a902fa
+dist/Noda-Portable-2026-12-09-live-viewer-f-framing.zip
+                            eb77ed5806c75de330e02db0d1a6d7fa7d4cffb210838588845d8c690914da2d
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Contrast Lum manual entry — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Contrast Lum slider | 0.75–1.25 | unchanged |
+| Numeric entry above 1.25 | clamped back to 1.25 on the next repaint | kept, e.g. 2.0 |
+| Slider drag | wrote the parameter directly | writes a clamped copy only when moved |
+
+`egui::Slider` clamps the value it receives on every repaint. Any slider range
+narrower than the parameter's authored range now uses `add_soft_slider_f32`,
+which already protected Adjust HSV's unbounded Value. This is general, not a
+ContrastLum-only special case: other narrow windows get the same treatment.
+
+A second report about Brightness and other nodes after Transform 2D could not
+be reproduced. CPU rendering with and without an upstream Transform, the
+inspector controls and auto-insertion into a downstream link were all checked;
+`brightness_applies_after_an_upstream_node` now pins the render chain.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1056 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            933761090aafc17578d3cd1316953f8336487a2533dab89dfcdc4af01a8f0428
+dist/Noda-Portable-2026-12-09-contrast-manual-entry.zip
+                            359b60b874462ed15bbb1e2e5723657c0e5b0fca692f6f43eb205fa64cb78197
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Camera 3D backdrop and FBX import — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Camera 3D still reference | no in-node option | Backdrop image, enable toggle, opacity and distance |
+| Backdrop in scene | n/a | drawing aid only; not pickable, not compiled, not rendered |
+| FBX camera import | unsupported | ASCII/binary FBX 7.x camera, lens and animation curves |
+
+The new `src/engine/fbx.rs` parses the generic FBX node tree without adding a
+dependency. It interprets only camera models, their lens properties and the
+`AnimationCurve` chains attached to them. `apply_fbx_camera()` in the inspector
+replaces the camera node's transform and lens keys with linear samples.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1061 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            cb43aeabb7a561f71a9638747cc91a05f9875ff2f78db50ee30dae5c7f59b1a4
+dist/Noda-Portable-2026-12-09-camera3d-backdrop-fbx.zip
+                            2ebe11729895468ac47b93698f4d244aae4d1b27bfa503ae1ed4156e7a7a1bd1
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Floating panes and real-world FBX import — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Main panes | fixed docked slots | detach/attach and maximise icon in every pane header |
+| Second monitor | not possible | detached panes are native windows with persisted monitor-space geometry |
+| Workspace layout | divider ratios only | per-workspace docked/floating state, with a reset command |
+| FBX import | synthetic fixtures only | Blender and Maya binary FBX 7.x files parsed correctly |
+
+The FBX fixes cover the binary node-name length prefix, absolute end offsets,
+child-list NULL records, one-byte `C` bool properties, typed `NodeAttribute`
+camera lenses, and inch-to-millimetre `FilmWidth` conversion. Animated film
+width is sampled as well as focal length.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1063 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK, 213 extracted files
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                            f024a550efd8f71b5f9c46a66f5bba71c7e7d0affffebe3bb23d600550a296a1
+dist/Noda-Portable-2026-12-09-floating-panes.zip
+                            5d99e9cac05e98c3c700d10804bb2c063a420c58681817c98cfc988615303d50
+extracted --selftest PNG
+                            5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+
+## Camera 3D live IMG backdrop — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Camera backdrop | external still chosen in Parameters | optional IMG socket accepts any comp branch; connected input wins |
+| Parameter picker | always editable | `Show Background` / `Background Image` hidden while IMG is wired |
+| Mixed data/image node | Camera 3D had no image socket | IMG plate added without turning the camera into an image filter |
+| Old projects | saved with no IMG slot | socket added on load |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1066 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           49cefb89c3548433f330e47dfcccda93f2567d68eb7254cb6557708ebe1a76f5
+dist/Noda-Portable-2026-12-09-camera-img-backdrop.zip
+                           a1dcb825ff603702819c9209d6b9857e01e95d37204a5f4702febc38202a5418
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+
+## Camera 3D inspector layout — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Camera 3D parameters | one long flat grid | Translate/Rotate/Scale open; Lens/Distortion/Backdrop folded behind triangles |
+| FBX import | bottom of the inspector | directly under the node header |
+| Parameter information | reset hint only | explanatory tooltip on titles, switchable in Preferences |
+| Other nodes | unchanged | unchanged, except the global tooltip preference |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1069 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           e5d626c856a7812bec0a43b55907ca9534487ec78ed3b5246c21cb92b2c70d51
+dist/Noda-Portable-2026-12-09-camera3d-inspector.zip
+                           07381578e733e914a2515de1834ccddbe79ac984408904e7dd483703fb0cd853
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+
+## Parameter drawers everywhere — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Drawers | Camera 3D only | every grouped node except Viewer, File In and File Out |
+| Marker | Unicode triangle rendered as a square | filled triangle matching egui's CollapsingHeader / Driven controls |
+| Defaults | Camera 3D specific | primary groups open, secondary groups folded |
+| Ungrouped nodes | flat grid | unchanged |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1070 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           b504b43788bc9ddf050f2a67dc649f149207db301ec1b66c020d49580e41bcfa
+dist/Noda-Portable-2026-12-09-parameter-drawers.zip
+                           913fdc16193e94a6056db1d104e9e7fe2f3fd81814ae58dcaae0a44612ad0f54
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+
+## No animation controls on File I/O and Viewer — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| File Out inspector | AutoKey / Key All / Clear Keys / Viewer toggle | render controls only |
+| File In inspector | key squares and animation buttons | no animation controls |
+| Viewer inspector | key squares and animation buttons | no animation controls |
+| File Out in node graph / `view` script | viewable | no Viewer action |
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1072 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           701063906f1d46ac4873a8236300265b805e38dcffd80fc43f2abfb8c6186db3
+dist/Noda-Portable-2026-12-09-no-anim-io-viewer.zip
+                           804afa73ef68c71ede8a0d379f4d8b07dcf23dabcb7a8d0c31e0d9984551b1ea
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+
+
+## Scene 3D node growth — 2026-12-09
+
+| Behaviour | Before | After |
+| --- | --- | --- |
+| Scene 3D tile | fixed 150×34 box | 150×60 for a fresh two-object hub |
+| Object sockets | five dots squeezed into a thin body | one 20 px row each; five objects give 150×120 |
+| Title strip | always 21 px | grows with the tile up to 54 px |
+| CAM / OUT | top and bottom edges | unchanged, so wiring conventions stay the same |
+| Render path | — | unchanged; graph presentation only |
+
+The change is confined to `Node::size()` in `src/model/graph.rs` and the
+shared header geometry in `src/ui/graphview.rs`. Project files store no node
+size for Scene 3D, so old comps pick up the taller tile on load without a
+migration.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1074 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           fc6822bdebb99ddee0586a2cf89ee2e25ea29fab1086c3472705ded84e946cd5
+dist/Noda-Portable-2026-12-09-scene3d-node-growth.zip
+                           86047489014fffbf4d67d987e754f4cf174619d4f0e15273fb78748b4c73ec22
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+
+## Camera Tracker 3D distribution gate — 2026-12-09
+
+The first gate targeted Camera 3D by mistake and is superseded by this build.
+Camera 3D and every other 3D tool remain active; only the 3D solve is withheld.
+
+| Surface | Before | After |
+| --- | --- | --- |
+| Shelf / Add Tool menu / node menu | Camera Tracker 3D offered | not listed |
+| Script `CameraTracker3D(...)` | created a node | refused with a clear error |
+| Auto Track / Solve | ran on the tracker | reports that the build is disabled |
+| Validation scene / solve export | available | reports that the build is disabled |
+| Saved projects | — | still load; a tracker in an old comp is inert |
+| Camera 3D and other 3D nodes | active | unchanged and fully active |
+
+The single gate is `CAMERA_TRACKER_3D_ENABLED` in `src/model/node.rs`. Creation
+paths call `NodeKind::is_creatable()` / `creatable_of_category()`. The kind
+stays in `NodeKind::ALL` so class-name parsing and project migration are not
+disturbed; the solver is only blocked at its creation and action entry points.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1076 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           1df2ae48af3102a1aa8e10f3585824c084789411c088fc75ef18788d22ddaa72
+dist/Noda-Portable-2026-12-09-camera-tracker3d-disabled.zip
+                           00105f2c94ee7c0e30be450357808a42cf32f2af60350793dd841483f357f2ee
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Per-drawer Link X/Y and larger drawer titles — 2026-12-09
+
+Transform 2D used one node-wide **Link X/Y** switch, so linking Translate also
+linked Scale and Pivot. Each drawer now owns its link state.
+
+| Surface | Before | After |
+| --- | --- | --- |
+| Link X/Y scope | one toggle per node | one toggle per drawer (`drawer:<group>`) |
+| Transform 2D | Translate, Scale and Pivot linked together | Translate, Scale and Pivot link independently |
+| Toggle placement | grey Controls row | value column of each drawer header |
+| Ungrouped pairs (Corner Pin) | Controls row | unchanged: node-wide Controls checkbox |
+| Drawer title size | 9.0 (smaller than the controls) | 12.5, i.e. `theme::PARAM_LABEL` + 2 |
+| Parameter name size | 10.5 in the grid, 9.5 in Roto/Retime/ColorLookup | `theme::PARAM_LABEL` everywhere |
+
+`theme::PARAM_LABEL` (10.5) and `theme::DRAWER_TITLE` (12.5) are the single
+source of truth for these two sizes. `linkable_drawer_groups()` decides where
+the toggle lives: a node with grouped linkable pairs puts one checkbox in each
+of those headers and drops the Controls-row one; a node with no such group
+keeps the node-wide fallback. `group_has_linkable_xy()` requires both halves of
+a pair to sit in the same drawer, so Translate can never drag Scale.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1078 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           1acb4b64e806ca919f505df841737edcb50137df90ff340ac541541c00cf0a25
+dist/Noda-Portable-2026-12-09-per-drawer-link-xy.zip
+                           22a8a20f58c29891cab55fc902786fa5e5b2d23a1bfa03de834fb2ec88698cf7
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Material 3D channel sockets — 2026-12-09
+
+Material 3D had one data socket, HEIGHT. It now carries one image per PBR
+channel, and a wired plate takes over the control it drives.
+
+| Surface | Before | After |
+| --- | --- | --- |
+| Material 3D sockets | `HEIGHT` | `HEIGHT`, `COLOR`, `METAL`, `ROUGH`, `CO` |
+| Node tile | 150 × 34 | 150 × 100 (20 px per socket) |
+| Graph captions | all five read `IN` | each socket named |
+| Inspector | flat Inputs list | one row per channel, inside its drawer |
+| Wired channel | no effect | slider greyed and inert, tooltip names the source |
+| Base Colour plate | — | replaces the albedo (picker neutralised to white) |
+| Metallic / Roughness plate | — | luminance per texel |
+| Cutoff plate | — | per-texel alpha threshold |
+| Saved comps | — | gain four empty sockets on load; HEIGHT keeps slot 0 |
+
+Slot constants live in `src/model/graph.rs` (`MATERIAL_HEIGHT_SLOT` … 
+`MATERIAL_CUTOFF_SLOT`, `MATERIAL_INPUT_COUNT`). The compiler carries them as
+`MaterialSources`, which the renderer resolves at the current frame, exactly as
+it already did for HEIGHT. `PbrMaterial` gained `metallic_texture`,
+`roughness_texture` and `cutoff_texture` with `metallic_at`, `roughness_at`,
+`cutoff_at` and a `shade_at` BRDF entry; the rasteriser now shades per texel and
+reads the cutoff per texel. The opt-in GPU preview still uploads the authored
+scalars, which is why METAL and ROUGH are not neutralised in the compiler.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1084 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           c3ddca6a67556566d89ab89ba90fac76079b3bf3e78ee57926b4b8d8ffdef475
+dist/Noda-Portable-2026-12-09-material3d-channels.zip
+                           5dee2fe5b649108bafdf3b9dc2c63720933860ba8ec04682d40c05c091422ef9
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Model 3D multi-format import — 2026-12-09
+
+Model 3D reads four formats, dispatched by extension in
+`src/engine/scene/import.rs` (`.glb`, `.gltf`, `.obj`, `.fbx`). The open dialog
+offers a combined filter plus one per format.
+
+### What changed
+
+`src/engine/scene/model.rs` is new and owns the interchange type: `Model`,
+`ModelPart`, and the sampled animation (`Animation`, `AnimNode`, `PartAnim`,
+`Vec3Track`, `RotateTrack`). `Model::part_world(index, time)` returns the baked
+rest matrix for a static file and the evaluated hierarchy matrix for an
+animated one, so every caller can use it unconditionally. Tracks clamp at their
+ends and `time_for_frame` maps project frames to model seconds, which makes a
+scrub deterministic regardless of the render range.
+
+`gltf.rs` gained text-glTF support. Buffers and images now resolve through a
+`Sources` struct holding a buffer list and an optional base directory, so a
+`.gltf` can read sibling `.bin` files, base64 `data:` URIs and external image
+files. `BufferDef`/`BufferViewDef` carry buffer indices; `ImageDef` carries a
+`uri`. `base64_decode` and `percent_decode` are local helpers, so no new crate
+was added.
+
+`obj.rs` is new: it splits faces into one part per `o`/`g`/`usemtl` run and
+reads a `.mtl` library for `Kd`, `Ke`, `Ns` (remapped to roughness), `d`/`Tr`
+and `map_Kd`, with map option flags stripped. `fbx_model.rs` is new: it reads
+`Geometry` polygons, per-polygon material assignment, layer normals and UVs,
+`Model` transforms (including `PreRotation`), materials and the
+`AnimationCurveNode`/`AnimationCurve` TRS channels. `engine/fbx.rs` keeps its
+container parser and now exposes `parse_tree` plus a public `Node`/`Prop`, so
+binary and ASCII decoding is written once.
+
+FBX conversions are folded into a single root matrix: translations are scaled
+by `UnitScaleFactor / 100` (centimetres to metres) and Z-up files get a -90°
+turn about X. Rotations keep FBX's default XYZ Euler order via
+`euler_xyz_matrix`, which is deliberately not Noda's ZXY knob order.
+
+`Model` construction moved out of `gltf.rs`, so `CompiledModel` now holds an
+`Arc<Model>` produced by whichever loader ran. The rasteriser and the viewport
+evaluate `model.world * part_world(index, time)` per part; `pick_model` uses the
+same matrix so picking follows an animated silhouette.
+
+Alembic is **not** implemented. `.abc` is recognised and refused with an
+explanatory message rather than a generic unsupported-format error.
+
+### Tests added
+
+`model` (7), `gltf` (6, including an inline `data:` URI and a missing-buffer
+case), `obj` (7, one of which loads the real `3DIcons/Camera.obj` Blender
+export and checks its MTL colour and roughness), `fbx_model` (8, including
+Z-up conversion, parent-child motion, per-polygon materials, sampled curves,
+disk naming and cache reuse), `import` (3), and one engine render test
+(`scanline_render_samples_an_imported_animation_per_frame`) that renders an
+animated FBX at frame 0 and frame 24 and asserts the silhouette moves right.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1113 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           809324767625ec0923108d13fa54a5f204f82546109f21ea5e3812beffe3bef7
+dist/Noda-Portable-2026-12-09-model-formats.zip
+                           4dea557ac693fa3de875e2a2da2c8020b06b13644a0c8e0ba68fc6c44a9e508a
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Alembic import and glTF animation — 2026-12-09
+
+The two gaps left open by the multi-format release are closed, against the two
+reference assets the artist supplied: `SpiderBot.abc` (46 786 856 bytes) and
+`SuzanneAnim.glb` (71 152 bytes).
+
+### What changed
+
+`src/engine/scene/alembic.rs` is new. It reads Ogawa and AbcCoreOgawa with no
+external library and no HDF5:
+
+* **Container** — 16-byte header (`Ogawa`, frozen flag, big-endian version 1,
+  little-endian root offset), groups of `uint64` child offsets where the top bit
+  marks a leaf blob and `0` is an empty slot, and blobs of `uint64` length plus
+  payload.
+* **Archive** — six root children: archive version, file version, top object,
+  metadata string, time-sampling table, indexed metadata.
+* **Objects** — property group first, child objects next, child-name table last
+  with a 32-byte hash trailer that is skipped.
+* **Properties** — the packed `uint32` header (type, size hint, POD type,
+  extent, time-sampling flag, first/last-changed flag, metadata index), whose
+  size hint decides whether the following numbers are 1, 2 or 4 bytes wide.
+* **Samples** — scalar properties store one blob per sample, array properties
+  store `[data, dimensions]` pairs, and every blob begins with a 16-byte key to
+  skip. An array's element count follows from the payload length and the
+  property extent when no dimensions are stored.
+
+`AbcGeom_PolyMesh_v1` becomes a `Mesh`: faces are fanned into triangles, normals
+are rebuilt with the new `Mesh::recompute_normals` when the file has no `N`
+array, and `visible` hides an object. `AbcGeom_Xform_v3` `.vals` samples become
+a `MatrixTrack`, which is a new whole-matrix track in `model.rs`, so shear and
+non-uniform scale survive. Alembic's `M44d` multiplies row vectors, so matrices
+are transposed into Noda's column-vector convention.
+
+`gltf.rs` now reads `animations[].channels` and `samplers`. Interpolation is
+`LINEAR`, `STEP` (expanded into held segments a linear sampler can evaluate) and
+`CUBICSPLINE` (values kept, tangents dropped). Rotations are quaternions and
+slerp along the short arc. The node hierarchy is kept instead of flattened, so a
+parent channel carries its children, and `Animation` gained `part_node`, a
+part-to-node table, because one node can carry several primitives.
+
+Both formats forced one correction in `model.rs`: `PartAnim::local(t, rest)`
+now **replaces** the channels a track carries and inherits the rest pose for the
+channels it does not, instead of composing the track on top of `rest`. The old
+compose double-applied the rest transform of any node authored away from the
+origin, and would have dragged a rotation-only clip to the origin. FBX keeps its
+Z-up to Y-up conversion in a synthetic parent node for the same reason, so
+animating a root no longer discards it.
+
+### Reference assets
+
+```text
+SuzanneAnim.glb   1 part, 968 triangles, 1 s, 2 LINEAR channels
+                  translation z -4.7647 -> +2.5677 over frames 0..24
+SpiderBot.abc     17 parts, 949 570 triangles, 250 samples, 10.375 s at 24 fps
+                  archive metadata FramesPerTimeUnit=24.0, _ai_Application=Blender
+                  world bounds (-42.9, -3.5, -46.5) .. (41.4, 118.2, 51.1)
+```
+
+Alembic is unitless and is imported without conversion, so the SpiderBot wants
+**Scale** 0.01 on the node. Points, curves, cameras and deforming point
+positions are out of scope; a deforming mesh imports at its first sample.
+
+### Tests added
+
+`alembic` (4: a one-triangle mesh through a hand-built Ogawa container, an
+`xform` `.vals` array becoming a matrix track, non-Ogawa rejection, POD widths),
+`gltf` (4: a GLB that translates and rotates its node, a rotation-only channel
+keeping the authored translation, a stepped channel holding until its next key,
+a GLB without animation staying static), `model` (2: a rotation-only track
+keeping rest translation and scale, a whole-matrix track replacing every
+channel), and `import` (the known-gap Alembic test was replaced by the
+every-extension-has-a-loader test covering `.abc`).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1122 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           2f0c94e707fdc5d1ec64df47fd2b7593b51cc9bc955b777352a47c34e7a7d77d
+dist/Noda-Portable-2026-12-09-alembic-gltf-animation.zip
+                           5d437751f8cce63fe2cff43e1964e2c933ae7941b1a41fb4db76ca4e68f8bb15
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Light intensity lock and viewer size — 2026-12-09
+
+Three defects reported from the inspector and the viewer header of
+`Comps/Scene3D.noda`.
+
+### Intensity travel and lock
+
+`Light3D`'s `intensity` parameter keeps its authored `0 .. 100` range, but the
+inspector now narrows its slider to `1 .. 5` through the existing
+`param_slider_range` hook, which is what routes the row through
+`add_soft_slider_f32` — the clamped-copy slider that lets a typed value live
+outside the travel window without being pulled back on the next repaint. The
+same hook already narrowed Contrast Luminance to `0.75 .. 1.25`.
+
+The row gained a `Lock` checkbox backed by a new `intensity_lock` boolean
+parameter, so the state is serialised with the node, undone with the undo stack
+and reopened with the project. The toggle is drawn inside the Intensity row and
+skipped as a row of its own; checking it wraps only the slider in
+`add_enabled_ui(false, ..)`, which greys the handle and drops its interaction
+while the `DragValue` above stays live. In a pane narrower than 240 px of value
+column the toggle degrades to a bare box with the same tooltip, so the row
+cannot overflow.
+
+### Viewer size behind a camera
+
+`viewer_full_size()` asked `upstream_of_kind(view, FileIn)` for the intrinsic
+size of the displayed image. That breadth-first search crossed every node,
+including a `Camera 3D` or `Projector 3D`, whose `IMG` socket is a viewing plate
+rather than the composited raster. In `Comps/Scene3D.noda` the chain is
+`Viewer1 <- Scanline Render1 <- Scene 3D1 <- Camera 3D1 <- FileIn1`, and
+`FileIn1` is `C:/Users/MU/Pictures/Chambre.jpg`, **864 x 648**. The viewer
+caption therefore read `864x648` while `Scanline Render1` renders **1920x1080**,
+which `--project-render` confirms
+(`project render id=11 frame=0 scale=1 -> 1920x1080`).
+
+The search is now `upstream_file_in()`, which stops at a camera or projector, so
+the viewer falls through to the rendered frame and reports the project format.
+The same value feeds `edit_space_map` for mask editing, so painting over such a
+comp is now keyed to the real frame size. A still reached through a plain filter
+chain still reports its own intrinsic size.
+
+### Tests added
+
+`ui::params` (3: the intensity slider travelling 1..5 while the authored range
+stays 0..100 and other light parameters keep their full travel, the lock
+parameter defaulting to unlocked and carrying the right label and group, and a
+headless draw of the Light inspector in both lock states proving a typed 500
+survives a repaint), `app` (2: a camera plate is not the viewer size source —
+which also asserts that the old greedy search does find it — and a composited
+plate still reporting its intrinsic size, both through a filter and directly).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1127 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           057f0522e0e9db3b8a68388eac2bb51b3c8c63ffde31b880372dc41942884d15
+dist/Noda-Portable-2026-12-09-light-lock-viewer-size.zip
+                           0c0fd6fb71cec846586f2bcff4717d4c35e00c317904c8dc030f1552aac932ea
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## ContactSheet progress and Cryptomatte aliases — 2026-12-10
+
+### Incremental ContactSheet build
+
+A ContactSheet feeding a Viewer directly with two tiles or more is no longer
+rendered synchronously. `engine::contact_sheet_tiles()` produces the shared tile
+plan (node, frame, label) and `engine::contact_sheet_finish()` assembles it, so
+the renderer and the viewer's incremental path cannot disagree on tile order,
+frame numbers, labels or layout. The ContactSheet branch of `Renderer::eval`
+now uses those helpers.
+
+`SlateApp::advance_contact_sheet()` renders one tile per rebuild frame into the
+renderer cache, assembles the tiles collected so far, and returns that partial
+sheet as `self.image`. While it runs, `update()` keeps issuing rebuilds at the
+scale the build started with instead of going through `rebuild_request()`, which
+would idle as soon as `dirty` cleared. `contact_sheet_progress` feeds a
+generalised `paint_compute_progress()` card in the viewer — the same Fusion-style
+card as the Camera 3D solve, now titled `CONTACT SHEET Building` with a live
+`done/total` fraction. When the last tile lands, the job clears and the normal
+render supplies the final image from cache, with strength and mask applied as
+usual. A graph, frame or format change restarts the job; only a *direct* viewer
+input qualifies (`contact_sheet_view_node()`), since a partial sheet under
+another operator would be misleading.
+
+### Cryptomatte aliases (patch from the other WorkBuddy task)
+
+The supplied patch was **already applied** verbatim in `src/engine/exr_io.rs`:
+the marker `Accept the three common Cryptomatte spellings for one component:`
+was present, the alias table accepted `R/r/red`, `G/g/green`, `B/b/blue` and
+`A/a/alpha`, and `discovers_psyop_style_cryptomatte_channels` existed. Applying
+the patch again would fail, so it was deliberately skipped. The requested
+`cargo test --release discovers_psyop_style_cryptomatte_channels` passes.
+
+### Tests added
+
+`engine` (2: shared tile plan — including absolute, reversed frame ranges and
+the label of each tile — and an incremental per-tile render whose partial
+assemblies keep the final dimensions and whose final image matches the full
+render pixel for pixel), `app` (1: only a direct ContactSheet gets the
+incremental build, and one filter downstream hands it back to the normal path).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1131 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+cargo test --release discovers_psyop_style_cryptomatte_channels  1 passed
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           63782f27657ae88973d3564fbe6eac6f77335d492eae96b6d98ef94028eca61a
+dist/Noda-Portable-2026-12-10-contactsheet-progress.zip
+                           be1d56211b310075e15df68db54f507f69a98d74c00139e99fb7c7dbdfcb15ac
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Roto layer drawers and stack — 2026-12-10
+
+The hand-written Roto inspector did not use the foldable drawers available to
+parameter-driven nodes. It now shares the Camera 3D drawer vocabulary: a
+triangle painted by `params::paint_drawer_triangle`, a faint strong title and a
+hover explanation, with fold state kept per node and section in egui temp data.
+`Items`, `Planar Track`, the active paint-tool section, `Active Item`,
+`Transform` and `Output & Motion Blur` are drawers; all start open except
+`Planar Track`.
+
+The Layers tab's Items sub-menu no longer uses one `CollapsingHeader` per
+layer. `show_layer_stack()` builds a bounded `ScrollArea` of stacked cards:
+layers are presented front first (matching compositing rather than storage
+order), the first card gets a three-card glyph, an accent edge and a `FRONT`
+badge, the last gets `BACK`, and each following card is slightly indented. The
+window has a fixed height of 190 scaled pixels, so an arbitrarily deep stack
+stays inside the inspector and egui shows the vertical scrollbar only when the
+content exceeds it. The visible height and content height are returned by the
+helper so a headless test can prove both bounds.
+
+Information moved into tooltips as requested: layer name/count and front/back
+position on the card header and badges, and on each item row the item label,
+stored item number, position in layer, layer position, opacity, operator,
+visible/locked state, plus the existing Visible/Locked/Use and operator
+tooltips. Every drawer title and the add/duplicate/remove buttons carry hover
+explanations. Item selection, visibility, lock, Use flags, operators and all
+shape/transform knobs behave exactly as before.
+
+### Tests added
+
+`ui::roto` (4: drawer state is independent per node and per section; layer
+help names front and back; item help carries stacking, flags and stored
+number; a 12-layer/24-item stack reports content taller than its bounded
+window and draws without editing the node).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1135 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           e26ab3ca790949569342a30729ef44c38c60598159d047a754d4836ad2ccc950
+dist/Noda-Portable-2026-12-10-roto-layer-drawers.zip
+                           b232b4fa464a13ba90d815b9cd09565d17b601da59319787ed5731f948a3a616
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Isotropic Roto rotation and stable gizmo — 2026-12-10
+
+Reported from `C:/Users/MU/Desktop/TestRoto.noda`: rotating a drawn Bezier with
+the centre gizmo deformed the shape. The stored points are normalised 0..1,
+and `engine::roto::transform_points` rotated them in that raw space. On a
+1920x1080 frame that is a shear, not a rotation: measuring pairwise pixel
+distances on the supplied comp gave a 32% error at 39 degrees.
+
+The renderer now converts normalised x into square-pixel units with
+`aspect = width / height`, rotates and scales there, then converts back.
+`src/ui/viewer.rs` applies the identical mapping in
+`roto_shape_transform_point`, `roto_shape_transform_vector` and
+`roto_shape_inverse_point`, so point dragging, feather editing and the overlay
+all invert the same transform. The two test items in the supplied comp now
+show zero pixel-distance error under rotation.
+
+The gizmo no longer derives its two arms from normalised bounding-box corners.
+`roto_shape_gizmo_geometry` anchors on the transformed pivot and places the
+rotate handle directly above and the scale handle directly to the right at a
+clamped screen-pixel radius based on the item's extent; the extent is
+rotation-invariant, so the cross keeps the same size and orientation. A shared
+`roto_gizmo_item()` copy normalises the pivot for both painting and
+hit-testing, removing the first-click mismatch where the hit test moved the
+pivot after the handle had been drawn.
+
+Existing projects keep their stored Rotate values but are interpreted with the
+corrected transform, so an already-rotated item may need one re-trim; this is
+documented in the README.
+
+### Tests added
+
+`engine::roto` (1: rotation preserves pairwise pixel distances at aspect
+16/9), `ui::viewer` (2: a rotated overlay keeps pixel distances and the
+inverse mapping round-trips; the gizmo's arms stay vertical/horizontal with an
+unchanged radius across a 57-degree turn).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1138 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+--project-render supplied TestRoto.noda            PASS (1920x1080)
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           38f668bb80625ed09b662ff029a2707c48b3eaedfa747e2cf0d6f2dbcc5dcc3d
+dist/Noda-Portable-2026-12-10-isotropic-roto-rotation.zip
+                           7f4875951856e04062349c87a864fe8efcf5d97ac62769a3a4a16f0e8aafc93b
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Defocus Z socket caption — 2026-12-10
+
+`Node::input_labels()` already named Defocus's second socket `Z`, but the
+graph's `port_caption()` collapsed every socket outside a short allow-list to
+the generic `IN`. The depth input was therefore indistinguishable from the
+beauty input on the node itself. The caption function now preserves a literal
+`Z`; Relight 2D's depth socket benefits from the same rule. No wiring,
+rendering or socket-side behaviour changed.
+
+### Tests added
+
+`ui::graphview` (1: Defocus captions are `IN`, `Z`, `M` and the Z port stays on
+the left edge; Relight 2D also captions its depth socket `Z`).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1139 passed / 0 failed / 5 ignored
+cargo test --bins                                  2 passed / 0 failed
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           f6c700e7dca09af67a617de8aeb22d42056cc8554c46d210c6481372b663bcaf
+dist/Noda-Portable-2026-12-10-defocus-z-caption.zip
+                           84d1e1e92562bf489e48e9103140a18e44449f4f389258139c9e747af4cce61e
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Node clipboard and instances — 2026-12-11
+
+The Node Graph now supports Nuke-style node copy/paste and clones. `Ctrl+C`
+stores the selected nodes in an internal clipboard; `Ctrl+V` pastes them with
+their centre at the graph cursor. Knobs, bypass flags and links between the
+copied nodes are preserved, links to existing nodes outside the copy are kept,
+and multi-node layouts keep their relative positions. Pasted nodes are always
+independent, including when the source was an instance.
+
+`Alt+K` (and `Ctrl+Alt+K`) creates a Node instance: a separate graph tile with
+its own name, position and input wires, but knobs shared with the master and
+with every sibling instance. `src/model/graph.rs` stores the relation in
+`Node::instance_of` with `#[serde(default)]`, so older projects load unchanged.
+A transient, non-serialised baseline per instance family is reconciled once
+per UI frame: whichever member was edited becomes the source of truth and is
+copied to the rest. Wires stay local to each tile. Removing a master declones
+its instances; the inspector and right-click menu offer explicit Detach.
+
+Instances are painted with an amber `I` badge. The inspector names the master
+and offers a Detach button, the graph hint strip and About key list document
+the shortcuts, and Edit/right-click menus expose Copy, Paste, Create Instance
+and Detach Instance. Copying alone does not dirty the project; paste, instance
+creation and detaching are normal undoable edits.
+
+### Tests added
+
+`model::graph` (2: copy/paste remaps internal links without touching the
+original graph; an instance shares knobs in both directions while keeping its
+own wires and can be detached). The legacy-node load test now also asserts
+that `instance_of` defaults to `None`.
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1141 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 92.46)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+ZIP entries                                        213, all with `/` separators, no dir entries
+SHA256SUMS.txt                                     LF only, no BOM
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           1d1c0eed7bc92cc6a7588ed43cbd5f04892e73324766649eff79d2afdbdbe095
+dist/Noda-Portable-2026-12-11-node-clipboard-instances.zip
+                           64e7f03879144809a3938b31a8f573d9fd066077010035d87af3219ca54e7c3a
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Empty graph selection — 2026-12-11
+
+Clicking or dragging on empty graph canvas now leaves no node selected.
+`GraphView` already cleared its private selection, but the app's
+`project.selected` stayed set and `sync_selection_from_app` restored it on the
+next frame. Both the empty click path and a marquee that selects nothing now
+emit `Action::DeselectAll`, which clears `project.selected` and the app-side
+`GraphViewState::selection` together. `Shift`+marquee remains additive and does
+not clear the existing selection.
+
+### Tests added
+
+`ui::graphview` (2: a real egui click on empty canvas and an empty marquee drag
+both clear the app selection and survive the following sync frame).
+
+### Validation
+
+```text
+cargo check --all-targets                          PASS
+cargo test --lib                                   1143 passed / 0 failed / 5 ignored
+cargo test --bin noda                              2 passed / 0 failed
+cargo bench --bench interaction                    PASS (full_frame_render_ms 90.24)
+cargo build --release                              PASS
+release --selftest                                 PASS
+portable SHA256SUMS.txt                            212 files OK
+portable extracted SHA256SUMS.txt                  212 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+ZIP entries                                        213, all with `/` separators, no dir entries
+SHA256SUMS.txt                                     LF only, no BOM
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           880f95f037d851c775d72a82579b7764334ecdaffe70e6f091bcd9a9537b83b1
+dist/Noda-Portable-2026-12-11-graph-deselection.zip
+                           d8d18c9ab8e0f684346293ba9509273ab123b58858013785fe85e262223171fe
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## User manuals in the portable ZIP — 2026-12-11
+
+Both user manuals now ship under `docs/` in the portable distribution:
+`manuel-utilisateur-fr.md` and `user-manual-en.md`. They cover the project
+principles, interface, shortcuts, typical workflows and all 94 node types.
+`scripts/package_portable.py` now performs the packaging: it copies README and
+both manuals into `dist/Noda-Portable`, regenerates `SHA256SUMS.txt` (LF only,
+no BOM), and writes the ZIP with `/` separators and no directory entries. This
+makes manual inclusion a property of the build step rather than a manual
+command.
+
+No Rust source changed for this package, so the test/bench results from
+`dc672c2` still apply. `noda.exe` is byte-identical to that release.
+
+### Validation
+
+```text
+python scripts/package_portable.py                 PASS
+portable SHA256SUMS.txt                            214 files OK
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged from the previous build
+ZIP entries                                        215, including both docs/ manuals
+ZIP separators                                     '/' only, no dir entries
+SHA256SUMS.txt                                     LF only, no BOM
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           880f95f037d851c775d72a82579b7764334ecdaffe70e6f091bcd9a9537b83b1
+dist/Noda-Portable-2026-12-11-user-manuals.zip
+                           87f22111ea86b40da6530be84024923e559769713c08027717f99e982400df6f
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```
+
+## Public distribution package — 2026-12-11
+
+The public-facing package is `dist/Noda-Portable-2026-12-11-public.zip`. It is
+identical to the previous build except for the funding metadata: `.github/FUNDING.yml`
+now declares `buymeacoffee: marcurlus`, and the README and `VERSION-Portable.md`
+carry the same sponsor link. The binary is unchanged. The README badge and the
+GitHub sponsor button both point to <https://buymeacoffee.com/marcurlus>.
+
+### Validation
+
+```text
+python scripts/package_portable.py                 PASS
+portable SHA256SUMS.txt                            214 files OK, LF only, no BOM
+ZIP entries                                        215, '/' only, no dir entries
+docs/manuel-utilisateur-fr.md                      present
+docs/user-manual-en.md                             present
+README.md sponsor link                             present in package
+VERSION-Portable.md sponsor link                   present in package
+portable extracted SHA256SUMS.txt                  214 files OK
+portable extracted --selftest                      PASS
+extracted --selftest PNG  5d61a90d...              unchanged
+```
+
+```text
+dist/Noda-Portable/noda.exe
+                           880f95f037d851c775d72a82579b7764334ecdaffe70e6f091bcd9a9537b83b1
+dist/Noda-Portable-2026-12-11-public.zip
+                           3d679fabd1267008209629e92c4c94b3eeaad39b5d0e882b28010124175cca53
+extracted --selftest PNG
+                           5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b
+```

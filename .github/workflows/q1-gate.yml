@@ -1,0 +1,39 @@
+name: Q1 gate evidence
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  regression:
+    name: Permanent Q1 regression suite
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run all tests
+        run: cargo test --all-targets --release
+      - name: Keep regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q1-regression-report
+          path: |
+            evidence/q1/*.md
+            tests/fixtures/corrupt/*.shk
+
+  benchmark:
+    name: Interaction benchmark report
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run interaction benchmark
+        run: cargo bench --bench interaction
+      - name: Keep benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q1-benchmark-report
+          path: target/bench/interaction_report.json

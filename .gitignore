@@ -1,0 +1,20 @@
+# Build outputs and verification copies.
+/target/
+/dist/
+*.exe
+
+# Development-only material: version snapshots, third-party LUTs, scratch
+# renders, regression comps, old planning docs and local config examples.
+# Deliberately excluded from the public repository.
+/Developpement/
+/Developpement/LUTS/
+/Developpement/target-verify/
+/Developpement/output/
+/Developpement/render/
+/Developpement/generated-images/
+/Developpement/versions/
+
+# WorkBuddy session data is project-local, not publication material.
+/.workbuddy-ai/
+
+*.log

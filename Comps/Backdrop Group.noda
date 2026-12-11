@@ -1,0 +1,157 @@
+{
+  "name": "Backdrop Group Demo",
+  "graph": {
+    "next_id": 5,
+    "nodes": [
+      {
+        "id": 1,
+        "kind": "Ramp",
+        "name": "Shading Source",
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 2,
+        "kind": "Blur",
+        "name": "Blur1",
+        "pos": [
+          220.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          1
+        ],
+        "bypass": false
+      },
+      {
+        "id": 3,
+        "kind": "Viewer",
+        "name": "Viewer1",
+        "pos": [
+          700.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          2
+        ],
+        "bypass": false
+      },
+      {
+        "id": 4,
+        "kind": "Backdrop",
+        "name": "Beauty Pass",
+        "pos": [
+          -36.0,
+          -48.0
+        ],
+        "params": [
+          {
+            "key": "label",
+            "label": "Label",
+            "value": {
+              "t": "Text",
+              "v": "Beauty Pass"
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "color",
+            "label": "Colour",
+            "value": {
+              "t": "Color",
+              "v": [
+                0.16,
+                0.21,
+                0.27,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "width",
+            "label": "Width",
+            "value": {
+              "t": "Float",
+              "v": 416.0
+            },
+            "min": 120.0,
+            "max": 4000.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          },
+          {
+            "key": "height",
+            "label": "Height",
+            "value": {
+              "t": "Float",
+              "v": 132.0
+            },
+            "min": 100.0,
+            "max": 4000.0,
+            "step": 0.001,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [],
+        "bypass": false,
+        "collapsed": true,
+        "members": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "format": {
+    "width": 640,
+    "height": 360,
+    "fps": 24.0,
+    "start": 0,
+    "end": 100
+  },
+  "current_frame": 0,
+  "render_range": null,
+  "viewer": 3,
+  "selected": 4,
+  "version": 20
+}

@@ -1,0 +1,18 @@
+# Q1 measured interaction targets (checklist Q1-15).
+#
+# These values MUST be agreed and recorded by the team. The roadmap defines
+# the metrics but deliberately gives no numbers, so `null` means "not agreed".
+# The benchmark reports `targets-unset` until every relevant value is filled in
+# and never invents a threshold on its own.
+
+[interaction]
+# p95 of a cold graph evaluation on bench_interaction, 1280x720, frame 18.
+graph_eval_p95_ms = 120
+# p95 of a warm-cache render, used as the CPU-side viewer latency proxy.
+viewer_latency_p95_ms = 10
+# p95 of a warm-cache render (cache reuse path).
+cache_reuse_p95_ms = 10
+# Single cold full-frame render on the reference scene.
+full_frame_render_ms = 120
+# Peak render-cache bytes during the benchmark.
+memory_peak_bytes = 62914560
