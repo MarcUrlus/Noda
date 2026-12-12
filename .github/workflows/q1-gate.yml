@@ -12,8 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Correctness only. The `interaction` bench has harness = false, so
+      # `--all-targets` executes it as a test binary and re-runs the noisy
+      # performance gate with a cold cache right after the full suite.
+      # The benchmark job below is the single owner of that gate.
       - name: Run all tests
-        run: cargo test --all-targets --release
+        run: cargo test --release --lib --bins --tests
       - name: Keep regression evidence
         if: always()
         uses: actions/upload-artifact@v4
