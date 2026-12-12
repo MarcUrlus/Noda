@@ -6609,4 +6609,8 @@ unchanged. Portable package: 215 files, 216 ZIP entries with `/` separators and
 no directory entries, LF/no-BOM `SHA256SUMS.txt`, extracted checksums and
 extracted `--selftest` PASS. ZIP `dist/Noda-Portable-0.22.zip` SHA-256
 `091bc26c95e61203179a6f755ae4c39ed272dea8cbca1ea90a3894df37f61f26`; `noda.exe`
-SHA-256 `cac02036bc4f6344966b74bdaef1111ac392fba66bed38ad3935626c39ab175a`.
+SHA-256 `cac02036bc4f6344966b74bdaef1111ac392fba66bed38ad3935626c39ab175a`;
+`SHA256SUMS.txt` SHA-256 `446d2dcdc9f4c1a48395780c95ab43c7cdbb48c281539f640420794e1c52b7f3`.
+Local commit `c0a05d7`; private GitHub mirror `cde8f48`. The existing draft was
+renamed to `Noda 0.22 Portable` with tag `v0.22` and the new ZIP; GitHub reports
+a matching asset digest and the release remains `draft=True`, unpublished.
