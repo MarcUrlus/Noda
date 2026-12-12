@@ -6614,3 +6614,23 @@ SHA-256 `cac02036bc4f6344966b74bdaef1111ac392fba66bed38ad3935626c39ab175a`;
 Local commit `c0a05d7`; private GitHub mirror `cde8f48`. The existing draft was
 renamed to `Noda 0.22 Portable` with tag `v0.22` and the new ZIP; GitHub reports
 a matching asset digest and the release remains `draft=True`, unpublished.
+
+## 0.22 addendum — Plane emitter and optional camera facing
+
+Added `EmitterShape::Plane`, a flat XY birth rectangle sized by **Box Width**
+and **Box Depth**, and a `Face Camera` boolean on the Fyrox emitter. With the
+switch on (default) rendering keeps the existing camera-facing billboards. With
+it off the quad is built from the emitter parent's X/Y axes and carries only
+the per-particle spin, so a particle field behaves like flat geometry. Both
+the final renderer and the 3D viewport use the same branch; picking radius is
+unchanged.
+
+Validation: all-targets check PASS; particle tests 12/12 PASS; library 1189
+passed / 0 failed / 5 ignored; binary tests 2 passed; release build PASS;
+self-test PNG `5d61a90d…` unchanged. Portable package 215 files / 216 ZIP
+entries, LF/no-BOM checksum file, extracted checksums and self-test PASS.
+Addendum ZIP `dist/Noda-Portable-0.22-plane-emitter.zip` SHA-256
+`b7514015084b92c600bbbd652450344621c85d0d4ac2b3e1b6f4749dea1e6c0c`;
+`noda.exe` SHA-256
+`36c766e6b20c43f653e39f11c4dee80447ba7cc40c0ba602900e538b5115556f`.
+The `v0.22` GitHub draft was not refreshed for this addendum.

@@ -78,8 +78,8 @@ pub use model::{
 };
 pub use obj::{load_obj, parse_mtl, parse_obj_model, MtlLibrary};
 pub use particles::{
-    billboard_world, billboard_world_rotated, simulate_particles, sprite_image, EmitterParams,
-    EmitterShape, FxEmitter, Particle, ParticleSprite,
+    billboard_world, billboard_world_rotated, simulate_particles, sprite_image,
+    sprite_world_emitter, EmitterParams, EmitterShape, FxEmitter, Particle, ParticleSprite,
 };
 pub use raster::{
     rasterise, rasterise_projected, rasterise_scene, CardInstance, MeshInstance, ProjectorInstance,

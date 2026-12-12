@@ -320,7 +320,12 @@ pub const PARTICLE_MODEL_OPTIONS: &[&str] = &["Fyrox", "Legacy"];
 
 /// Shape of the volume in which new particles are born.
 pub const PARTICLE_EMITTER_KEY: &str = "emitter_shape";
-pub const PARTICLE_EMITTER_OPTIONS: &[&str] = &["Cuboid", "Sphere", "Cylinder"];
+pub const PARTICLE_EMITTER_OPTIONS: &[&str] = &["Cuboid", "Sphere", "Cylinder", "Plane"];
+
+/// Camera-facing sprites are the default. Turning this off keeps each particle
+/// in the emitter's local plane, so a sheet of particles behaves like flat
+/// geometry instead of a billboard.
+pub const PARTICLE_FACE_CAMERA_KEY: &str = "fx_face_camera";
 
 pub fn grid_wave_amount_param() -> Param {
     let mut param = Param::float(
@@ -3373,6 +3378,8 @@ impl NodeKind {
                     &["Local", "World"],
                 )
                 .group("Fyrox Physics"),
+                Param::bool(PARTICLE_FACE_CAMERA_KEY, "Face Camera", true)
+                    .group("Fyrox Particle"),
                 Param::float("fx_visible_distance", "Visible Distance", 30.0, 0.0, 100000.0)
                     .group("Fyrox Physics"),
                 Param::float("fx_fadeout_margin", "Fade Margin", 1.5, 0.0, 10000.0)
@@ -3572,10 +3579,25 @@ mod tests {
             "fx_vel_x_min",
             "fx_accel_y",
             "fx_coordinate_system",
+            PARTICLE_FACE_CAMERA_KEY,
             "fx_visible_distance",
         ] {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }
+        assert!(params
+            .iter()
+            .find(|p| p.key == PARTICLE_EMITTER_KEY)
+            .unwrap()
+            .options
+            .iter()
+            .map(String::as_str)
+            .eq(PARTICLE_EMITTER_OPTIONS.iter().copied()));
+        assert!(params
+            .iter()
+            .find(|p| p.key == PARTICLE_FACE_CAMERA_KEY)
+            .unwrap()
+            .value
+            .as_bool());
         assert!(!params.iter().any(|p| p.key == "strength"));
         assert!(NodeKind::from_class("particle3d").is_some());
     }

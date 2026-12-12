@@ -2969,13 +2969,22 @@ impl Renderer {
                                 c,
                             )
                         };
-                        let world = scene::billboard_world_rotated(
-                            right,
-                            up,
-                            position,
-                            size,
-                            rotation,
-                        );
+                        let world = if emitter.params.face_camera() {
+                            scene::billboard_world_rotated(
+                                right,
+                                up,
+                                position,
+                                size,
+                                rotation,
+                            )
+                        } else {
+                            scene::sprite_world_emitter(
+                                emitter.parent,
+                                position,
+                                size,
+                                rotation,
+                            )
+                        };
                         cards.push(scene::CardInstance {
                             world,
                             texture: Some(sprite.clone()),

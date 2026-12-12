@@ -37,6 +37,9 @@ pub enum EmitterShape {
     Cuboid,
     Sphere,
     Cylinder,
+    /// Flat rectangle in the emitter's XY plane. Our own addition, useful for
+    /// sheets of sparks, rain curtains and particle-fed card fields.
+    Plane,
 }
 
 impl EmitterShape {
@@ -44,6 +47,7 @@ impl EmitterShape {
         match value {
             0 => Self::Cuboid,
             2 => Self::Cylinder,
+            3 => Self::Plane,
             _ => Self::Sphere,
         }
     }
@@ -53,6 +57,7 @@ impl EmitterShape {
             Self::Cuboid => 0,
             Self::Sphere => 1,
             Self::Cylinder => 2,
+            Self::Plane => 3,
         }
     }
 }
@@ -101,6 +106,7 @@ pub struct FxEmitter {
     pub colour_start: [f32; 4],
     pub colour_end: [f32; 4],
     pub world_space: bool,
+    pub face_camera: bool,
     pub visible_distance: f32,
     pub fadeout_margin: f32,
     pub seed: u32,
@@ -157,7 +163,8 @@ impl EmitterParams {
     /// Read the emitter knobs from a `Particle3D` node.
     pub fn from_node(n: &Node) -> Self {
         use crate::model::node::{
-            PARTICLE_EMITTER_KEY, PARTICLE_MODEL_FYROX, PARTICLE_MODEL_KEY,
+            PARTICLE_EMITTER_KEY, PARTICLE_FACE_CAMERA_KEY, PARTICLE_MODEL_FYROX,
+            PARTICLE_MODEL_KEY,
         };
         let fx = if n.e(PARTICLE_MODEL_KEY) == PARTICLE_MODEL_FYROX {
             let velocity = |axis: &str| {
@@ -197,6 +204,7 @@ impl EmitterParams {
                 colour_start: n.c("color"),
                 colour_end: n.c("end_color"),
                 world_space: n.e("fx_coordinate_system") == 1,
+                face_camera: n.b(PARTICLE_FACE_CAMERA_KEY),
                 visible_distance: n.f("fx_visible_distance").max(0.0),
                 fadeout_margin: n.f("fx_fadeout_margin").max(0.0),
                 seed: n.i("seed").max(0) as u32,
@@ -234,6 +242,12 @@ impl EmitterParams {
     /// with the emitter transform.
     pub fn world_space(&self) -> bool {
         self.fx.as_ref().is_some_and(|fx| fx.world_space)
+    }
+
+    /// True when sprites are turned towards the active camera. The legacy
+    /// emitter always faced the camera and has no knob to change that.
+    pub fn face_camera(&self) -> bool {
+        self.fx.as_ref().map_or(true, |fx| fx.face_camera)
     }
 }
 
@@ -385,6 +399,11 @@ fn spawn_fyrox(fx: &FxEmitter, id: u32, parent: Mat4) -> Particle {
                 rand_in(0.0, fx.height, id, 22, fx.world_seed()),
             )
         }
+        EmitterShape::Plane => Vec3::new(
+            rand_in(-fx.width * 0.5, fx.width * 0.5, id, 20, fx.world_seed()),
+            rand_in(-fx.depth * 0.5, fx.depth * 0.5, id, 21, fx.world_seed()),
+            0.0,
+        ),
     };
     q.p = fx.position + position;
     if fx.world_space {
@@ -503,6 +522,16 @@ pub fn billboard_world_rotated(
         [normal.x * size, normal.y * size, normal.z * size, position.z],
         [0.0, 0.0, 0.0, 1.0],
     ])
+}
+
+/// Build a sprite matrix in the emitter's own plane instead of facing the
+/// camera. This is the opt-out for shot-specific flat particle sheets: the
+/// quad inherits the parent transform's X/Y axes and only carries the
+/// per-particle spin.
+pub fn sprite_world_emitter(parent: Mat4, position: Vec3, size: f32, rotation: f32) -> Mat4 {
+    let right = parent.transform_vector(Vec3::X).normalized();
+    let up = parent.transform_vector(Vec3::Y).normalized();
+    billboard_world_rotated(right, up, position, size, rotation)
 }
 
 /// A small premultiplied-white sprite used by every particle of one shape.
@@ -646,6 +675,39 @@ mod tests {
     }
 
     #[test]
+    fn plane_emitter_and_camera_option_are_read_from_the_node() {
+        let mut g = Graph::new();
+        let id = g.add_node(NodeKind::Particle3D, [0.0, 0.0]);
+        let n = g.node_mut(id).unwrap();
+        n.param_mut("emitter_shape").unwrap().value = Value::Int(3);
+        n.param_mut("fx_face_camera").unwrap().value = Value::Bool(false);
+        let p = EmitterParams::from_node(n);
+        let fx = p.fx.as_ref().unwrap();
+        assert_eq!(fx.shape, EmitterShape::Plane);
+        assert!(!p.face_camera());
+        assert!(!fx.face_camera);
+    }
+
+    #[test]
+    fn fixed_sprite_axes_follow_the_emitter_not_the_camera() {
+        let right = Mat4::rotation_y(90.0).transform_vector(Vec3::X).normalized();
+        let up = Mat4::rotation_y(90.0).transform_vector(Vec3::Y).normalized();
+        let billboard = billboard_world_rotated(Vec3::X, Vec3::Y, Vec3::new(1.0, 2.0, 3.0), 2.0, 0.0);
+        let fixed = sprite_world_emitter(
+            Mat4::rotation_y(90.0),
+            Vec3::new(1.0, 2.0, 3.0),
+            2.0,
+            0.0,
+        );
+        assert_ne!(billboard.row(0), fixed.row(0));
+        let expected = Vec3::new(right.x * 2.0, right.y * 2.0, right.z * 2.0);
+        assert!((fixed.at(0, 0) - expected.x).abs() < 1e-5);
+        assert!((fixed.at(0, 1) - expected.y).abs() < 1e-5);
+        assert!((fixed.at(0, 2) - expected.z).abs() < 1e-5);
+        assert!((fixed.at(1, 0) - up.x * 2.0).abs() < 1e-5);
+    }
+
+    #[test]
     fn legacy_model_can_still_be_selected() {
         let mut g = Graph::new();
         let id = g.add_node(NodeKind::Particle3D, [0.0, 0.0]);
@@ -657,15 +719,26 @@ mod tests {
 
     #[test]
     fn fyrox_emitter_shapes_stay_inside_their_volume() {
-        for shape in [EmitterShape::Cuboid, EmitterShape::Sphere, EmitterShape::Cylinder] {
+        for shape in [
+            EmitterShape::Cuboid,
+            EmitterShape::Sphere,
+            EmitterShape::Cylinder,
+            EmitterShape::Plane,
+        ] {
             let mut p = fyrox_params();
             p.fx.as_mut().unwrap().shape = shape;
+            if shape == EmitterShape::Plane {
+                p.fx.as_mut().unwrap().velocity[2] = FxRange::new(0.0, 0.0);
+            }
             for q in simulate_particles(&p, 1, 24.0, Mat4::IDENTITY) {
                 let limit = match shape {
-                    EmitterShape::Cuboid => 1.01,
+                    EmitterShape::Cuboid | EmitterShape::Plane => 1.01,
                     EmitterShape::Sphere | EmitterShape::Cylinder => 0.26,
                 };
                 assert!(q.p.x.abs() <= limit && q.p.y.abs() <= limit, "{shape:?}");
+                if shape == EmitterShape::Plane {
+                    assert_eq!(q.p.z, 0.0, "Plane emitter must stay in XY");
+                }
             }
         }
     }

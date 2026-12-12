@@ -2365,16 +2365,20 @@ open-source Fyrox engine's particle system; projects written before it was added
 are migrated to **Legacy** so their renders do not change.
 
 In **Fyrox** mode the emitter is a base emitter plus a birth volume. **Emitter
-Shape** picks **Cuboid**, **Sphere** or **Cylinder**, matching Fyrox's three
-emitter types; **Box Width/Height/Depth**, **Radius** and **Box/Cyl Height**
-size the volume. The base emitter controls are independent ranges: **Life**,
+Shape** picks **Cuboid**, **Sphere**, **Cylinder** or our own **Plane**, a flat
+XY rectangle in the emitter's local space; **Box Width/Height/Depth**, **Radius**
+and **Box/Cyl Height** size the volume. The base emitter controls are independent ranges: **Life**,
 **Size**, **Grow**, **Velocity X/Y/Z**, **Rotation** and **Spin**, with
 **Spawn Rate**, **Max Particles** and **Resurrect** deciding how the pool is
 filled. **Acceleration X/Y/Z** applies to the whole system (Fyrox's default is
 gravity `-9.81` on Y), and **Coordinate System** chooses whether particles ride
 the emitter's transform (**Local**) or detach into world space at birth
-(**World**). Each particle carries its own size, growth, spin, billboard
-rotation and colour sampled from **Start Colour** → **End Colour** over its
+(**World**). **Face Camera** is on by default so each sprite is a billboard;
+turn it off to keep sprites in the emitter's own XY plane, with the per-particle
+rotation spinning them inside that plane — useful for flat sheets, rain
+curtains and shot-specific particle cards. Each particle carries its own size,
+growth, spin, orientation and colour sampled from **Start Colour** → **End
+Colour** over its
 lifetime, and the draw pass sorts particles back-to-front with Fyrox's visible
 distance/fade margin. The seeded hash replay starts from time zero, so scrubbing
 and headless range renders stay reproducible without hidden state.

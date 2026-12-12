@@ -26,8 +26,9 @@ use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke};
 
 use crate::engine::scene::compile::{spot_cosines, spot_weight};
 use crate::engine::scene::{
-    billboard_world_rotated, icon_mesh, light_world, simulate_particles, transform_world, Camera,
-    CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledText,
+    billboard_world_rotated, icon_mesh, light_world, simulate_particles, sprite_world_emitter,
+    transform_world, Camera, CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight,
+    CompiledModel, CompiledText,
     CompiledTransform, Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
 use crate::engine::{DisplayEncode, Image};
@@ -2118,7 +2119,11 @@ fn draw_particles(
                     particle_colour(emitter, t),
                 )
             };
-            let world = billboard_world_rotated(right, up, position, size, rotation);
+            let world = if emitter.params.face_camera() {
+                billboard_world_rotated(right, up, position, size, rotation)
+            } else {
+                sprite_world_emitter(emitter.parent, position, size, rotation)
+            };
             let screen: Vec<Option<Pos2>> = corners
                 .iter()
                 .map(|c| view.screen(world.transform_point(*c), rect))
