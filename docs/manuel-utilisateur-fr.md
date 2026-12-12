@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 2026-12-11. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.22. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -799,9 +799,9 @@ haut.
 
 #### `Particle3D`
 
-- **Rôle :** Émetteur de particules déterministe ; icône sphère, particules en petits carrés et plaque IMG facultative pour couleur/alpha.
+- **Rôle :** Émetteur de particules déterministe. Les nouveaux nœuds utilisent un émetteur de type Fyrox : volume cuboïde, sphérique ou cylindrique, plages de durée, taille, croissance, vélocité, rotation et spin, accélération système, dégradé de couleur sur la durée de vie et coordonnées locales ou monde. Les anciens projets conservent l’émetteur **Legacy** de style Effect Craft. Une icône sphère repère le nœud ; une plaque IMG facultative fournit la couleur et l’alpha du sprite.
 - **Connecteurs :** `IMG` (sprite facultatif)
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Birth Rate`, `Emitter › Longevity`, `Emitter › Radius X`, `Emitter › Radius Y`, `Emitter › Radius Z`, `Physics › Velocity`, `Physics › Gravity X`, `Physics › Gravity Y`, `Physics › Gravity Z`, `Physics › Resistance`, `Physics › Axis X`, `Physics › Axis Y`, `Physics › Axis Z`, `Physics › Spread`, `Particle › Size`, `Particle › Shape`, `Particle › Start Colour`, `Particle › End Colour`, `Particle › Random Seed`, `Particle › Max Particles`.
+- **Réglages :** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Model`, `Fyrox Emitter › Emitter Shape`, `Offset X/Y/Z`, `Radius`, `Box Width`, `Box/Cyl Height`, `Box Depth`, `Spawn Rate`, `Max Particles`, `Life Min/Max`, `Size Min/Max`, `Grow Min/Max`, `Velocity X/Y/Z Min/Max`, `Spin Min/Max`, `Rotation Min/Max`, `Resurrect`, `Fyrox Physics › Acceleration X/Y/Z`, `Coordinate System`, `Visible Distance`, `Fade Margin`, `Legacy Emitter/Legacy Physics` (anciens réglages Birth Rate, Longevity, Radius X/Y/Z, Velocity, Gravity, Resistance, Axis et Spread), `Particle Sprite › Shape`, `Particle › Start Colour`, `End Colour`, `Random Seed` et `Legacy Particle › Size`, `Max Particles`.
 
 #### `ScanlineRender`
 

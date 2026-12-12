@@ -17,6 +17,10 @@ use fontdue::{Font, FontSettings};
 /// Bundled fallback face, always available even on a machine with no fonts.
 pub const BUNDLED_SELECTOR: &str = "builtin:Eurofurence";
 const BUNDLED_LABEL: &str = "Eurofurence (bundled)";
+/// Default face for new Text and 3D Text nodes. Arial is licensed with the
+/// operating system, so Noda stores a stable `system:Arial` selector and
+/// resolves it to the installed face instead of bundling the font bytes.
+pub const DEFAULT_SELECTOR: &str = "system:Arial";
 /// Bytes of the bundled face, shared by the raster and mesh text paths.
 pub const BUNDLED_BYTES: &[u8] = include_bytes!("../../assets/Eurofurence-Medium.ttf");
 
@@ -214,10 +218,49 @@ pub fn selector_for_path(path: &Path, collection_index: u32) -> String {
     format!("file:{}#{}", path.to_string_lossy(), collection_index)
 }
 
+fn path_from_file_selector(selector: &str) -> Option<PathBuf> {
+    let rest = selector.strip_prefix("file:")?;
+    // A Windows path can contain '#', so split from the right.
+    let path = match rest.rsplit_once('#') {
+        Some((path, index)) if index.parse::<u32>().is_ok() => path,
+        _ => rest,
+    };
+    Some(PathBuf::from(path))
+}
+
+/// Resolve a `system:<family>` selector. The family lookup is cached because
+/// source_for is also used by the mesh path and can be called once per glyph
+/// batch. A missing family falls back to the bundled face.
+fn system_source_for(family: &str) -> FontSource {
+    if !family.eq_ignore_ascii_case("Arial") {
+        return FontSource::Bundled;
+    }
+    static ARIAL: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let path = ARIAL.get_or_init(|| {
+        const ARIAL_FILES: &[&str] = &["arial.ttf", "arialbd.ttf", "arialbi.ttf", "ariali.ttf"];
+        for dir in font_directories() {
+            for file in ARIAL_FILES {
+                let path = dir.join(file);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+        catalog_snapshot()
+            .iter()
+            .find(|entry| entry.label.to_ascii_lowercase().starts_with("arial"))
+            .and_then(|entry| path_from_file_selector(&entry.selector))
+    });
+    path.clone().map_or(FontSource::Bundled, |path| FontSource::File(path, 0))
+}
+
 /// Parse a persisted selector. Unknown selectors fall back to the bundled face.
 pub fn source_for(selector: &str) -> FontSource {
     if selector == BUNDLED_SELECTOR {
         return FontSource::Bundled;
+    }
+    if let Some(family) = selector.strip_prefix("system:") {
+        return system_source_for(family);
     }
     let Some(rest) = selector.strip_prefix("file:") else {
         return FontSource::Bundled;
@@ -332,6 +375,12 @@ pub fn label_for(selector: &str) -> String {
     if let Some(entry) = catalog_snapshot().iter().find(|e| e.selector == selector) {
         return entry.label.clone();
     }
+    if let Some(family) = selector.strip_prefix("system:") {
+        return match source_for(selector) {
+            FontSource::Bundled => format!("{family} (system font not found; bundled fallback)"),
+            FontSource::File(_, _) => format!("{family} (system)"),
+        };
+    }
     match source_for(selector) {
         FontSource::Bundled => BUNDLED_LABEL.into(),
         FontSource::File(path, _) => path
@@ -407,6 +456,17 @@ mod tests {
         assert!(!snapshot.is_empty());
         assert_eq!(snapshot[0].selector, BUNDLED_SELECTOR);
         assert!(!catalog_ready() || catalog_blocking()[0].selector == BUNDLED_SELECTOR);
+    }
+
+    #[test]
+    fn default_selector_uses_arial_without_bundling_it() {
+        assert_eq!(DEFAULT_SELECTOR, "system:Arial");
+        let source = source_for(DEFAULT_SELECTOR);
+        assert!(matches!(
+            source,
+            FontSource::File(_, _) | FontSource::Bundled
+        ));
+        assert!(label_for(DEFAULT_SELECTOR).starts_with("Arial"));
     }
 
     #[test]

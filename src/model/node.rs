@@ -310,6 +310,18 @@ pub const TEXT_SHADING_UNLIT: usize = 0;
 pub const TEXT_SHADING_LIT: usize = 1;
 pub const TEXT_SHADING_OPTIONS: &[&str] = &["Unlit", "Lit"];
 
+/// Particle simulation family. New nodes use the Fyrox-style model; projects
+/// written before it existed are migrated to `Legacy` so their renders do not
+/// change.
+pub const PARTICLE_MODEL_KEY: &str = "particle_model";
+pub const PARTICLE_MODEL_FYROX: usize = 0;
+pub const PARTICLE_MODEL_LEGACY: usize = 1;
+pub const PARTICLE_MODEL_OPTIONS: &[&str] = &["Fyrox", "Legacy"];
+
+/// Shape of the volume in which new particles are born.
+pub const PARTICLE_EMITTER_KEY: &str = "emitter_shape";
+pub const PARTICLE_EMITTER_OPTIONS: &[&str] = &["Cuboid", "Sphere", "Cylinder"];
+
 pub fn grid_wave_amount_param() -> Param {
     let mut param = Param::float(
         GRID_WAVE_AMOUNT_KEY,
@@ -2640,7 +2652,7 @@ impl NodeKind {
                 Param::text(
                     "font",
                     "Font",
-                    crate::engine::fonts::BUNDLED_SELECTOR,
+                    crate::engine::fonts::DEFAULT_SELECTOR,
                 ),
                 Param::enumeration("align", "Align", 0, &["Left", "Center", "Right"]),
                 Param::bool("bold", "Bold", false),
@@ -3214,7 +3226,12 @@ impl NodeKind {
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 100.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
                 Param::text("body", "Text", "NODA").group("Text"),
-                Param::text("font", "Font", "builtin:Eurofurence").group("Text"),
+                Param::text(
+                    "font",
+                    "Font",
+                    crate::engine::fonts::DEFAULT_SELECTOR,
+                )
+                .group("Text"),
                 Param::float("size", "Size", 1.0, 0.01, 1000.0).group("Text"),
                 Param::int("resolution", "Resolution (px/unit)", 64, 8, 256).group("Text"),
                 Param::enumeration(
@@ -3263,28 +3280,112 @@ impl NodeKind {
                     .group("Translate"),
                 Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
-                Param::float("birth_rate", "Birth Rate", 40.0, 0.0, 5000.0).group("Emitter"),
-                Param::float("longevity", "Longevity", 2.0, 0.01, 60.0).group("Emitter"),
-                Param::float("radius_x", "Radius X", 0.1, 0.0, 1000.0).group("Emitter"),
-                Param::float("radius_y", "Radius Y", 0.1, 0.0, 1000.0).group("Emitter"),
-                Param::float("radius_z", "Radius Z", 0.1, 0.0, 1000.0).group("Emitter"),
-                Param::float("velocity", "Velocity", 1.5, 0.0, 1000.0).group("Physics"),
-                Param::float("gravity_x", "Gravity X", 0.0, -1000.0, 1000.0).group("Physics"),
-                Param::float("gravity_y", "Gravity Y", -1.8, -1000.0, 1000.0).group("Physics"),
-                Param::float("gravity_z", "Gravity Z", 0.0, -1000.0, 1000.0).group("Physics"),
-                Param::float("resistance", "Resistance", 0.1, 0.0, 20.0).group("Physics"),
-                Param::float("axis_x", "Axis X", 0.0, -1.0, 1.0).group("Physics"),
-                Param::float("axis_y", "Axis Y", 1.0, -1.0, 1.0).group("Physics"),
-                Param::float("axis_z", "Axis Z", 0.0, -1.0, 1.0).group("Physics"),
-                Param::float("spread", "Spread", 40.0, 0.0, 180.0).group("Physics"),
-                Param::float("size", "Size", 0.12, 0.001, 100.0).group("Particle"),
+                Param::enumeration(
+                    PARTICLE_MODEL_KEY,
+                    "Model",
+                    PARTICLE_MODEL_FYROX,
+                    PARTICLE_MODEL_OPTIONS,
+                )
+                .group("Emitter"),
+                Param::float("birth_rate", "Birth Rate", 40.0, 0.0, 5000.0).group("Legacy Emitter"),
+                Param::float("longevity", "Longevity", 2.0, 0.01, 60.0).group("Legacy Emitter"),
+                Param::float("radius_x", "Radius X", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
+                Param::float("radius_y", "Radius Y", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
+                Param::float("radius_z", "Radius Z", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
+                Param::float("velocity", "Velocity", 1.5, 0.0, 1000.0).group("Legacy Physics"),
+                Param::float("gravity_x", "Gravity X", 0.0, -1000.0, 1000.0)
+                    .group("Legacy Physics"),
+                Param::float("gravity_y", "Gravity Y", -1.8, -1000.0, 1000.0)
+                    .group("Legacy Physics"),
+                Param::float("gravity_z", "Gravity Z", 0.0, -1000.0, 1000.0)
+                    .group("Legacy Physics"),
+                Param::float("resistance", "Resistance", 0.1, 0.0, 20.0)
+                    .group("Legacy Physics"),
+                Param::float("axis_x", "Axis X", 0.0, -1.0, 1.0).group("Legacy Physics"),
+                Param::float("axis_y", "Axis Y", 1.0, -1.0, 1.0).group("Legacy Physics"),
+                Param::float("axis_z", "Axis Z", 0.0, -1.0, 1.0).group("Legacy Physics"),
+                Param::float("spread", "Spread", 40.0, 0.0, 180.0).group("Legacy Physics"),
+                Param::enumeration(
+                    PARTICLE_EMITTER_KEY,
+                    "Emitter Shape",
+                    1,
+                    PARTICLE_EMITTER_OPTIONS,
+                )
+                .group("Fyrox Emitter"),
+                Param::float("fx_offset_x", "Offset X", 0.0, -10000.0, 10000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_offset_y", "Offset Y", 0.0, -10000.0, 10000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_offset_z", "Offset Z", 0.0, -10000.0, 10000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_radius", "Radius", 0.5, 0.0, 1000.0).group("Fyrox Emitter"),
+                Param::float("fx_width", "Box Width", 1.0, 0.0, 1000.0).group("Fyrox Emitter"),
+                Param::float("fx_height", "Box/Cyl Height", 1.0, 0.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_depth", "Box Depth", 1.0, 0.0, 1000.0).group("Fyrox Emitter"),
+                Param::float("fx_spawn_rate", "Spawn Rate", 25.0, 0.0, 5000.0)
+                    .group("Fyrox Emitter"),
+                Param::int("fx_max_particles", "Max Particles", 100, 1, 20000)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_life_min", "Life Min", 5.0, 0.01, 60.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_life_max", "Life Max", 10.0, 0.01, 60.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_size_min", "Size Min", 0.125, 0.001, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_size_max", "Size Max", 0.25, 0.001, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_size_mod_min", "Grow Min", 0.0005, -10.0, 10.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_size_mod_max", "Grow Max", 0.001, -10.0, 10.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_x_min", "Velocity X Min", -0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_x_max", "Velocity X Max", 0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_y_min", "Velocity Y Min", -0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_y_max", "Velocity Y Max", 0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_z_min", "Velocity Z Min", -0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_vel_z_max", "Velocity Z Max", 0.01, -1000.0, 1000.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_rot_speed_min", "Spin Min", -0.02, -100.0, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_rot_speed_max", "Spin Max", 0.02, -100.0, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_rot_min", "Rotation Min", -std::f32::consts::PI, -100.0, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::float("fx_rot_max", "Rotation Max", std::f32::consts::PI, -100.0, 100.0)
+                    .group("Fyrox Emitter"),
+                Param::bool("fx_resurrect", "Resurrect", true).group("Fyrox Emitter"),
+                Param::float("fx_accel_x", "Acceleration X", 0.0, -1000.0, 1000.0)
+                    .group("Fyrox Physics"),
+                Param::float("fx_accel_y", "Acceleration Y", -9.81, -1000.0, 1000.0)
+                    .group("Fyrox Physics"),
+                Param::float("fx_accel_z", "Acceleration Z", 0.0, -1000.0, 1000.0)
+                    .group("Fyrox Physics"),
+                Param::enumeration(
+                    "fx_coordinate_system",
+                    "Coordinate System",
+                    0,
+                    &["Local", "World"],
+                )
+                .group("Fyrox Physics"),
+                Param::float("fx_visible_distance", "Visible Distance", 30.0, 0.0, 100000.0)
+                    .group("Fyrox Physics"),
+                Param::float("fx_fadeout_margin", "Fade Margin", 1.5, 0.0, 10000.0)
+                    .group("Fyrox Physics"),
+                Param::int("seed", "Random Seed", 7, 0, 9999).group("Particle"),
+                Param::float("size", "Size", 0.12, 0.001, 100.0).group("Legacy Particle"),
                 Param::enumeration("shape", "Shape", 2, &["Soft", "Disc", "Square", "Star"])
-                    .group("Particle"),
+                    .group("Particle Sprite"),
                 Param::color("color", "Start Colour", [1.0, 1.0, 1.0, 1.0]).group("Particle"),
                 Param::color("end_color", "End Colour", [1.0, 0.35, 0.1, 0.0])
                     .group("Particle"),
-                Param::int("seed", "Random Seed", 7, 0, 9999).group("Particle"),
-                Param::int("max_particles", "Max Particles", 2000, 1, 20000).group("Particle"),
+                Param::int("max_particles", "Max Particles", 2000, 1, 20000)
+                    .group("Legacy Particle"),
             ],
             ScanlineRender => vec![
                 Param::int("samples", "Anti-aliasing", 2, 1, 8).group("Sampling"),
@@ -3435,7 +3536,7 @@ mod tests {
         assert!(!params.iter().any(|p| p.key == "strength"));
         assert_eq!(
             params.iter().find(|p| p.key == "font").unwrap().value.as_text(),
-            "builtin:Eurofurence"
+            crate::engine::fonts::DEFAULT_SELECTOR
         );
         assert!(NodeKind::from_class("text3d").is_some());
     }
@@ -3452,6 +3553,9 @@ mod tests {
         let params = kind.default_params();
         assert!(params.iter().any(|p| p.key == "lock_scale" && p.value.as_bool() == false));
         assert!(params.iter().any(|p| p.key == "shape" && p.value.as_f32() == 2.0));
+        assert!(params.iter().any(|p| {
+            p.key == PARTICLE_MODEL_KEY && p.value.as_i32() == PARTICLE_MODEL_FYROX as i32
+        }));
         for key in [
             "birth_rate",
             "longevity",
@@ -3460,6 +3564,15 @@ mod tests {
             "resistance",
             "seed",
             "shape",
+            PARTICLE_MODEL_KEY,
+            PARTICLE_EMITTER_KEY,
+            "fx_spawn_rate",
+            "fx_life_min",
+            "fx_size_max",
+            "fx_vel_x_min",
+            "fx_accel_y",
+            "fx_coordinate_system",
+            "fx_visible_distance",
         ] {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }

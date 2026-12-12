@@ -10,6 +10,8 @@ A node-based float compositor written in Rust, with a classic 1990s
 node-compositor interface: a large viewer, a tool shelf, a noodle graph, a
 parameter inspector, a timebar and a small command console.
 
+Current release line: **Noda 0.22** (portable Windows build).
+
 User manuals are available in French
 ([`docs/manuel-utilisateur-fr.md`](docs/manuel-utilisateur-fr.md)) and English
 ([`docs/user-manual-en.md`](docs/user-manual-en.md)). Both are included in the
@@ -2237,7 +2239,7 @@ All eleven live in the **3D** shelf category.
 | **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
 | **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
 | **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | **Material** | Real extruded text mesh built from the glyph outlines, with automatic UVs; **Geometry** switches between `Mesh` and the legacy plate stack. Fonts come from every installed face. |
-| **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic point emitter with gravity and sprite shapes. |
+| **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic CPU emitter with Fyrox-shaped volumes and sprite shapes. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a 3D Scene through the hub's CAM camera. |
 
 **3D Camera** carries **Translate X/Y/Z**, **Rotate X/Y/Z**, a uniform **Scale**,
@@ -2357,24 +2359,37 @@ front cap (`1`) — so a vertical stem does not smear the plate into a single
 stripe and a bevel reads as a rounded shoulder. Because `DISP` displaces at the
 vertex UV, displacement works on text too.
 
-**3D Particles** is a deterministic CPU emitter. Effect Craft's simulation
-behaviour was studied — a fixed 60 Hz step, seeded per-particle randomness, an
-ellipsoidal producer, continuous birth rate, gravity with exponential resistance
-and small sprite shapes — and reimplemented clean-room in
-`src/engine/scene/particles.rs`. **Birth Rate** is particles per second,
-**Longevity** their lifetime in seconds, and **Radius X/Y/Z** the size of the
-producer ellipsoid. **Velocity** and the **Axis**/**Spread** pair set the launch
-cone; **Gravity X/Y/Z** and **Resistance** shape the flight. **Seed** makes a
-run reproducible, and scrubbing replays from time zero, so a headless range
-render matches the interactive viewer. Sprites are camera-facing quads with
-**Soft**, **Disc**, **Square** or **Star** coverage, with **Square** as the
-default so each particle is visible as a small square in the 3D viewer.
-**Start Colour** and **End Colour** are interpolated over each particle's age,
-letting the default transparent End Colour fade particles out. An image wired
-into **IMG** replaces the generated sprite: its RGB colours and alpha drive
-every particle. **Max Particles** bounds the buffer.
-The emitter inherits parent transforms from `Transform 3D` nodes above it and
-has the same Translate/Scale knobs and gizmo as other scene objects.
+**3D Particles** is a deterministic CPU emitter with two models, selected by
+**Model**. New nodes use **Fyrox**, a clean-room implementation of the
+open-source Fyrox engine's particle system; projects written before it was added
+are migrated to **Legacy** so their renders do not change.
+
+In **Fyrox** mode the emitter is a base emitter plus a birth volume. **Emitter
+Shape** picks **Cuboid**, **Sphere** or **Cylinder**, matching Fyrox's three
+emitter types; **Box Width/Height/Depth**, **Radius** and **Box/Cyl Height**
+size the volume. The base emitter controls are independent ranges: **Life**,
+**Size**, **Grow**, **Velocity X/Y/Z**, **Rotation** and **Spin**, with
+**Spawn Rate**, **Max Particles** and **Resurrect** deciding how the pool is
+filled. **Acceleration X/Y/Z** applies to the whole system (Fyrox's default is
+gravity `-9.81` on Y), and **Coordinate System** chooses whether particles ride
+the emitter's transform (**Local**) or detach into world space at birth
+(**World**). Each particle carries its own size, growth, spin, billboard
+rotation and colour sampled from **Start Colour** → **End Colour** over its
+lifetime, and the draw pass sorts particles back-to-front with Fyrox's visible
+distance/fade margin. The seeded hash replay starts from time zero, so scrubbing
+and headless range renders stay reproducible without hidden state.
+
+In **Legacy** mode the original Effect Craft-style controls remain: **Birth
+Rate**, **Longevity**, **Radius X/Y/Z**, **Velocity**, **Axis**/**Spread**,
+**Gravity X/Y/Z** and **Resistance** with exponential damping.
+
+Both models share the same sprite output. Camera-facing quads use **Soft**,
+**Disc**, **Square** or **Star** coverage, with **Square** as the default so
+each particle is visible as a small square in the 3D viewer. An image wired into
+**IMG** replaces the generated sprite: its RGB colours and alpha drive every
+particle. **Seed** keeps a run reproducible. The emitter inherits parent
+transforms from `Transform 3D` nodes above it and has the same Translate/Scale
+knobs and gizmo as other scene objects.
 
 **3D Scene** is the explicit gather node, modelled on Fusion's 3D merge. Its
 **CAM** socket is slot 0 and holds the camera used by the render; the

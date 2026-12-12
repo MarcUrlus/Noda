@@ -1,24 +1,110 @@
 //! Deterministic CPU particle simulation for `Particle3D`.
 //!
-//! Effect Craft (MIT/Apache) was studied for *behaviour only*: a fixed 60 Hz
-//! step, seeded per-particle randomness, an ellipsoidal producer, continuous
-//! birth rate, gravity with exponential resistance, and simple sprite sprites.
-//! No Effect Craft source is used here. The simulator replays from time zero on
-//! every render, so scrubbing and headless range renders are reproducible and
-//! a project never carries hidden mutable simulation state.
+//! Two models live side by side:
+//!
+//! * `Legacy` is the original Effect-Craft-style emitter: fixed 60 Hz replay,
+//!   seeded per-particle randomness, an ellipsoidal producer, continuous birth
+//!   rate, exponential resistance and simple sprite shapes. Old projects keep
+//!   this model through project version 25.
+//! * `Fyrox` mirrors the open-source Fyrox engine's particle system: a base
+//!   emitter with cuboid/sphere/cylinder shapes, independent ranges for
+//!   lifetime, size, growth, velocity, rotation and spin, a system-wide
+//!   acceleration and colour-over-lifetime gradient, local/world coordinates
+//!   and a seeded deterministic RNG. Fyrox's `StdRng` is replaced here by an
+//!   integer hash so a frame can be replayed from zero without hidden state.
+//!   Its cylinder emitter is also fixed to initialise the base particle fields
+//!   (upstream forgot to call `BaseEmitter::emit`).
+//!
+//! Simulation happens at render time. A project never carries mutable
+//! simulation state, so scrubbing and headless range renders are reproducible.
 
 use super::math::{Mat4, Vec3};
 use crate::engine::Image;
 use crate::model::Node;
 
 /// Steps simulated per second of comp time. Matches the 60 Hz convention used
-/// by the classic particle effects Effect Craft reproduces.
+/// by Fyrox and the classic particle effects Effect Craft reproduces.
 const SPS: f32 = 60.0;
 
 /// Upper bound on replayed steps. Ten comp seconds at 60 Hz is enough for any
 /// particle whose longevity is under a minute and keeps a late-frame scrub from
 /// burning unbounded CPU.
 const MAX_STEPS: usize = 600;
+
+/// Shape of the volume in which a Fyrox-style emitter gives birth to particles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmitterShape {
+    Cuboid,
+    Sphere,
+    Cylinder,
+}
+
+impl EmitterShape {
+    pub fn from_i32(value: i32) -> Self {
+        match value {
+            0 => Self::Cuboid,
+            2 => Self::Cylinder,
+            _ => Self::Sphere,
+        }
+    }
+
+    pub fn as_i32(self) -> i32 {
+        match self {
+            Self::Cuboid => 0,
+            Self::Sphere => 1,
+            Self::Cylinder => 2,
+        }
+    }
+}
+
+/// A closed min/max range. Fyrox uses `std::ops::Range`, but a compositing
+/// inspector needs editable endpoints and must survive a reversed drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxRange {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl FxRange {
+    fn new(a: f32, b: f32) -> Self {
+        if a <= b {
+            Self { min: a, max: b }
+        } else {
+            Self { min: b, max: a }
+        }
+    }
+
+    fn random(self, id: u32, channel: u32, seed: u32) -> f32 {
+        self.min + (self.max - self.min) * h(id, channel, seed)
+    }
+}
+
+/// All Fyrox emitter and system controls for one `Particle3D` node.
+#[derive(Clone, Debug)]
+pub struct FxEmitter {
+    pub shape: EmitterShape,
+    pub position: Vec3,
+    pub spawn_rate: f32,
+    pub max_particles: usize,
+    pub life: FxRange,
+    pub size: FxRange,
+    pub size_modifier: FxRange,
+    pub velocity: [FxRange; 3],
+    pub rotation_speed: FxRange,
+    pub rotation: FxRange,
+    pub resurrect: bool,
+    pub acceleration: Vec3,
+    pub radius: f32,
+    pub width: f32,
+    pub height: f32,
+    pub depth: f32,
+    pub colour_start: [f32; 4],
+    pub colour_end: [f32; 4],
+    pub world_space: bool,
+    pub visible_distance: f32,
+    pub fadeout_margin: f32,
+    pub seed: u32,
+}
 
 /// A compiled billboard instance. The renderer and viewport orient it towards
 /// their active camera, so only the world position and size are stored here.
@@ -29,7 +115,8 @@ pub struct ParticleSprite {
     pub shape: usize,
 }
 
-/// One live particle.
+/// One live particle. The legacy fields are deliberately kept first so old
+/// code that reads `p`, `v`, `age` or `life` stays unchanged.
 #[derive(Clone, Debug)]
 pub struct Particle {
     pub p: Vec3,
@@ -38,6 +125,13 @@ pub struct Particle {
     pub life: f32,
     /// Stable per-particle random in `[0, 1)`, used for colour jitter.
     pub rnd: f32,
+    /// Fyrox sprite size, size growth, billboard rotation and spin.
+    pub size: f32,
+    pub size_modifier: f32,
+    pub rotation: f32,
+    pub rotation_speed: f32,
+    /// Colour evaluated from the system's over-lifetime gradient.
+    pub colour: [f32; 4],
 }
 
 /// All the knobs the simulator needs, copied from a node once per compile.
@@ -55,11 +149,61 @@ pub struct EmitterParams {
     pub max: usize,
     pub offset: Vec3,
     pub scale: f32,
+    /// `None` selects the legacy emitter. New nodes carry the Fyrox controls.
+    pub fx: Option<FxEmitter>,
 }
 
 impl EmitterParams {
     /// Read the emitter knobs from a `Particle3D` node.
     pub fn from_node(n: &Node) -> Self {
+        use crate::model::node::{
+            PARTICLE_EMITTER_KEY, PARTICLE_MODEL_FYROX, PARTICLE_MODEL_KEY,
+        };
+        let fx = if n.e(PARTICLE_MODEL_KEY) == PARTICLE_MODEL_FYROX {
+            let velocity = |axis: &str| {
+                FxRange::new(n.f(&format!("fx_vel_{axis}_min")), n.f(&format!("fx_vel_{axis}_max")))
+            };
+            Some(FxEmitter {
+                shape: EmitterShape::from_i32(n.e(PARTICLE_EMITTER_KEY) as i32),
+                position: Vec3::new(
+                    n.f("fx_offset_x"),
+                    n.f("fx_offset_y"),
+                    n.f("fx_offset_z"),
+                ),
+                spawn_rate: n.f("fx_spawn_rate").max(0.0),
+                max_particles: n.i("fx_max_particles").clamp(1, 20000) as usize,
+                life: FxRange::new(n.f("fx_life_min").max(0.01), n.f("fx_life_max").max(0.01)),
+                size: FxRange::new(n.f("fx_size_min").max(0.0), n.f("fx_size_max").max(0.0)),
+                size_modifier: FxRange::new(
+                    n.f("fx_size_mod_min"),
+                    n.f("fx_size_mod_max"),
+                ),
+                velocity: [velocity("x"), velocity("y"), velocity("z")],
+                rotation_speed: FxRange::new(
+                    n.f("fx_rot_speed_min"),
+                    n.f("fx_rot_speed_max"),
+                ),
+                rotation: FxRange::new(n.f("fx_rot_min"), n.f("fx_rot_max")),
+                resurrect: n.b("fx_resurrect"),
+                acceleration: Vec3::new(
+                    n.f("fx_accel_x"),
+                    n.f("fx_accel_y"),
+                    n.f("fx_accel_z"),
+                ),
+                radius: n.f("fx_radius").max(0.0),
+                width: n.f("fx_width").max(0.0),
+                height: n.f("fx_height").max(0.0),
+                depth: n.f("fx_depth").max(0.0),
+                colour_start: n.c("color"),
+                colour_end: n.c("end_color"),
+                world_space: n.e("fx_coordinate_system") == 1,
+                visible_distance: n.f("fx_visible_distance").max(0.0),
+                fadeout_margin: n.f("fx_fadeout_margin").max(0.0),
+                seed: n.i("seed").max(0) as u32,
+            })
+        } else {
+            None
+        };
         Self {
             rate: n.f("birth_rate").max(0.0),
             life: n.f("longevity").max(0.01),
@@ -77,7 +221,19 @@ impl EmitterParams {
             max: n.i("max_particles").clamp(1, 20000) as usize,
             offset: Vec3::new(n.f("translate_x"), n.f("translate_y"), n.f("translate_z")),
             scale: n.f("scale").max(1e-3),
+            fx,
         }
+    }
+
+    /// True when the Fyrox model is active for this node.
+    pub fn is_fyrox(&self) -> bool {
+        self.fx.is_some()
+    }
+
+    /// True when particles keep their emitted world position instead of moving
+    /// with the emitter transform.
+    pub fn world_space(&self) -> bool {
+        self.fx.as_ref().is_some_and(|fx| fx.world_space)
     }
 }
 
@@ -96,6 +252,10 @@ fn h(id: u32, channel: u32, seed: u32) -> f32 {
     x as f32 / u32::MAX as f32
 }
 
+fn rand_in(min: f32, max: f32, id: u32, channel: u32, seed: u32) -> f32 {
+    FxRange::new(min, max).random(id, channel, seed)
+}
+
 fn rand_dir(id: u32, channel: u32, seed: u32) -> Vec3 {
     let z = h(id, channel, seed) * 2.0 - 1.0;
     let a = h(id, channel + 1, seed) * std::f32::consts::TAU;
@@ -112,7 +272,7 @@ fn normalize(v: Vec3) -> Vec3 {
     }
 }
 
-fn spawn(p: &EmitterParams, id: u32) -> Particle {
+fn spawn_legacy(p: &EmitterParams, id: u32) -> Particle {
     // Uniform inside the producer ellipsoid.
     let dir = rand_dir(id, 1, p.seed);
     let rr = h(id, 3, p.seed).powf(1.0 / 3.0);
@@ -140,11 +300,16 @@ fn spawn(p: &EmitterParams, id: u32) -> Particle {
         age: 0.0,
         life: p.life * (0.8 + 0.4 * h(id, 10, p.seed)),
         rnd: h(id, 11, p.seed),
+        size: 1.0,
+        size_modifier: 0.0,
+        rotation: 0.0,
+        rotation_speed: 0.0,
+        colour: [1.0, 1.0, 1.0, 1.0],
     }
 }
 
-/// Replay the emitter from the start of the comp to `frame` at `fps`.
-pub fn simulate_particles(p: &EmitterParams, frame: i32, fps: f32) -> Vec<Particle> {
+/// Replay the legacy emitter from the start of the comp to `frame` at `fps`.
+fn simulate_legacy(p: &EmitterParams, frame: i32, fps: f32) -> Vec<Particle> {
     let time_seconds = frame as f32 / fps.max(1.0);
     if p.rate <= 0.0 || time_seconds <= 0.0 {
         return Vec::new();
@@ -159,7 +324,7 @@ pub fn simulate_particles(p: &EmitterParams, frame: i32, fps: f32) -> Vec<Partic
         carry += p.rate * dt;
         while carry >= 1.0 && parts.len() < p.max {
             carry -= 1.0;
-            parts.push(spawn(p, next_id));
+            parts.push(spawn_legacy(p, next_id));
             next_id = next_id.wrapping_add(1);
         }
         for q in &mut parts {
@@ -172,10 +337,161 @@ pub fn simulate_particles(p: &EmitterParams, frame: i32, fps: f32) -> Vec<Partic
     parts
 }
 
+/// Initialise the base fields of a Fyrox particle, then place it in the
+/// emitter's volume. The volume formulas match Fyrox's cuboid, sphere and
+/// cylinder emitters; the cylinder also gets the base initialisation that is
+/// missing upstream.
+fn spawn_fyrox(fx: &FxEmitter, id: u32, parent: Mat4) -> Particle {
+    let mut q = Particle {
+        p: Vec3::ZERO,
+        v: Vec3::ZERO,
+        age: 0.0,
+        life: fx.life.random(id, 1, fx.world_seed()),
+        rnd: h(id, 11, fx.world_seed()),
+        size: fx.size.random(id, 2, fx.world_seed()),
+        size_modifier: fx.size_modifier.random(id, 3, fx.world_seed()),
+        rotation: fx.rotation.random(id, 4, fx.world_seed()),
+        rotation_speed: fx.rotation_speed.random(id, 5, fx.world_seed()),
+        colour: fx.colour_start,
+    };
+    q.v = Vec3::new(
+        fx.velocity[0].random(id, 6, fx.world_seed()),
+        fx.velocity[1].random(id, 7, fx.world_seed()),
+        fx.velocity[2].random(id, 8, fx.world_seed()),
+    );
+    let position = match fx.shape {
+        EmitterShape::Cuboid => Vec3::new(
+            rand_in(-fx.width * 0.5, fx.width * 0.5, id, 20, fx.world_seed()),
+            rand_in(-fx.height * 0.5, fx.height * 0.5, id, 21, fx.world_seed()),
+            rand_in(-fx.depth * 0.5, fx.depth * 0.5, id, 22, fx.world_seed()),
+        ),
+        EmitterShape::Sphere => {
+            let phi = rand_in(0.0, std::f32::consts::PI, id, 20, fx.world_seed());
+            let theta = rand_in(0.0, std::f32::consts::TAU, id, 21, fx.world_seed());
+            let radius = rand_in(0.0, fx.radius, id, 22, fx.world_seed());
+            Vec3::new(
+                radius * theta.sin() * phi.cos(),
+                radius * theta.sin() * phi.sin(),
+                radius * theta.cos(),
+            )
+        }
+        EmitterShape::Cylinder => {
+            let scale = rand_in(0.0, 1.0, id, 20, fx.world_seed());
+            let theta = rand_in(0.0, std::f32::consts::TAU, id, 21, fx.world_seed());
+            let radius = scale.sqrt() * fx.radius;
+            Vec3::new(
+                radius * theta.cos(),
+                radius * theta.sin(),
+                rand_in(0.0, fx.height, id, 22, fx.world_seed()),
+            )
+        }
+    };
+    q.p = fx.position + position;
+    if fx.world_space {
+        q.p = parent.transform_point(q.p);
+    }
+    q
+}
+
+impl FxEmitter {
+    /// Fyrox keeps a single seed on the particle system, not on each emitter.
+    /// Noda stores it on the node and hands it to the emitter at compile time.
+    fn world_seed(&self) -> u32 {
+        self.seed
+    }
+}
+
+/// Replay the Fyrox model to `frame`. The tick math follows Fyrox exactly:
+/// acceleration is a per-tick offset scaled by `dt*dt`, position advances by
+/// the whole velocity each tick, and the colour gradient is sampled at
+/// `lifetime / initial_lifetime`.
+fn simulate_fyrox(p: &EmitterParams, frame: i32, fps: f32, parent: Mat4) -> Vec<Particle> {
+    let Some(fx) = p.fx.as_ref() else {
+        return simulate_legacy(p, frame, fps);
+    };
+    let time_seconds = frame as f32 / fps.max(1.0);
+    if fx.spawn_rate <= 0.0 || time_seconds <= 0.0 {
+        return Vec::new();
+    }
+    let steps = ((time_seconds * SPS).floor() as usize).min(MAX_STEPS);
+    let dt = 1.0 / SPS;
+    let accel_offset = fx.acceleration * (dt * dt);
+    let mut parts: Vec<Particle> = Vec::new();
+    let mut carry = 0.0_f32;
+    let mut next_id = 0_u32;
+    let mut respawn_cursor = 0_usize;
+    let mut spawned = 0_u64;
+    for _ in 0..steps {
+        carry += fx.spawn_rate * dt;
+        while carry >= 1.0 {
+            carry -= 1.0;
+            if !fx.resurrect && spawned >= fx.max_particles as u64 {
+                carry = 0.0;
+                break;
+            }
+            let q = spawn_fyrox(fx, next_id, parent);
+            next_id = next_id.wrapping_add(1);
+            spawned += 1;
+            if parts.len() < fx.max_particles {
+                parts.push(q);
+            } else {
+                // Resurrect the oldest live slot, the way Fyrox reuses its
+                // free-particle pool for endless effects.
+                let slot = respawn_cursor % parts.len();
+                parts[slot] = q;
+                respawn_cursor += 1;
+            }
+        }
+        for q in &mut parts {
+            q.age += dt;
+            q.v = q.v + accel_offset;
+            q.p = q.p + q.v;
+            q.size += q.size_modifier * dt;
+            if q.size < 0.0 {
+                q.size = 0.0;
+            }
+            q.rotation += q.rotation_speed * dt;
+            let t = (q.age / q.life.max(1e-6)).clamp(0.0, 1.0);
+            for channel in 0..4 {
+                q.colour[channel] = fx.colour_start[channel]
+                    + (fx.colour_end[channel] - fx.colour_start[channel]) * t;
+            }
+        }
+        parts.retain(|q| q.age < q.life);
+        if respawn_cursor > parts.len() {
+            respawn_cursor = 0;
+        }
+    }
+    parts
+}
+
+/// Replay the active emitter from the start of the comp to `frame` at `fps`.
+pub fn simulate_particles(p: &EmitterParams, frame: i32, fps: f32, parent: Mat4) -> Vec<Particle> {
+    if p.is_fyrox() {
+        simulate_fyrox(p, frame, fps, parent)
+    } else {
+        simulate_legacy(p, frame, fps)
+    }
+}
+
 /// Build an object-to-world matrix for a camera-facing sprite. `right` and
 /// `up` come from the active camera/view, so the quad always presents its
-/// texture square to the eye.
+/// texture square to the eye. `billboard_world_rotated` spins that quad inside
+/// its own plane, which Fyrox does per particle.
 pub fn billboard_world(right: Vec3, up: Vec3, position: Vec3, size: f32) -> Mat4 {
+    billboard_world_rotated(right, up, position, size, 0.0)
+}
+
+pub fn billboard_world_rotated(
+    right: Vec3,
+    up: Vec3,
+    position: Vec3,
+    size: f32,
+    rotation: f32,
+) -> Mat4 {
+    let (c, s) = (rotation.cos(), rotation.sin());
+    let right = right * c + up * s;
+    let up = up * c - right * s;
     let normal = Vec3::new(
         right.y * up.z - right.z * up.y,
         right.z * up.x - right.x * up.z,
@@ -225,9 +541,9 @@ pub fn sprite_image(shape: usize) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Value;
+    use crate::model::{Graph, NodeKind, Value};
 
-    fn params() -> EmitterParams {
+    fn legacy_params() -> EmitterParams {
         EmitterParams {
             rate: 60.0,
             life: 1.0,
@@ -241,14 +557,15 @@ mod tests {
             max: 200,
             offset: Vec3::ZERO,
             scale: 1.0,
+            fx: None,
         }
     }
 
     #[test]
     fn simulation_is_deterministic_and_bounded() {
-        let p = params();
-        let a = simulate_particles(&p, 12, 24.0);
-        let b = simulate_particles(&p, 12, 24.0);
+        let p = legacy_params();
+        let a = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
+        let b = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
         assert_eq!(a.len(), 30);
         assert_eq!(a.len(), b.len());
         for (x, y) in a.iter().zip(b.iter()) {
@@ -259,29 +576,29 @@ mod tests {
 
     #[test]
     fn gravity_and_resistance_change_the_path() {
-        let mut p = params();
+        let mut p = legacy_params();
         p.spread_deg = 180.0;
-        let free = simulate_particles(&p, 12, 24.0);
+        let free = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
         p.gravity = Vec3::new(0.0, -5.0, 0.0);
         p.resistance = 2.0;
-        let falling = simulate_particles(&p, 12, 24.0);
+        let falling = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
         assert_ne!(free[0].p, falling[0].p);
         assert!(falling[0].p.y < free[0].p.y);
     }
 
     #[test]
     fn max_particles_caps_the_buffer() {
-        let mut p = params();
+        let mut p = legacy_params();
         p.rate = 1000.0;
         p.max = 25;
         p.life = 60.0;
-        assert_eq!(simulate_particles(&p, 24, 24.0).len(), 25);
+        assert_eq!(simulate_particles(&p, 24, 24.0, Mat4::IDENTITY).len(), 25);
     }
 
     #[test]
     fn node_params_are_read() {
-        let mut g = crate::model::Graph::new();
-        let id = g.add_node(crate::model::NodeKind::Particle3D, [0.0, 0.0]);
+        let mut g = Graph::new();
+        let id = g.add_node(NodeKind::Particle3D, [0.0, 0.0]);
         let n = g.node_mut(id).unwrap();
         n.param_mut("birth_rate").unwrap().value = Value::Float(12.0);
         n.param_mut("gravity_y").unwrap().value = Value::Float(-3.0);
@@ -296,5 +613,84 @@ mod tests {
             let img = sprite_image(shape);
             assert!(img.pixel_at(16, 16)[3] > 0.5, "shape {shape}");
         }
+    }
+
+    fn fyrox_params() -> EmitterParams {
+        let mut g = Graph::new();
+        let id = g.add_node(NodeKind::Particle3D, [0.0, 0.0]);
+        let n = g.node_mut(id).unwrap();
+        n.param_mut("fx_spawn_rate").unwrap().value = Value::Float(60.0);
+        n.param_mut("fx_life_min").unwrap().value = Value::Float(2.0);
+        n.param_mut("fx_life_max").unwrap().value = Value::Float(2.0);
+        n.param_mut("fx_max_particles").unwrap().value = Value::Int(200);
+        n.param_mut("fx_radius").unwrap().value = Value::Float(0.25);
+        n.param_mut("fx_width").unwrap().value = Value::Float(2.0);
+        n.param_mut("fx_height").unwrap().value = Value::Float(2.0);
+        n.param_mut("fx_depth").unwrap().value = Value::Float(2.0);
+        n.param_mut("fx_accel_x").unwrap().value = Value::Float(0.0);
+        n.param_mut("fx_accel_y").unwrap().value = Value::Float(0.0);
+        n.param_mut("fx_accel_z").unwrap().value = Value::Float(0.0);
+        n.param_mut("end_color").unwrap().value = Value::Color([1.0, 1.0, 1.0, 1.0]);
+        EmitterParams::from_node(n)
+    }
+
+    #[test]
+    fn new_particles_use_the_fyrox_model() {
+        let p = fyrox_params();
+        assert!(p.is_fyrox());
+        assert!(!p.world_space());
+        let fx = p.fx.as_ref().unwrap();
+        assert_eq!(fx.shape, EmitterShape::Sphere);
+        assert_eq!(fx.spawn_rate, 60.0);
+        assert_eq!(fx.max_particles, 200);
+    }
+
+    #[test]
+    fn legacy_model_can_still_be_selected() {
+        let mut g = Graph::new();
+        let id = g.add_node(NodeKind::Particle3D, [0.0, 0.0]);
+        let n = g.node_mut(id).unwrap();
+        n.param_mut("particle_model").unwrap().value = Value::Int(1);
+        let p = EmitterParams::from_node(n);
+        assert!(!p.is_fyrox());
+    }
+
+    #[test]
+    fn fyrox_emitter_shapes_stay_inside_their_volume() {
+        for shape in [EmitterShape::Cuboid, EmitterShape::Sphere, EmitterShape::Cylinder] {
+            let mut p = fyrox_params();
+            p.fx.as_mut().unwrap().shape = shape;
+            for q in simulate_particles(&p, 1, 24.0, Mat4::IDENTITY) {
+                let limit = match shape {
+                    EmitterShape::Cuboid => 1.01,
+                    EmitterShape::Sphere | EmitterShape::Cylinder => 0.26,
+                };
+                assert!(q.p.x.abs() <= limit && q.p.y.abs() <= limit, "{shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fyrox_particles_carry_size_spin_and_gradient_color() {
+        let mut p = fyrox_params();
+        p.fx.as_mut().unwrap().size_modifier = FxRange::new(1.0, 1.0);
+        p.fx.as_mut().unwrap().rotation_speed = FxRange::new(2.0, 2.0);
+        let parts = simulate_particles(&p, 1, 24.0, Mat4::IDENTITY);
+        let q = &parts[0];
+        assert!(q.size >= 0.125);
+        assert!(q.rotation.abs() <= std::f32::consts::PI + 0.1);
+        assert_eq!(q.colour[3], 1.0);
+    }
+
+    #[test]
+    fn fyrox_replay_is_deterministic_and_respects_the_cap() {
+        let mut p = fyrox_params();
+        p.fx.as_mut().unwrap().life = FxRange::new(60.0, 60.0);
+        p.fx.as_mut().unwrap().max_particles = 5;
+        let a = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
+        let b = simulate_particles(&p, 12, 24.0, Mat4::IDENTITY);
+        assert_eq!(a.len(), 5);
+        assert_eq!(a[0].p, b[0].p);
+        assert_eq!(a[0].colour, b[0].colour);
     }
 }

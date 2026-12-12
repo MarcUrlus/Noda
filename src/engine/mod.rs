@@ -2913,25 +2913,69 @@ impl Renderer {
                     } else {
                         Arc::new(scene::sprite_image(emitter.shape))
                     };
-                    for q in scene::simulate_particles(&emitter.params, particle_frame, fmt.fps) {
-                        let position = emitter.parent.transform_point(q.p);
-                        let world = scene::billboard_world(
+                    let fyrox = emitter.params.fx.as_ref();
+                    let mut sorted = Vec::new();
+                    for q in scene::simulate_particles(
+                        &emitter.params,
+                        particle_frame,
+                        fmt.fps,
+                        emitter.parent,
+                    ) {
+                        // Fyrox World coordinates are already in world space;
+                        // Local coordinates ride the emitter's parent matrix.
+                        let position = if emitter.params.world_space() {
+                            q.p
+                        } else {
+                            emitter.parent.transform_point(q.p)
+                        };
+                        let distance = (position - camera.camera.translate).length();
+                        if let Some(fx) = fyrox {
+                            let limit = fx.visible_distance + fx.fadeout_margin;
+                            if distance > limit {
+                                continue;
+                            }
+                        }
+                        sorted.push((distance, q, position));
+                    }
+                    // Back-to-front, like Fyrox's particle draw pass.
+                    sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    for (distance, q, position) in sorted {
+                        let (size, rotation, color) = if let Some(fx) = fyrox {
+                            let fade = if distance <= fx.visible_distance {
+                                1.0
+                            } else if fx.fadeout_margin > 0.0 {
+                                1.0 - (distance - fx.visible_distance) / fx.fadeout_margin
+                            } else {
+                                0.0
+                            };
+                            let mut c = q.colour;
+                            c[3] *= fade;
+                            (
+                                q.size * emitter.params.scale,
+                                q.rotation,
+                                c,
+                            )
+                        } else {
+                            let t = (q.age / q.life).clamp(0.0, 1.0);
+                            let mut c = [0.0; 4];
+                            for channel in 0..4 {
+                                c[channel] = emitter.start_colour[channel]
+                                    + (emitter.end_colour[channel] - emitter.start_colour[channel])
+                                        * t;
+                            }
+                            (
+                                emitter.size * emitter.params.scale,
+                                0.0,
+                                c,
+                            )
+                        };
+                        let world = scene::billboard_world_rotated(
                             right,
                             up,
                             position,
-                            emitter.size * emitter.params.scale,
+                            size,
+                            rotation,
                         );
-                        let t = (q.age / q.life).clamp(0.0, 1.0);
-                        let color = [
-                            emitter.start_colour[0]
-                                + (emitter.end_colour[0] - emitter.start_colour[0]) * t,
-                            emitter.start_colour[1]
-                                + (emitter.end_colour[1] - emitter.start_colour[1]) * t,
-                            emitter.start_colour[2]
-                                + (emitter.end_colour[2] - emitter.start_colour[2]) * t,
-                            emitter.start_colour[3]
-                                + (emitter.end_colour[3] - emitter.start_colour[3]) * t,
-                        ];
                         cards.push(scene::CardInstance {
                             world,
                             texture: Some(sprite.clone()),

@@ -2394,7 +2394,7 @@
             "label": "Font",
             "value": {
               "t": "Text",
-              "v": "builtin:Eurofurence"
+              "v": "system:Arial"
             },
             "min": 0.0,
             "max": 0.0,
@@ -2607,5 +2607,5 @@
     "display": "sRGB - Display",
     "view": "Un-tone-mapped"
   },
-  "version": 24
+  "version": 25
 }

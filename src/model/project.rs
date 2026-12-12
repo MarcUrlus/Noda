@@ -121,7 +121,11 @@ impl Format {
 /// 23: 3D node display names changed from "Camera 3D" to "3D Camera" and so on.
 ///     Nodes still using an untouched legacy default name are renamed once;
 ///     user-written names are left alone.
-pub const PROJECT_VERSION: u32 = 24;
+/// 24: 3D Text gained a real mesh, Material socket and automatic UVs. Projects
+///     written before the mesh path keep `Geometry = Legacy`.
+/// 25: Particle3D gained the Fyrox-style emitter. Older comps are pinned to
+///     `Model = Legacy` so their particle renders are unchanged.
+pub const PROJECT_VERSION: u32 = 25;
 
 /// Rename only default 3D node names such as `Camera 3D` or `Camera 3D12`.
 /// A custom name that merely contains the old words is deliberately preserved.
@@ -168,6 +172,24 @@ fn migrate_text3d_geometry(node: &mut Node) {
             node::TEXT_GEOMETRY_OPTIONS,
         )
         .group("Geometry"),
+    );
+}
+
+/// Particle3D used to be the Effect-Craft-style emitter only. New nodes expose
+/// the Fyrox model by default, so older comps are pinned to `Legacy` before the
+/// generic schema pass adds the missing parameter with its new default.
+fn migrate_particle3d_model(node: &mut Node) {
+    if node.kind != NodeKind::Particle3D || node.param(node::PARTICLE_MODEL_KEY).is_some() {
+        return;
+    }
+    node.params.push(
+        Param::enumeration(
+            node::PARTICLE_MODEL_KEY,
+            "Model",
+            node::PARTICLE_MODEL_LEGACY,
+            node::PARTICLE_MODEL_OPTIONS,
+        )
+        .group("Emitter"),
     );
 }
 
@@ -694,6 +716,7 @@ impl Project {
                 migrate_grid_warp_wiggle_to_pixels(node, &project.format, project.loaded_version);
                 migrate_three_d_display_name(node);
                 migrate_text3d_geometry(node);
+                migrate_particle3d_model(node);
             }
             // Text used to store its font as an index into a hard-coded list.
             // Convert that index to the closest installed face before the
@@ -1510,7 +1533,10 @@ fn extract_string(text: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::node::{TEXT_GEOMETRY_KEY, TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH};
+    use crate::model::node::{
+        PARTICLE_MODEL_KEY, PARTICLE_MODEL_FYROX, PARTICLE_MODEL_LEGACY, TEXT_GEOMETRY_KEY,
+        TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH,
+    };
     use std::path::PathBuf;
 
     #[test]
@@ -2111,6 +2137,55 @@ mod tests {
             .param(TEXT_GEOMETRY_KEY)
             .unwrap();
         assert_eq!(geometry.value.as_i32(), TEXT_GEOMETRY_MESH as i32);
+    }
+
+    #[test]
+    fn legacy_particle3d_keeps_the_original_emitter() {
+        let mut project = Project::default();
+        project.version = PROJECT_VERSION - 1;
+        let emitter = project.graph.add_node(NodeKind::Particle3D, [0.0, 0.0]);
+        project
+            .graph
+            .node_mut(emitter)
+            .unwrap()
+            .params
+            .retain(|p| p.key != PARTICLE_MODEL_KEY);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_particle3d_model.slt");
+        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let model = loaded
+            .graph
+            .node(emitter)
+            .unwrap()
+            .param(PARTICLE_MODEL_KEY)
+            .expect("migration must write the model parameter");
+        assert_eq!(model.value.as_i32(), PARTICLE_MODEL_LEGACY as i32);
+    }
+
+    #[test]
+    fn current_particle3d_keeps_its_chosen_model() {
+        let mut project = Project::default();
+        let emitter = project.graph.add_node(NodeKind::Particle3D, [0.0, 0.0]);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("current_particle3d_model.slt");
+        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let model = loaded
+            .graph
+            .node(emitter)
+            .unwrap()
+            .param(PARTICLE_MODEL_KEY)
+            .unwrap();
+        assert_eq!(model.value.as_i32(), PARTICLE_MODEL_FYROX as i32);
     }
 
     #[test]

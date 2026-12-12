@@ -1,6 +1,6 @@
 # Noda — User Manual
 
-*User manual — 2026-12-11. Node and parameter names keep their exact English
+*User manual — 0.22. Node and parameter names keep their exact English
 interface spelling; this is the companion to the French manual in
 `docs/manuel-utilisateur-fr.md`.*
 
@@ -790,9 +790,9 @@ above.
 
 #### `Particle3D`
 
-- **Role:** Deterministic particle emitter with a sphere icon, square particles and an optional IMG plate for colour and alpha.
+- **Role:** Deterministic particle emitter. New nodes use a Fyrox-style base emitter (cuboid, sphere or cylinder volume; ranges for life, size, growth, velocity, rotation and spin; system acceleration, colour-over-lifetime gradient and local/world coordinates). Older projects keep the **Legacy** Effect-Craft-style emitter. A sphere icon marks the node, and an optional IMG plate supplies sprite colour and alpha.
 - **Sockets:** `IMG` (optional sprite)
-- **Settings:** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Birth Rate`, `Emitter › Longevity`, `Emitter › Radius X`, `Emitter › Radius Y`, `Emitter › Radius Z`, `Physics › Velocity`, `Physics › Gravity X`, `Physics › Gravity Y`, `Physics › Gravity Z`, `Physics › Resistance`, `Physics › Axis X`, `Physics › Axis Y`, `Physics › Axis Z`, `Physics › Spread`, `Particle › Size`, `Particle › Shape`, `Particle › Start Colour`, `Particle › End Colour`, `Particle › Random Seed`, `Particle › Max Particles`.
+- **Settings:** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Model`, `Fyrox Emitter › Emitter Shape`, `Offset X/Y/Z`, `Radius`, `Box Width`, `Box/Cyl Height`, `Box Depth`, `Spawn Rate`, `Max Particles`, `Life Min/Max`, `Size Min/Max`, `Grow Min/Max`, `Velocity X/Y/Z Min/Max`, `Spin Min/Max`, `Rotation Min/Max`, `Resurrect`, `Fyrox Physics › Acceleration X/Y/Z`, `Coordinate System`, `Visible Distance`, `Fade Margin`, `Legacy Emitter/Legacy Physics` (original Birth Rate, Longevity, Radius X/Y/Z, Velocity, Gravity, Resistance, Axis and Spread controls), `Particle Sprite › Shape`, `Particle › Start Colour`, `End Colour`, `Random Seed` and `Legacy Particle › Size`, `Max Particles`.
 
 #### `ScanlineRender`
 

@@ -26,7 +26,7 @@ use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke};
 
 use crate::engine::scene::compile::{spot_cosines, spot_weight};
 use crate::engine::scene::{
-    billboard_world, icon_mesh, light_world, simulate_particles, transform_world, Camera,
+    billboard_world_rotated, icon_mesh, light_world, simulate_particles, transform_world, Camera,
     CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledText,
     CompiledTransform, Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
@@ -2093,14 +2093,32 @@ fn draw_particles(
         }
         let tex = texture_for(state, ctx, scene, emitter.node, scene.frame);
         let corners = unit_quad_corners();
-        for q in simulate_particles(&emitter.params, scene.frame, scene.fps) {
-            let position = emitter.parent.transform_point(q.p);
-            let world = billboard_world(
-                right,
-                up,
-                position,
-                emitter.size * emitter.params.scale,
-            );
+        let fyrox = emitter.params.fx.as_ref();
+        for q in simulate_particles(&emitter.params, scene.frame, scene.fps, emitter.parent) {
+            let position = if emitter.params.world_space() {
+                q.p
+            } else {
+                emitter.parent.transform_point(q.p)
+            };
+            let (size, rotation, colour) = if let Some(fx) = fyrox {
+                let fade = if fx.fadeout_margin > 0.0 {
+                    1.0 - ((position - view.eye).length() - fx.visible_distance)
+                        / fx.fadeout_margin
+                } else {
+                    1.0
+                };
+                let mut c = q.colour;
+                c[3] *= fade.clamp(0.0, 1.0);
+                (q.size * emitter.params.scale, q.rotation, c)
+            } else {
+                let t = (q.age / q.life).clamp(0.0, 1.0);
+                (
+                    emitter.size * emitter.params.scale,
+                    0.0,
+                    particle_colour(emitter, t),
+                )
+            };
+            let world = billboard_world_rotated(right, up, position, size, rotation);
             let screen: Vec<Option<Pos2>> = corners
                 .iter()
                 .map(|c| view.screen(world.transform_point(*c), rect))
@@ -2109,8 +2127,6 @@ fn draw_particles(
                 continue;
             }
             let pts: Vec<Pos2> = screen.iter().filter_map(|s| *s).collect();
-            let t = (q.age / q.life).clamp(0.0, 1.0);
-            let colour = particle_colour(emitter, t);
             if state.show_filled {
                 let tint = Color32::from_rgba_unmultiplied(
                     (colour[0].clamp(0.0, 1.0) * 255.0) as u8,
@@ -2164,12 +2180,20 @@ fn pick_particles(
         return None;
     }
     for emitter in &plan.emitters {
-        for q in simulate_particles(&emitter.params, frame, fps) {
-            let position = emitter.parent.transform_point(q.p);
+        for q in simulate_particles(&emitter.params, frame, fps, emitter.parent) {
+            let position = if emitter.params.world_space() {
+                q.p
+            } else {
+                emitter.parent.transform_point(q.p)
+            };
             let Some(screen) = view.screen(position, rect) else { continue };
             let depth = (-view.view.transform_point(position).z).max(view.near);
-            let radius = (view.pixel_at(depth, rect) * emitter.size * emitter.params.scale * 0.5)
-                .max(3.0);
+            let size = if emitter.params.is_fyrox() {
+                q.size * emitter.params.scale
+            } else {
+                emitter.size * emitter.params.scale
+            };
+            let radius = (view.pixel_at(depth, rect) * size * 0.5).max(3.0);
             if (pointer - screen).length() <= radius {
                 return Some(emitter.node);
             }

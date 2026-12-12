@@ -6583,3 +6583,30 @@ counters, and no spikes.
 
 `cargo test --lib` 1179 passed / 0 failed / 5 ignored; `cargo test --bins` 2
 passed.
+
+## 0.22 — Fyrox-style particles and Arial default
+
+`Particle3D` now has a **Model** parameter. New nodes select `Fyrox`; project
+version 25 writes `Model = Legacy` into older comps before the generic default
+pass, so their particle renders are bit-for-bit unchanged. The Fyrox model is a
+clean-room port of Fyrox's open-source particle system, MIT-licensed and used
+for behaviour only: a base emitter with cuboid/sphere/cylinder shapes,
+independent ranges for lifetime, size, growth, velocity, rotation and spin, a
+system acceleration, a colour-over-lifetime gradient, local/world coordinates,
+distance fading and back-to-front sorting. Fyrox's seeded `StdRng` is replaced
+by an integer hash so a frame can be replayed from zero without hidden state;
+the cylinder emitter also calls the base initialiser that upstream omits.
+
+New Text and 3D Text nodes default to `system:Arial`, resolved to the installed
+Arial face without bundling its licensed font bytes. The bundled Eurofurence
+face remains the fallback. The shipped `Comps/3D Text.noda` was updated to use
+Arial.
+
+Validation: `cargo check --all-targets` PASS; focused Fyrox particle tests 4/4
+PASS; `cargo test --lib` 1187 passed / 0 failed / 5 ignored; `cargo test --bins`
+2 passed; release build PASS; `--selftest` PASS with PNG hash `5d61a90d…`
+unchanged. Portable package: 215 files, 216 ZIP entries with `/` separators and
+no directory entries, LF/no-BOM `SHA256SUMS.txt`, extracted checksums and
+extracted `--selftest` PASS. ZIP `dist/Noda-Portable-0.22.zip` SHA-256
+`091bc26c95e61203179a6f755ae4c39ed272dea8cbca1ea90a3894df37f61f26`; `noda.exe`
+SHA-256 `cac02036bc4f6344966b74bdaef1111ac392fba66bed38ad3935626c39ab175a`.

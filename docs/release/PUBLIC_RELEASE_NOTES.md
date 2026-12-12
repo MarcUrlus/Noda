@@ -1,22 +1,22 @@
-# Noda — Public release notes (2026-12-11)
+# Noda — Public release notes (0.22)
 
-Noda is a node-based float compositor written in Rust. This is the first public
-portable Windows distribution prepared from the current main trunk.
+Noda is a node-based float compositor written in Rust. This is the portable
+Windows distribution for the 0.22 line.
 
 ## Download
 
-Asset: `Noda-Portable-2026-12-11-3d-names-uv.zip`
+Asset: `Noda-Portable-0.22.zip`
 
 SHA-256:
 
 ```text
-b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
+091bc26c95e61203179a6f755ae4c39ed272dea8cbca1ea90a3894df37f61f26
 ```
 
 `noda.exe` SHA-256:
 
 ```text
-1058a15f7895637998aa30c318dc71543556d0d19ff3b49156671dc710a3d516
+cac02036bc4f6344966b74bdaef1111ac392fba66bed38ad3935626c39ab175a
 ```
 
 ## Quick start
@@ -30,6 +30,16 @@ b5278d345770d85935d972db49320fdd61c5cc76d88c6c942a60b7c580a4b233
 
 ## Highlights in this build
 
+- **3D Particles now follow Fyrox's particle model.** New nodes expose cuboid,
+  sphere and cylinder emitters with independent ranges for lifetime, size,
+  growth, velocity, rotation and spin, a system-wide acceleration and
+  colour-over-lifetime gradient, local/world coordinates, distance fading and
+  back-to-front sorting. The deterministic seeded replay still makes a frame
+  reproducible. Projects written before this change open in **Legacy** mode so
+  their particle renders are unchanged.
+- New Text and 3D Text nodes default to the installed **Arial** face through a
+  stable `system:Arial` selector; the bundled face remains the fallback when
+  Arial is not installed.
 - Node copy/paste (`Ctrl+C` / `Ctrl+V`) and Nuke-style instances (`Alt+I`);
   `B` toggles bypass instead of `P`.
 - Empty-space clicks and drags now clear the graph selection properly.
