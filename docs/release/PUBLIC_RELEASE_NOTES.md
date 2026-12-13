@@ -3,6 +3,55 @@
 Noda is a node-based float compositor written in Rust. This is the portable
 Windows distribution for the 0.22 line.
 
+## Current Master — 2026-12-13
+
+Asset: `Noda-Portable-0.22-2026-12-13-roto-translate.zip`
+
+ZIP SHA-256:
+
+```text
+c1eb1c6d64d61c99500c9a375665c5bc9246916050f7a98e68b8073e202b2619
+```
+
+`noda.exe` SHA-256:
+
+```text
+298d666bcc2d93ef05abb07c1fd1b8cf72b42b195587f78055d364e05869a2be
+```
+
+This is the new Master. The archive contains 237 checksummed files and 238 ZIP
+entries. All checksums were verified in both the staging folder and an extracted
+copy, the ZIP test was clean, and `noda.exe --selftest` passed from both
+locations.
+
+Highlights:
+
+- **Roto** shapes can parent to another shape in the same layer, inheriting
+  rotation and scale. Closed Bezier, Rectangle and Ellipse items show a
+  three-handle centre gizmo: blue circle to rotate, gold square to scale and a
+  green diamond below the centre to move the whole shape. Moving a parent with
+  the translate handle carries its children.
+- **3D Particles** are enabled with the clean-room simulation, deterministic
+  replay, emitters, lifetime curves, camera-facing upright sprites, opt-in
+  Random Rotation, Initial State and Motion Blur.
+- **Raytrace Render** is enabled with BVH, progressive WGSL path tracing, AOVs,
+  GGX visible-normal sampling and the Material3D `Reflection` cheat that can
+  remove a specular image without changing diffuse lighting or shadows.
+- **OS drag-and-drop** from Explorer/Finder fills or creates `File In` readers,
+  including numbered sequences and movie timing.
+- **Light 3D** HDRI browsing, procedural Model3D primitives with UVs, projected
+  and self shadows, Model3D Unify XYZ, Open Recent and the current tool artwork
+  are included.
+- **VDB Volume** and **3D Camera Tracker** remain gated off in Master. Existing
+  projects still load, but creation and rendering paths are disabled.
+
+Validation: full `cargo test --all-targets` passed with 1311 library tests,
+2 binary tests, 1 NanoVDB test, 3 VDB tests and 6 ignored library tests;
+0 failures. The interaction benchmark reported `status: pass`.
+
+Older notes below describe previous local and public builds and are retained
+for provenance.
+
 ## VDB test build (local, not published)
 
 Asset: `Noda-Portable-0.22-vdb.zip`
