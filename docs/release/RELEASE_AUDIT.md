@@ -7826,5 +7826,15 @@ Portable build:
   `298d666bcc2d93ef05abb07c1fd1b8cf72b42b195587f78055d364e05869a2be`.
 - ZIP SHA256:
   `c1eb1c6d64d61c99500c9a375665c5bc9246916050f7a98e68b8073e202b2619`.
-- Nothing pushed, published or uploaded. GitHub publication remains deferred
-  until the user has tested this build and explicitly confirmed.
+- GitHub publication was completed after the user explicitly confirmed the new
+  Master. Because the local and GitHub histories were unrelated, a clean publish
+  worktree was based on the previous GitHub `master` (`16522ba`) and only the
+  current source, docs, scripts, tests and shipped assets were overlaid. The old
+  GitHub history was preserved as branch
+  `pre-noda-master-2026-12-13` at `16522ba`.
+- Remote `master` and tag `v2026.12.13` now point to `c53406b`. Published release:
+  `https://github.com/MarcUrlus/Noda/releases/tag/v2026.12.13`. The uploaded asset
+  was re-downloaded through the GitHub API and its SHA256 matched
+  `c1eb1c6d64d61c99500c9a375665c5bc9246916050f7a98e68b8073e202b2619`.
+- GitHub warned that three bundled `GLB/*.glb` reference models are larger than
+  the recommended 50 MB per-file limit; the push and asset upload succeeded.
