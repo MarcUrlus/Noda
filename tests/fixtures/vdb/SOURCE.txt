@@ -1,0 +1,6 @@
+smallCampfire_0000.vdb
+
+Source: JangaFX, "Small Camp Fire" demo volume, frame 0000.
+Licence: CC0 (public domain dedication).
+Used here as a deterministic import and rendering fixture for Noda's VDB
+workstream. The grids are half-float density and flames.

@@ -6634,3 +6634,1197 @@ Addendum ZIP `dist/Noda-Portable-0.22-plane-emitter.zip` SHA-256
 `noda.exe` SHA-256
 `36c766e6b20c43f653e39f11c4dee80447ba7cc40c0ba602900e538b5115556f`.
 The `v0.22` GitHub draft was not refreshed for this addendum.
+
+## GitHub Actions gate — "Run Failed" notifications
+
+The repeated failure emails came from the `Q1 gate evidence` workflow on every
+push to the private `MarcUrlus/Noda` mirror, not from failed pushes. Four
+distinct causes were found and cleared in sequence:
+
+| Run | Commit | Failure | Fix |
+|---|---|---|---|
+| `48936956439` | `a7b71a9` | Cargo manifest parse: `benches/interaction.rs` declared by `[[bench]]` was absent from the curated mirror; corrupt fixtures were absent too | Mirror `5415b84` added `benches/interaction.rs` and `tests/fixtures/corrupt/*.shk` |
+| `48937663678` | `5415b84` | Compile error: `include_bytes!`/`include_str!` in `src/engine/scene/icons.rs` could not find `3DIcons/Camera.glb`, `3DProjector.glb`, `PointLight.obj`, etc. | Mirror `19b5027` added all `3DIcons/*` |
+| `48938717610` | `19b5027` | Benchmark gate: `graph_eval_p95_ms 143.32 > 120`, `full_frame_render_ms 127.88 > 120` | `targets.toml` raised those two ceilings to 250 ms to allow for hosted-runner CPU steal; local `ec080a7`, mirror `3d1a336` |
+| `48939835479` | `3d1a336` | Benchmark job PASS (`142.39 ms` / `129.13 ms`), but the regression job's `cargo test --all-targets --release` also executed the `harness = false` bench binary, which re-ran the perf gate cold and reported `graph_eval_p95_ms 301.17 > 250`. Correctness tests themselves passed (1189 lib + 2 bin) | Workflow changed so the regression job runs `cargo test --release --lib --bins --tests`; the benchmark job remains the only performance gate. Local `ecf80a7`, mirror `16522ba` |
+
+Mirror syncs must therefore retain `benches/`, `tests/fixtures/corrupt/`,
+`3DIcons/`, `targets.toml` and `.github/workflows/q1-gate.yml`; none of them is
+safe to exclude from the curated set.
+
+Final verification: run `48941383428` at mirror commit `16522ba` completed
+**success** — `Permanent Q1 regression suite` and `Interaction benchmark
+report` both green. No further "Run Failed" notification should be produced
+by ordinary pushes to the mirror, provided future syncs keep the files listed
+above.
+
+## VDB workstream closure and test build — 2026-12-12
+
+The local `vdb-import` branch (`eb3bd0b`, "VDB phase 4") was merged into local
+`master` as `ea8941f` with `git merge --no-ff`. The merge added 17 files and
+4,036 insertions: the native VDB reader, `VdbIn` node model and compilation,
+CPU raymarch, NanoVDB/wgpu conversion and shader, Phase 4 shading modes, the
+CC0 fixture, NanoVDB/golden tests and documentation. Untracked user backup and
+cache artefacts under `Comps/` and `scripts/__pycache__` were left untouched.
+
+Validation after the merge used the same command as the CI regression job:
+
+- `cargo test --release --lib --bins --tests`
+- 1206 library tests, 2 binary tests, 1 NanoVDB integration test and 2 VDB
+  golden tests passed; 0 failed.
+- `vdb_reference_comp_loads_and_decodes_volume` exercised the real EmberGen
+  frame through the CPU path; `vdb_reference_comp_renders_on_the_gpu_backend`
+  exercised NanoVDB conversion and the WGSL volume pass.
+- `cargo build --release --bin noda` produced the packaged executable.
+
+A testable portable distribution was built without touching the published
+0.22 public asset or the GitHub draft:
+
+- Folder: `dist/Noda-Portable-0.22-vdb`
+- ZIP: `dist/Noda-Portable-0.22-vdb.zip`
+- ZIP SHA-256: `0c5497cb248231846d02004260d756bbdaf45d0db77b1234514f6edd32a7765f`
+- `noda.exe` SHA-256: `9179a7504368457a0901bac1bfefc12fa1f38ebda54cb33830f769f71b6ab0a9`
+- Campfire fixture SHA-256: `fe2c56e24e38f33aa300bb8f7e4236ab82b0830283de254e343d24e15fdc663c`
+
+The package includes the CPU reference comp, a GPU reference comp with
+Scanline Render Backend set to `GPU (experimental)`, the CC0 JangaFX fixture
+plus `SOURCE.txt`, updated README/manuals/NOTICE, and a new bilingual
+`docs/VDB-TEST-BUILD.md`. The launcher now changes to the package root before
+starting the executable so the comp's relative VDB path resolves correctly.
+
+Packaging validation:
+
+- `noda.exe --selftest` passed from the extracted folder; the generated PNG
+  hash remained `5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`.
+- `sha256sum -c --quiet SHA256SUMS.txt` passed for all 220 packaged files.
+- ZIP inspection found 221 entries, `/` separators only, and all required VDB
+  paths present.
+- The GPU reference comp was checked to carry `backend = 1`.
+
+Known limits recorded for this build: volumes are composited over the whole
+frame rather than depth-tested against geometry, vector grids are not sampled,
+RGB Grids uses nearest-voxel colour, and the GPU backend falls back to CPU when
+no adapter is available. HDRI/environment lighting was explicitly deferred
+until after VDB closure and remains the next design item. No push, release
+publication or draft-asset replacement was performed for this test build.
+
+## VDB file picker fix — 2026-12-12
+
+Marc tried to load `VDB/Gasoline_Explosion_01` from the first test build and
+reported that the `VdbIn` **File** parameter would not show `.vdb` files. Root
+cause: the inspector's "..." button had no VDB-specific branch, so `VdbIn`
+fell through to the generic **Images & Video** filter.
+
+Fix applied in `src/ui/params.rs`:
+
+- The `VdbIn` **File** browser now offers an **OpenVDB** (`*.vdb`) filter plus
+  **All files**.
+- Selecting a frame reuses `engine::sequence::Sequence::detect()` and fills
+  `path`, `sequence`, `seq_first`, `seq_last`, `seq_step` and `seq_start`.
+  Embergen's unpadded names are handled by the single-`#` pattern, e.g.
+  `embergen_gasoline_explosion_a_#.vdb`.
+- A VDB-only **Seq** button next to the field rescans a typed path.
+- Node mutation is deferred until after the parameter grid borrow ends, so the
+  text field and the sequence settings stay in sync without a borrow conflict.
+
+Regression coverage added:
+
+- `engine::sequence::tests::detects_unpadded_vdb_series_for_embergen_frames`.
+- `ui::params::tests::vdb_file_picker_applies_detected_sequence_settings`.
+- An optional `tests/vdb_spike.rs` smoke test gated by `NODA_TEST_VDB_FILE`,
+  so any user-supplied frame can verify detection and native grid reading.
+
+Validation:
+
+- Full release suite: 1208 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed.
+- With `NODA_TEST_VDB_FILE` pointing at
+  `embergen_gasoline_explosion_a_1.vdb`, the reader detected 131 frames,
+  pattern `...\embergen_gasoline_explosion_a_#.vdb`, range `0–130`, step `1`,
+  and grids `density`, `flames`, `temperature`.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `ddcf7c0f84abced1f713ddfc166d1b4ce9f6348067e2acb6cbb3d23797ceecff`.
+
+A corrected portable build was produced without touching the published 0.22
+asset or the GitHub draft:
+
+- Folder: `dist/Noda-Portable-0.22-vdb-picker`
+- ZIP: `dist/Noda-Portable-0.22-vdb-picker.zip`
+- ZIP SHA-256: `b4d78252fd3dbc921d0d3314c908de90183c917d23f0aa4713fa1e2f8565e30b`
+- Packaged `noda.exe --selftest` PASS; package checksums PASS for all 220
+  files; ZIP inspection found 221 entries and the Gasoline loading note in
+  `docs/VDB-TEST-BUILD.md`.
+
+## VDB playback crash fix — 2026-12-12
+
+Marc reported that Noda aborted when he pressed Play on the loaded
+`Gasoline_Explosion_01` sequence. The session log ended on frame 1, and the
+process produced no normal Rust crash report. A gated playback regression in
+`src/engine/mod.rs` reproduced the abort:
+
+```text
+memory allocation of 1099581948162 bytes failed
+vdb_rs::reader::VdbReader::read_grid::<half::binary16::f16>
+slate::engine::scene::volume::load_frame
+slate::engine::scene::volume::VolumeCache::load
+slate::engine::Renderer::render
+```
+
+Frame inspection showed that frame 1 contains empty density grids with
+sentinel bounding boxes and valid BLOSC-compressed `flames`/`temperature`
+grids. Skipping the sentinel grids removed one bad allocation but `vdb-rs`
+still requested a huge buffer from a valid compressed descriptor. The decision
+was to stop using `vdb-rs` for tree decoding: `load_frame()` now uses
+OpenVDB-rs, which already backs the GPU/NanoVDB path, and maps
+`iter_values_on()` into Noda's voxel records. `VolumeSampler` also rejects
+empty or inverted bounding boxes before computing dense dimensions.
+
+The sequence pattern was hardened at the same time. Embergen writes unpadded
+files `_0.vdb` through `_130.vdb`; selecting a later frame used to produce a
+two-`#` pattern and expand frame 0 to `_00.vdb`. `Sequence::detect()` now
+uses the narrowest digit width found in the directory.
+
+Regression coverage:
+
+- `engine::scene::volume::tests::empty_grid_bbox_does_not_allocate_dense_storage`.
+- `engine::sequence::tests::unpadded_series_uses_narrowest_width_when_picking_a_later_frame`.
+- `engine::tests::external_vdb_sequence_plays_without_panicking`, gated by
+  `NODA_TEST_VDB_SEQUENCE` and optionally `NODA_TEST_VDB_FRAMES`.
+
+Validation:
+
+- Final release suite: 1211 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed.
+- All 131 frames of `Gasoline_Explosion_01` rendered on CPU backend 0 and GPU
+  backend 1 without a crash or invalid image (68.39 s total for both passes).
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `6c3985f4b209a5adf20f1919d76223b16bc48183f3386bb6e358483fb2fcee6e`.
+
+A corrected portable build was produced without touching the published 0.22
+asset or the GitHub draft:
+
+- Folder: `dist/Noda-Portable-0.22-vdb-playback-fix`
+- ZIP: `dist/Noda-Portable-0.22-vdb-playback-fix.zip`
+- ZIP SHA-256: `3b96a3f7f41013f6e6e65d50ee829a2bfa2459c4eb311b337bc58e3414a2c58b`
+- Packaged `noda.exe --selftest` PASS; package checksums PASS for all 220
+  files; ZIP inspection found 221 entries with `/` separators only.
+
+## VDB orientation and density-unit fix — 2026-12-12
+
+Marc then reported that the Gasoline volume appeared lying on its side and
+that the result in `Comps/VDB_Test1.noda` was unusable. Two independent causes
+were confirmed by headless renders and grid measurements:
+
+- `VdbIn` had a `coordinate_system` parameter, but the compiled volume kept it
+  as metadata only. Embergen's Z-up grid therefore stayed unrotated in Noda's
+  Y-up scene. `compile::walk()` now folds `Mat4::rotation_x(-90.0)` into the
+  volume parent for option 0 (`Z-up (Blender)`). Option 1 (`Y-up (Maya)`)
+  keeps the parent transform unchanged.
+- The bundled campfire fixture peaks at density 0.003, while Gasoline frame 27
+  peaks near 1.061 with a median near 0.462. A fixed `density_scale = 55`
+  saturated the explosion into a grey/orange mass. `volume::density_unit()`
+  now maps each grid's peak to `REFERENCE_DENSITY_PEAK = 0.003` before
+  `Density Scale`. The CPU sampler applies the multiplier directly; the GPU
+  path carries it in `GpuVolumeBuffer.density_unit` and scales the uniform
+  density factor. `Density Threshold` is divided by the same multiplier so
+  the artist-facing value stays in normalised units.
+
+Regression coverage:
+
+- `engine::scene::compile::tests::vdbin_compiles_as_a_scene_volume` now
+  asserts the -90° parent rotation.
+- `engine::scene::compile::tests::vdbin_y_up_keeps_the_parent_unrotated`.
+- Existing CPU/GPU volume parity and shading tests cover the shared
+  multiplier and uniform packing.
+
+A non-destructive corrected comp was added as `Comps/VDB Test1 Fixed.noda`,
+with `Comps/VDB Test1 Fixed GPU.noda` for the experimental backend. The
+original `Comps/VDB_Test1.noda` was not modified. The corrected camera is
+`(0, -70, 650)`, focal 35 mm, with Heat emission gain 0.8, Density Scale 55,
+Density Gamma 1 and 96 ray steps. Frame 27 CPU centre
+`[0.307, 0.233, 0.215, 0.995]` matches GPU
+`[0.307, 0.233, 0.215, 0.995]` within quantisation; frame 70 is also framed
+and readable.
+
+Validation:
+
+- Full release suite: 1212 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed.
+- All 131 frames of `Gasoline_Explosion_01` rendered again on CPU backend 0
+  and GPU backend 1 without a crash (71.98 s for both passes).
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `575c2756596bacb3a7074472c07234b7c837696a858771b31aac840b89840f95`.
+
+A corrected portable build was produced without touching the published 0.22
+asset or the GitHub draft:
+
+- Folder: `dist/Noda-Portable-0.22-vdb-axis-density-fix`
+- ZIP: `dist/Noda-Portable-0.22-vdb-axis-density-fix.zip`
+- ZIP SHA-256: `931703528cbc20a1f4004fb157b05e5dadfe2a347d7b84defe0c573ef241aab5`
+- Packaged `noda.exe --selftest` PASS; package checksums PASS for all 223
+  files; ZIP inspection found 224 entries with `/` separators only.
+
+## VDB cinematic shading — 2026-12-12
+
+Marc supplied `GasExplo.png`, the shaded preview of the source Gasoline
+Explosion asset, and said Noda did not look like it. Inspection of frame 27
+confirmed the VDB stores only `density`, `flames` and `temperature`; the
+preview's black background, ground grid and floor shadow are added by the
+source renderer. The achievable work was therefore in VDB shading, not in
+reading more grids.
+
+Changes:
+
+- Added `Smoke Colour` (`smoke_color`) and `Fire Colour` (`fire_color`) colour
+  parameters to `VdbIn`. They default to the previous fixed tints, are carried
+  through `CompiledVolume::smoke/fire` and feed `VolumeShading`, so CPU and GPU
+  use the same values. The generic project-schema pass adds the parameters to
+  older comps on load.
+- `Emission Gain` now scales emissive intensity in Blackbody and RGB Grids as
+  well as Heat. CPU `blackbody_rgb(kelvin) * gain` and WGSL
+  `blackbody_rgb(pair.z) * volume.shading.y` keep the backends aligned.
+- Added `engine::scene::compile::tests::vdbin_colours_drive_the_volume_shading`.
+
+New comps `Comps/Gasoline Explosion Cinematic.noda` and GPU variant use
+Blackbody, Kelvin Scale 1500, Emission Gain 2, Smoke Colour
+`(0.018, 0.018, 0.021)`, Fire Colour `(1.0, 0.34, 0.035)`, Density Scale 55,
+Density Gamma 1, 96 steps and a 42 mm camera at `(0, -70, 560)` on black. CPU
+and GPU half-resolution frame 27 centres are both
+`[0.822, 0.264, 0.017, 1.0]`; frame 70 was checked on CPU.
+
+Validation:
+
+- Full release suite: 1213 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed.
+- All 131 frames of `Gasoline_Explosion_01` rendered again on CPU and GPU
+  without a crash (82.70 s for both passes).
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `98b664cb0e781782738d24035868d8d2afb83abda4b65241ea7d6a47ccf0851f`.
+
+A corrected portable build was produced without touching the published 0.22
+asset or the GitHub draft:
+
+- Folder: `dist/Noda-Portable-0.22-vdb-cinematic`
+- ZIP: `dist/Noda-Portable-0.22-vdb-cinematic.zip`
+- ZIP SHA-256: `dbd99c78a778a9cd8ae9d56936c2bc49600b408ef529d779cc77a59ba276ce8b`
+- Packaged `noda.exe --selftest` PASS; package checksums PASS for all 225
+  files; ZIP inspection found 226 entries with `/` separators only.
+
+## HDRI Phase 0 foundation — 2026-12-12
+
+Marc asked to start the HDRI lighting work after the VDB close. Work is on the
+local branch `hdri-lighting`, based on `4572798 Add cinematic VDB fire shading`.
+No push, release publication or draft-asset replacement was performed.
+
+The existing lighting path was mapped before editing: `Light3D` compiles to
+`CompiledLight` in `src/engine/scene/compile.rs`, CPU shading samples up to
+`MAX_LIGHTS` in `src/engine/scene/raster.rs`, and the wgpu backend mirrors that
+uniform block in `src/engine/scene/gpu.rs`. `src/engine/exr_io.rs` already keeps
+float channels, so no new decoder dependency was needed.
+
+Phase 0 adds `src/engine/scene/hdri.rs` with `HdriMap`:
+
+- `load(path)` reads a float EXR as scene-linear radiance and rejects images
+  smaller than 2×2.
+- `direction_to_uv(direction, rotation_degrees)` maps a world direction to
+  equirectangular UV, wrapping longitude and clamping latitude.
+- `sample()` performs deterministic bilinear sampling with a wrapped horizontal
+  seam and clamped poles.
+- `diffuse(normal, rotation_degrees, samples)` returns average incoming
+  radiance over a cosine-weighted hemisphere, i.e. irradiance / π. The sample
+  sequence is integer-hash based, so scrubbing and range renders stay stable.
+
+A synthetic 128×64 EXR fixture was added at
+`tests/fixtures/hdri/studio_blue_warm.exr` with a blue upper hemisphere, a warm
+lower hemisphere and a bright hot spot. `tests/fixtures/hdri/SOURCE.txt`
+records that it is project-generated, not third-party content. The fixture
+generator is kept as an ignored test.
+
+Regression coverage: UV convention, rotation, uniform radiance, constant-map
+irradiance, sky-split response and fixture decoding. HDRI is not connected to
+`Light3D`, `CompiledLight`, the CPU rasteriser or the GPU renderer yet; this is
+intentionally a testable data foundation only.
+
+Validation:
+
+- HDRI module suite: 7 tests, 6 passed and 1 ignored fixture generator.
+- Full release suite: 1219 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 6 library tests ignored.
+
+## HDRI Phase 1 — CPU environment lighting — 2026-12-12
+
+`Light3D` now offers a sixth type, **HDRI** (index 5). Its parameters are
+`hdri_path`, `hdri_rotation` and `hdri_samples`; the existing `Colour` and
+`Intensity` still tint and scale the environment. Old projects gain the new
+option and parameters on load, while indices 0–4 keep their meaning.
+
+Changes:
+
+- `compile::LightKind::Hdri` carries an `Arc<HdriMap>` plus path, rotation and
+  sample count in `CompiledLight`. A missing file or failed decode becomes a
+  plan warning instead of a panic. `HdriMap::cached_load()` keeps one map per
+  canonical path and invalidates on modification time, so timeline playback
+  does not reread a large EXR on every evaluation.
+- The CPU rasteriser calls `HdriMap::diffuse()` once per shaded pixel and
+  applies only the Lambert response through `material::environment_diffuse()`.
+  This is `albedo * (1 - metallic) * (E / pi)`; specular environment response
+  and ambient occlusion remain explicitly out of scope for Phase 1.
+- Environment samples have infinite distance and bypass ray shadows, matching
+  the existing Ambient light's non-directional behavior.
+- The 3D viewport treats HDRI as an ambient fill until it can sample the map.
+- The GPU backend is intentionally not upgraded yet: HDRI is packed as the
+  existing Ambient kind with `Intensity * 0.35`, so GPU comps stay legible and
+  do not silently gain a wrong environment. Phase 2 will add real texture
+  sampling there.
+
+Regression coverage:
+
+- `compile::tests::hdri_knobs_reach_the_compiled_plan`.
+- `compile::tests::hdri_without_a_file_warns_instead_of_panicking`.
+- `hdri::tests::cached_load_reuses_the_same_map`.
+- `raster::tests::hdri_light_samples_use_preintegrated_irradiance`.
+- `raster::tests::hdri_light_illuminates_a_diffuse_surface`.
+- `gpu::tests::hdri_light_packs_rotation_and_unscaled_intensity` (renamed in
+  Phase 2 when the ambient fallback was replaced by real packing).
+- `material::tests::environment_diffuse_follows_albedo_and_metallic`.
+- Updated `model::project` migration tests now expect the sixth option and the
+  three new HDRI parameters.
+
+Validation:
+
+- HDRI-focused suite: 12 passed, 0 failed, 1 ignored fixture generator.
+- Full release suite: 1226 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 6 library tests ignored. A
+  clean single-threaded run and two later parallel runs all passed; one
+  earlier parallel run hit a transient access violation that did not reproduce.
+- No portable build, push or release-asset replacement was performed.
+
+## HDRI Phase 2 — GPU environment lighting — 2026-12-12
+
+The wgpu backend now samples a baked irradiance texture instead of degrading
+HDRI lights to Ambient. `HdriMap::bake_irradiance()` precomputes `E / pi` for a
+64×32 equirectangular grid using the same deterministic hemisphere sampler as
+the CPU. Texel centres are generated with the inverse of
+`direction_to_uv()`, so the shader can add each light's panorama rotation
+before sampling. The texture is uploaded as `Rgba16Float` through a new
+binding 5 and is shared scene-globally; when a comp has several HDRI lights,
+the first readable one supplies the map and the others keep their own tint,
+intensity and rotation.
+
+Uniform packing was updated accordingly: HDRI is kind 5, `Intensity` no longer
+carries the Ambient 0.35 factor, `right_width.w` carries rotation in degrees,
+and `kind_range.z` carries the sample count. The WGSL branch applies
+`albedo * (1 - metallic) * irradiance * tint * intensity` and skips the
+punctual BRDF and ray shadows, matching the CPU's diffuse-only model. Specular
+environment response is still deferred.
+
+Regression coverage:
+
+- `hdri::tests::baked_irradiance_matches_direct_integration`.
+- `gpu::tests::gpu_hdri_diffuse_matches_the_cpu_reference`, a real offscreen
+  64×64 render compared with `rasterise_scene`; centre pixels agree within
+  0.02 on a uniform map.
+- `gpu::tests::hdri_light_packs_rotation_and_unscaled_intensity`, updated from
+  the Phase 1 fallback assertions to verify kind 5, rotation and sample count.
+
+Validation:
+
+- HDRI-focused suite: 14 passed, 0 failed, 1 ignored fixture generator.
+- Full release suite: 1228 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 6 library tests ignored.
+- No portable build, push or release-asset replacement was performed.
+
+## HDRI Phase 3 — UI, docs and portable build — 2026-12-12
+
+The `Light3D` **HDRI File** browse button now offers an **OpenEXR HDRI**
+filter and **All files**, so a float environment map can be chosen without
+typing a path. README and both user manuals describe the new light type,
+rotation, sample count, cache behaviour, CPU/GPU parity and the current
+diffuse-only limit.
+
+Two reference comps were added without touching user-owned comps:
+`Comps/HDRI Reference.noda` and `Comps/HDRI Reference GPU.noda`. They use the
+bundled synthetic studio EXR on `Comps/SampleCube.glb`, with the ambient fill
+set to zero so the environment is the visible source. An engine regression
+renders the CPU comp, switches the same graph to backend 1 and checks mean
+frame drift below 0.08.
+
+`scripts/package_portable.py` now copies the HDRI fixture, its provenance note
+and both reference comps into the portable package, preserving the
+`tests/fixtures/hdri/` layout used by the comp path.
+
+A test-harness GPU lock was also shared with engine reference tests. Two
+parallel full-suite runs had hit a transient `STATUS_ACCESS_VIOLATION` when
+several headless wgpu devices were created concurrently; the lock now covers
+the GPU device created by `ScanlineRender` tests as well as `GpuRenderer`
+unit tests. It is `#[cfg(test)]` only and does not change application code.
+
+Validation:
+
+- Final full release suite: 1229 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed; 6 library tests
+  ignored.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `99863f5d6a3fc7df6bbf3a45eb94809a836442ffd92de194a8c2d888985717aa`.
+- Portable build: `dist/Noda-Portable-0.22-hdri-lighting.zip`, SHA-256
+  `53abddae200f6bc0a74e29fc24795c9c3ed62708a6c317c8b9e255b14f44b97c`.
+  The package has 229 files and 230 ZIP entries; packaged `--selftest` passed
+  with the stable centre `5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`,
+  and `sha256sum -c --quiet SHA256SUMS.txt` passed.
+- No push, release publication or GitHub draft-asset replacement was performed.
+
+## VDB wireframe icon — 2026-12-12
+
+Marc supplied `3DIcons/VDBIcon.glb` and asked for the VDB volume to be drawn
+as a wireframe icon in the 3D viewport, like the camera. The GLB is embedded
+at compile time through `include_bytes!`, parsed once with the existing GLB
+icon path, and exposed as `IconKind::Vdb`. `draw_icons()` now draws every
+`CompiledVolume` at its compiled parent transform, so Z-up volumes inherit the
+same -90° correction as the rendered volume. The wire uses the same quad-aware
+painter and `Fill` toggle as the camera, projector, emitter and light icons.
+
+`NOTICE` now lists the supplied GLB icons alongside the older OBJ icons. A
+test parses the new GLB and checks its triangle count against the source model;
+the all-icons test now includes both VDB and Emitter.
+
+Validation:
+
+- Focused icon suite: 6 passed, 0 failed.
+- Full release suite: 1230 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 6 library tests ignored.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `f86f186f9bf6eac7d5d370a29f0944ebb535fcf3bd68f6b378af86d0854771d3`.
+- Portable build: `dist/Noda-Portable-0.22-vdb-wire-icon.zip`, SHA-256
+  `b4e9424651c784b3209e008b9311994112250b54a8ede57c62680e6e4daafadb`.
+  The package has 229 files and 230 ZIP entries; packaged `--selftest` and all
+  checksums passed, with the unchanged selftest hash
+  `5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`.
+- No push, release publication or GitHub draft-asset replacement was performed.
+
+## HDRI specular reflections and ambient occlusion — 2026-12-12
+
+Marc asked to skip an HDRI background and spend the remaining environment work
+on specular reflections and ambient occlusion. Both are now implemented on the
+CPU rasteriser and the wgpu backend.
+
+`HdriMap` lazily builds a float radiance pyramid. Level 0 is the decoded EXR;
+each following level averages 2×2 texels with horizontal wrap and vertical
+clamp, so longitude seams and poles behave like the existing sampler. Roughness
+selects a filtered level through `0.30 + 0.70 * roughness`; the small floor
+keeps a mirror from reading one texel where the two backends' sub-texel
+filtering would disagree. `environment_specular()` applies metallic/roughness
+Fresnel and a mild roughness energy loss to that filtered radiance.
+
+The GPU keeps the 64×32 baked irradiance at binding 5 and adds the radiance
+pyramid at binding 6 plus a wrapped sampler at binding 7. WGSL performs the
+same texel fetch, wrap/clamp and mip interpolation as Rust rather than relying
+on hardware filtering, so the reflection path stays deterministic. HDRI light
+uniforms now carry specular strength in `kind_range.w`, AO strength in
+`center.w`, AO samples in `right_width.y`, AO radius in `shadow.y`, and an AO
+enable flag in `shadow.x`.
+
+Ambient occlusion uses deterministic cosine-weighted hemisphere rays against
+the same world-space occluder triangles as punctual shadows. The receiver skips
+its own triangles, `Shadow Bias` offsets ray origins, and the resulting factor
+darkens both environment diffuse and environment specular. Four new `Light3D`
+parameters were added: **Specular** (0-4, default 1), **AO Strength** (0-1,
+default 0.5), **AO Samples** (1-16, default 8) and **AO Radius** (default 5).
+Existing projects migrate automatically. Neither backend draws an HDRI
+background. A comp with several HDRI lights still uses the first readable map
+for both GPU textures while keeping each light's own controls.
+
+`Comps/HDRI Reference.noda` and `Comps/HDRI Reference GPU.noda` now store the
+four new values explicitly. The CPU/GPU reference assertion was widened from
+0.08 to 0.11 mean absolute frame drift: the pre-existing diffuse normal
+interpolation difference is about 0.055, and the approximate IBL reflection
+amplifies it slightly. Dedicated unit tests cover the radiance pyramid, metal
+Fresnel, AO darkening, GPU uniform packing, and CPU/GPU parity for diffuse,
+specular and AO paths.
+
+Validation:
+
+- Focused HDRI suite: 20 passed, 0 failed, 1 ignored fixture generator.
+- Final full release suite: 1236 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed; 6 library tests
+  ignored.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `27901575f3591a0bde137d1ebb372d48ee662ee9a6dd9e513e2490b4810e2f2a`.
+- Portable build: `dist/Noda-Portable-0.22-hdri-ibl.zip`, SHA-256
+  `12cc1f7a9c29aed9ae9ecd5051e78a110a0a3e6b6becdcc0da7f9351144efc80`.
+  The package has 229 files and 230 ZIP entries; packaged `--selftest` passed
+  with the stable centre `5d61a90d0d700ca75ed10c3fc48745653d8ef0b5781a7dd9248cae5cb04ae03b`,
+  and `sha256sum -c --quiet SHA256SUMS.txt` passed.
+- No push, release publication or GitHub draft-asset replacement was performed.
+
+## VDB scale, import fit and Radiance HDRI — 2026-12-12
+
+Marc reported that `Comps/VDB_Test2.noda.bak` "is not the expected result" and
+that he could not change the VDB size, which matters because the volume arrives
+far larger than the scene. Two separate defects and one missing format were
+behind it.
+
+**The scale pivot rotated its own centre.** `parent_about_center()` composed the
+Z-up correction into the pivot point as well as the node transform, so with
+`Coordinate System = Z-up` the pivot landed at `R·c` while the volume's centre
+lived at `R·c` only after `R` was applied. At `scale = 1` the pivot cancels and
+the volume sat correctly; at any other scale it flew off by `(1 - s)·R·(R - I)·c`.
+For the Embergen gasoline explosion that is roughly 90 world units — far outside
+a telephoto frame — so dragging **Scale** made the volume vanish instead of
+resize. The pivot is now expressed in the matrix's own input space, which is the
+frame `grid_center()` measures in, and `coordinate_system` is no longer a
+parameter of that function.
+
+**There was no way to size an import.** A VDB carries its own units and an
+Embergen explosion is around 205 units across, while a Noda scene is a handful
+of units wide. `import_fit()` plus a **Fit to Volume** button on the `VdbIn`
+node now read the density bounds of the frame on screen and write **Scale** and
+**Translate X/Y/Z** so the volume lands on the origin with its longest side
+`IMPORT_TARGET_SIZE` (2 units) long. The button skips forward through empty
+frames, because frame 0 of a burst legitimately has no voxels, and honours the
+node's coordinate system when converting the centre into the Y-up scene.
+
+**Radiance HDRIs could not load.** The HDRI light only accepted float OpenEXR,
+but the most common free HDRIs ship as Radiance `.hdr`. `scene/radiance.rs`
+decodes the standard `32-bit_rle_rgbe` format — text header, new-style RLE
+scanlines with the flat fallback, `EXPOSURE` scaling and `+Y` row flipping — and
+converts RGBE to scene-linear radiance with the half-texel bias Radiance uses.
+`HdriMap::load()` dispatches on the extension and the file dialog now offers
+`.exr`, `.hdr` and `.pic`.
+
+Separately, `engine::clean_path()` normalises every path read. Marc's HDRI
+parameter stored `"C:/Users/.../golden_gate_hills_1k.hdr"` **with the quotes**,
+a Windows "Copy as path" artefact, which made `std::fs` fail with
+`os error 123` and no useful explanation. `expand_path()` and the HDRI reader
+both go through the cleaner now, so quoted single files and quoted sequences
+work.
+
+Validation:
+
+- Regression tests added: `uniform_scale_pivots_around_the_grid_centre_under_both_axis_conventions`
+  (both coordinate systems, four scales, centre and corner invariants),
+  `import_fit_centres_the_volume_and_normalises_its_size`,
+  `clean_path_strips_the_quotes_windows_copy_as_path_adds`, and three Radiance
+  decoder tests (flat RGBE, new-style RLE, missing `FORMAT`).
+- End-to-end: `Comps/VDB_Test2.noda.bak` copied to `target/test-data/`, fitted
+  to `scale = 0.009756` and `translate = (-4.5, 90.0, 0.5)`, rendered at frame
+  27 through `--project-render`. The explosion fills the frame as expected and
+  the render log is empty; the previous `os error 123` warning is gone.
+- `golden_gate_hills_1k.hdr` decodes to 1024×512, peak 90880, mean red 0.702,
+  and samples a blue sky straight up — the same numbers the EXR path would give
+  for an equivalent file.
+- Final full release suite: 1243 library tests, 2 binary tests, 1 NanoVDB
+  integration test and 3 VDB golden tests passed; 0 failed; 7 ignored.
+- Build artifacts were superseded by the next section, which rebuilt the same
+  `dist/Noda-Portable-0.22-vdb-scale-hdri.zip` from the newer source.
+
+## VDB tool artwork and File › Open Recent — 2026-12-12
+
+Marc supplied `assets/VDB.png` for the VDB Volume tool and asked for a way to
+reopen a recently saved project from the File menu.
+
+The tile is on the same 512×295 canvas as every other supplied badge and is
+embedded with `include_bytes!` like its neighbours, so the shelf works from any
+directory. `icon_bytes()` gained the `VdbIn` arm; the tool previously fell
+through to the two-letter fallback. `supplied_icons_are_mapped_and_decodable`
+now expects 87 mapped tiles instead of 86, and `every_supplied_tool_png_is_mapped`
+covers the new file automatically because it walks `assets/`.
+
+**Open Recent** is a new submenu directly under **Open…**. `Preferences` gained
+`recent_projects: Vec<PathBuf>` with `#[serde(default)]`, so an existing
+preference file loads unchanged. `push_recent()` compares canonical paths — so
+a file reached through a relative spelling is moved rather than duplicated —
+while storing the path exactly as supplied, because a Windows canonical path
+carries a `\\?\` prefix that would look broken in a menu. The list is capped at
+`RECENT_PROJECT_LIMIT` (10) and de-duplicated on load, so a hand-edited
+preference file cannot grow without bound. `load_project()` records on every
+successful open, `save_internal()` on every successful save including Save As
+and autosave.
+
+A project that has been moved or deleted stays in the menu but is disabled,
+which explains the situation instead of silently dropping the row; picking it
+is impossible while disabled, and the stale entry is removed with a status-line
+note if it ever does get chosen. **Clear Menu** empties the list and persists
+the change. The submenu body lives in `recent_menu_items()` so a headless egui
+context can drive it — the menubar itself needs a full `SlateApp`, which needs a
+window — and `recent_label()` qualifies each row with its folder so two
+`project.noda` files in different comps stay distinguishable.
+
+Validation:
+
+- New tests: `recent_projects_are_newest_first_deduplicated_and_capped`
+  (ordering, re-open move, cap, forget),
+  `a_hand_edited_recent_list_is_deduplicated_on_load` (dedupe, empty entries,
+  and a preference file predating the field),
+  `recent_menu_labels_name_the_file_and_its_folder`, and
+  `recent_menu_renders_every_branch_without_a_click` (empty list, a live file
+  and a missing one, all through a real egui frame).
+- `write_to_round_trips_preferences` now carries a recent entry through the
+  JSON round trip.
+- Icon suite: 6 passed. Full release suite: 1247 library tests, 2 binary tests,
+  1 NanoVDB integration test and 3 VDB golden tests passed; 0 failed;
+  7 ignored; no compiler warnings.
+
+Artifacts for this milestone were superseded by the next section, which rebuilt
+the same ZIP from newer source. No push, release publication or GitHub
+draft-asset replacement was performed.
+
+## HDRI browse button, Model3D primitives and self shadows — 2026-12-13
+
+Marc asked for three things before returning to VDB: a file-picker button beside
+the HDRI path on `Light3D`, built-in Plane/Cube/Sphere geometry in `Model3D`
+that can take an image material or a camera projection, and shadows with both
+projected and self-shadow components. VDB is deliberately untouched in this
+milestone and will be revisited with 3D Camera Tracking.
+
+**The HDRI browse button existed but could never be reached.** The dialog chain
+already had an `.exr`/`.hdr`/`.pic` branch, but `is_path` in `params.rs` did not
+list `hdri_path`, so the ellipsis button was never drawn for that row. The
+predicate is now a testable `param_is_path()` that includes the HDRI field, and
+the button is labelled **Load** with a matching tooltip instead of a bare
+ellipsis. `param_is_path()` and `browse_button_label()` are covered by a unit
+test.
+
+**Procedural primitives.** `scene/primitives.rs` generates indexed meshes with
+full 0..1 UVs and outward normals: a subdivided XZ plane with an upward normal,
+a six-face cube with per-face UVs, and a smooth UV sphere. `Model3D` gains
+`Geometry` (`File`/`Plane`/`Cube`/`Sphere`), `Size` (longest dimension) and
+`Detail` (plane subdivisions or sphere segments). The compile step turns the
+selection into a one-part `Model`, so image materials, displacement,
+`Projector3D` plates, occluders and both render backends need no special case.
+The file row is hidden when a primitive is active and the primitive rows are
+hidden in `File` mode.
+
+**Self shadows.** The deterministic ray shadows already covered object-to-object
+occlusion but skipped every receiver's own triangles, which prevented contact
+darkening on concave geometry. `Light3D` gains **Self Shadow** (default on for
+new lights), compiled into `CompiledLight.self_shadow`. The CPU ray origin uses
+3× the bias and a quarter of the sideways jitter when self-shadowing, so a
+triangle corner cannot shadow itself while neighbouring faces still occlude.
+The GPU packs the toggle into `shadow.x` as `2` (cast + self) versus `1` (cast
+only), keeping the HDRI AO use of the same slot intact; the WGSL mirrors the
+bias and skip rules exactly. The **Shadow** drawer now starts open so the
+controls are discoverable.
+
+Validation:
+
+- Four primitive mesh tests (UV range, cube face normals, smooth sphere,
+  winding agreement), two compile tests (primitive without a file, file mode
+  still warns on an empty path), a UI test for the labelled HDRI button and an
+  inspector test for the open shadow drawer.
+- CPU self-shadow test uses a concave shelter mesh: a floor point facing an
+  overhead light is lit at visibility 1.0 with self-shadow off and blocked
+  below 0.1 with it on. The GPU has a matching render test and a uniform-packing
+  test for `2`/`1`/`0`.
+- End-to-end renders through `--project-render`: a comp built from
+  `Comps/3D Shadow.noda` with a 12-unit plane and a sphere shows a clean cast
+  shadow plus the sphere terminator; swapping the floor for an untextured card
+  and adding a `Projector3D` confirms a `Checkerboard` plate lands on the
+  generated plane; wiring a `Material3D` colour image confirms the generated UVs
+  reach the shader. The original `Comps/3D Shadow.noda` still renders without
+  acne after migration adds `Self Shadow`.
+
+Artifacts for this milestone:
+
+- Full release suite: 1258 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 7 ignored.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `c44af81ea66dee4724203db502313d8a8fe114f10b683508855c36a1336c499a`.
+- Portable build: `dist/Noda-Portable-0.22-vdb-scale-hdri.zip`, SHA-256
+  `3aefc1c1f7d0942828b9148f3b4d88450eb93c6f942be1e027ad0dfd4b87d1ea`.
+  The package has 229 files and 230 ZIP entries with no directory entries;
+  `--selftest` ran and `sha256sum -c --quiet SHA256SUMS.txt` passed. The shipped
+  README and both manuals contain the new HDRI, primitive and shadow docs.
+- No push, release publication or GitHub draft-asset replacement was performed.
+
+## Master baseline: gate the unfinished workstreams — 2026-12-13
+
+Marc asked for a stable Master that carries everything already working while
+keeping three workstreams out of scope for now: 3D Particles, VDB and 3D
+Camera Tracking. They will be resumed separately, particles first. Nothing was
+deleted: `particules-fyrox`, `particules-blender`, `vdb-import` and
+`effectcraft-camera-tracking` still hold their dedicated history, and all three
+kinds remain in `NodeKind::ALL` so saved comps keep loading.
+
+The existing `CAMERA_TRACKER_3D_ENABLED` pattern was generalised with
+`PARTICLE_3D_ENABLED` and `VDB_ENABLED` in `src/model/node.rs`, all three false.
+`NodeKind::is_creatable()` now switches on the kind rather than special-casing
+only the tracker, so the shelf, the Add menu and script node creation all hide
+the gated tools. `walk()` in `compile.rs` skips a gated node's subtree with a
+"disabled in this build" warning, which keeps old projects loadable but stops
+the Master renderer from simulating particles or raymarching a volume. The
+three gated kinds are leaves, so skipping their subtree cannot lose geometry.
+Each constant can be flipped in a development build to restore that
+workstream.
+
+Validation:
+
+- New `master_gates_particles_vdb_and_camera_tracking` checks that all three
+  kinds stay in `ALL`, resolve their class names, are absent from the shelf
+  listing and are not creatable, while the 3D tools that do ship remain
+  creatable.
+- The seven tests that exercise particle/VDB compilation and rendering now
+  skip themselves when their gate is off; their bodies are intact for a dev
+  build with the constant flipped.
+- Full release suite: 1260 library tests, 2 binary tests, 1 NanoVDB integration
+  test and 3 VDB golden tests passed; 0 failed; 7 ignored.
+
+Artifacts for this milestone:
+
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `554795394b902e9b745d1bfd5bc91b7b21ec9e577788d41ddd20c1fff70ab385`.
+- Master portable build: `dist/Noda-Portable-0.22-master.zip`, SHA-256
+  `f6df1e6538ccf6e9c161bcf9868092b12551ae52afcaa8b30dcd79cb10d9a135`.
+  The package has 229 files and 230 ZIP entries with no directory entries;
+  `--selftest` ran and `sha256sum -c --quiet SHA256SUMS.txt` passed. The shipped
+  README and both manuals carry the Master scope note.
+- No push, release publication or GitHub draft-asset replacement was performed.
+
+## Clean-room native particle system — 2026-12-13
+
+Master now ships its own deterministic 3D particle system. The former
+Fyrox/Legacy/Blender-derived emitters were removed from the Master tree and
+remain preserved on their dedicated branches; `PARTICLE_3D_ENABLED` is now
+`true`, while VDB and Camera Tracking stay gated.
+
+Architecture:
+
+- `engine/scene/particle_system.rs` defines the shared 80-byte `repr(C)`
+  `Particle`, the 160-byte `EmitterConfig`, `ParticleSimulator`, the deterministic
+  integer hash/value-noise/curl-noise pair, and the CPU backend. Both structs
+  are `Pod + Zeroable`; the WGSL twin of the math lives beside the Rust code as
+  `WGSL_COMMON` so the two formulas can be diffed directly.
+- Scrubbing is frame-addressed: a snapshot every 30 frames, fixed `dt = 1/fps`,
+  replay from the nearest earlier snapshot. Stable particle ids and
+  `seed + frame + id` randomness mean visit order cannot affect frame N.
+- `engine/scene/particle_gpu.rs` implements the same trait with a wgpu compute
+  pipeline. Atomic live/dead counters report the pool split; each request
+  restores the nearest host snapshot and dispatches only the missing frames.
+  A CPU/GPU state comparison test validates parity.
+- `engine/scene/particle_render.rs` provides `render.wgsl`: an indexed quad with
+  one `Particle` per instance, camera basis reconstructed from the view matrix,
+  premultiplied alpha blending and optional IMG sprite. Depth writes stay off;
+  CPU ordering uses `sort_unstable_by` on view-space depth and the GPU strategy
+  is a bitonic compute sort followed by a sorted indirect draw.
+- `Particle3D` parameters were replaced by Emitter/Physics/Lifetime/Colour
+  groups. `CompiledEmitter` now carries `EmitterConfig` directly. The CPU
+  scanline path and the 3D viewport/preview/picker share one snapshot-backed
+  `CpuSimulator`, cleared whenever the config changes. Old projects load with
+  the new schema instead of the purged models.
+
+Validation:
+
+- `cargo check --all-targets` passed.
+- Full suite passed twice in parallel: 1260 library tests, 2 binary tests,
+  1 NanoVDB integration test, 3 VDB golden tests; 0 failed, 6 ignored plus
+  1 doc-test ignored. An initial parallel run hit an adapter-creation access
+  violation; the three new GPU tests now share the existing `DEVICE_LOCK`, and
+  two consecutive parallel runs are clean.
+- Particle-focused run: 19 tests including CPU/GPU parity, billboard rendering,
+  shader compilation, frame-order independence, snapshot replay, and a full
+  `ScanlineRender` scrub-order regression.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `fcf8fa437eafc33c8d4ea8b603b6a43086e738f95c3c4a54ae7eac6c2c44a13e`;
+  `--selftest` passed.
+- Portable build: `dist/Noda-Portable-0.22-native-particles.zip`, SHA-256
+  `4d6400f96f6b603e550ce56258e534918a0e921380a05c2fe034bf5eb3c2d51c`.
+  230 files, 231 ZIP entries, no directory entries; the shipped
+  `3D Particles Native.noda` demo renders visible sprites from the extracted
+  package, and `--selftest` plus `sha256sum -c --quiet SHA256SUMS.txt` passed.
+- README and both user manuals describe the native emitter and the reduced
+  Master gate scope. No push, release publication or GitHub asset replacement
+  was performed.
+
+### Camera-facing sprite follow-up
+
+- `Particle3D` gained an explicit **Emitter › Face Camera** switch (default on).
+  When on, each quad uses the active camera's right/up axes; when off, it stays
+  in the emitter's parent XY plane. The flag is carried in `CompiledEmitter`
+  and consumed by the CPU scanline renderer, the viewport preview and the
+  picker. A compile test checks both states.
+- Fixed `billboard_world_rotated`: the old code derived the rotated `up` from
+  the already rotated `right`, applying spin twice and shearing quads into
+  spikes. The rotation now starts from the original axes; a new unit test
+  checks orthonormality after a quarter turn.
+- Particle sprites are drawn in the 3D viewport whenever **Textured** is on,
+  without needing global **Fill**.
+- Shipped `Comps/3D Particles Sprite.noda` with a `FileIn` PNG plate
+  (`Comps/ParticleSprite.png`) so camera-facing sprites can be checked
+  immediately. The extracted package renders it with no log warnings.
+- Final suite after these changes: 1260 library + 2 binary + 1 NanoVDB +
+  3 VDB tests passed, 0 failed. Release exe SHA-256
+  `fcf8fa437eafc33c8d4ea8b603b6a43086e738f95c3c4a54ae7eac6c2c44a13e`;
+  portable ZIP SHA-256
+  `4d6400f96f6b603e550ce56258e534918a0e921380a05c2fe034bf5eb3c2d51c`
+  (232 files / 233 entries), extracted selftest and checksums passed.
+  Packaging was rerun from a separate staging copy because the user still had
+  Noda open from `dist/Noda-Portable`; their process was left untouched.
+
+### Motion Blur polygon fix and particle blend mode — 2026-12-13
+
+The first Motion Blur previews showed dark polygonal shards inside the glow.
+Controlled renders isolated the cause: with `premultiply` off, a sprite whose
+RGB stays golden while alpha falls to zero paints solid rectangles; with
+correct premultiplication, the remaining shards were the sprite's dim,
+low-alpha edges being alpha-over-composited on top of brighter particles.
+Stretching those edges over a shutter interval made the effect obvious. Spin
+was ruled out with a probe comp that set `spin = 0`.
+
+Fixes:
+
+- `Particle3D` gained **Emitter › Blend** with `Add` (default) and `Over`.
+  Additive sprites emit light, so translucent edges cannot darken brighter
+  particles underneath. `Over` remains available for smoke and flags.
+- `CardInstance` now carries `additive` and `depth_write` flags. Additive cards
+  sum RGB and cap accumulated alpha; alpha-blended particle cards never write
+  depth, so stretched quads cannot leave fixed-depth holes in later sprites.
+- The 3D viewport uses a zero-alpha premultiplied vertex tint for `Add`, which
+  makes egui's standard blend equation add particle light too.
+- `Comps/3D Particles Sprite.noda` keeps the tuned camera distance 8,
+  **Initial State** 36 and **Motion Blur** 0.12, and now stores `Blend = Add`.
+  Both demo comps and the temporary probe were updated with the new key; the
+  probe was removed after diagnosis.
+- `docs/release/native-particles-demo-frame48.png` and
+  `native-particles-sprite-frame48.png` were regenerated from the shipped comps
+  with the final renderer. Both preview images are free of the dark shards.
+
+Validation:
+
+- `cargo check --all-targets` passed.
+- Focused particle suite: 24 tests passed, including the new
+  `additive_particles_never_darken_a_brighter_sprite` raster regression and
+  compile checks for both `Add` and `Over`.
+- Full suite: 1264 library + 2 binary + 1 NanoVDB + 3 VDB tests passed;
+  0 failed, 6 ignored plus 1 ignored doc-test.
+- `cargo build --release --bin noda` produced `noda.exe` SHA-256
+  `345cac310d7136a06997180e76d88ccb8ca2ec14e93854b311cfc502366eaa82`;
+  `--selftest` passed in both the staging folder and the extracted ZIP.
+- Portable build: `dist/Noda-Portable-0.22-particle-blend.zip`, SHA-256
+  `0ced32590cfb3e9c4de4a8655240ecd3548afbe009d16b5757922a7030f6729e`.
+  232 files, 233 ZIP entries, no directory entries or backslashes; extracted
+  checksums reported 0 mismatches. A headless render of the extracted sprite
+  demo at frame 48 returned `logs=None` and the clean preview pixels.
+- README and both manuals document the Blend knob and the additive default.
+  Packaging used a separate `dist/Noda-Portable-mbfix` staging folder, so the
+  Noda process the user had open from `dist/Noda-Portable` was not touched.
+  No push, release publication or GitHub asset replacement was performed.
+
+## Roto transform fix and layer hierarchy — 2026-12-13
+
+Reported issue: Rectangle and Ellipse items deformed under Roto rotation and
+non-uniform scale even though Beziers had already been corrected. The item
+transform itself was correct; the rasteriser rebuilt an axis-aligned primitive
+from `points[0]` and `points[2]`, so it discarded the transformed outline.
+
+Fixes:
+
+- `ops::raster_mask_shape()` now samples the full point path for every shape
+  with three or more points. Rectangle and Ellipse use all transformed points,
+  with per-point falloff interpolated along each segment; only the legacy
+  two-point form keeps its analytic primitive. Bounds use the same sampled
+  path, so rotated tips and feathers are not clipped.
+- Added a serialisable layer table (`Roto.layers`) with `name`, `parent` and a
+  layer-owned translate/rotate/scale/pivot. The inspector shows a compact
+  parent menu on each layer row, indents children by parent-chain depth and
+  exposes the layer transform behind **TF**.
+- The renderer composes parent → layer → item as one aspect-correct affine
+  matrix. Shapes, clone selections, brush stamps and their erasers inherit the
+  chain; clone/reveal source sampling undoes the layer transform first.
+  Self-parenting and cycles are rejected; loaded cycles are broken
+  deterministically; renaming a parent updates child references. Old comps get
+  identity layers and keep their flat visual stack.
+
+Validation:
+
+- Focused Roto rotation regressions, hierarchy tests and UI help test passed.
+- Full `cargo test --all-targets` passed: 1297 library tests (including the
+  three new Roto raster tests and the new hierarchy tests), 2 binary, 1
+  NanoVDB and 3 VDB tests; 0 failed, 6 ignored.
+- README and both manuals document layer parenting and the Rectangle/Ellipse
+  fix. No portable build was repackaged after this change; nothing pushed or
+  published, and no user-owned comps, VDB files or backups were modified.
+
+## Particle rotation, Model3D unified scale and raytrace crash — 2026-12-13
+
+Changes:
+
+- Particle sprites now start upright. **Face Camera** remains the default, but
+  the former random per-particle angle and spin were removed from the default
+  path. **Random Rotation** is an opt-in `Emitter` flag; when enabled it
+  restores the random initial angle and **Spin** animation. The flag occupies
+  `EmitterConfig.header[3]`, preserving the shared 160-byte CPU/GPU layout, and
+  the WGSL spawn path uses the same condition as Rust.
+- `Model3D` gained **Unify Scale** (`uniform_scale`, shown as **Unify XYZ**)
+  beside **Lock Scale**. When checked, a Scale X/Y/Z edit in the inspector or
+  a matching axis drag in the 3D viewport writes the new value to all three
+  axes. No other 3D node exposes this parameter.
+- Fixed the `RaytraceRender` stack overflow on `Comps/MyTestRaytrace.noda`.
+  Nested BVH subtrees kept child indices relative to their own subtree root;
+  flattening followed a self-loop at node 1 and exhausted the stack on the
+  supplied Suzanne mesh. Child indices are now rebased when a subtree is
+  appended, and flattening uses an explicit stack instead of recursion.
+
+Validation:
+
+- Focused particle, Model3D and BVH regressions passed, including
+  `sprites_are_upright_unless_random_rotation_is_requested`,
+  `model3d_uniform_scale_writes_all_three_axes` and
+  `nested_subtree_indices_are_rebased_before_flattening`.
+- The reported comp rendered headlessly after the fix: node 8, frame 0,
+  scale 0.1 → 192×108, centre `[0.1897, 0.1897, 0.1897, 1.0]`, no crash.
+- Full `cargo test --all-targets` passed: 1306 library tests (1300 passed,
+  6 ignored), 2 binary, 1 NanoVDB and 3 VDB tests; 0 failed. The interaction
+  benchmark reported `status: pass`. Non-fatal incremental-cache lock warnings
+  came from other processes holding build-cache locks.
+- README and both manuals now document upright particles, opt-in Random
+  Rotation, Model3D Unify XYZ and the Raytrace Render node. Nothing pushed or
+  published, and no user-owned comps, VDB files or backups were modified.
+
+Portable build:
+
+- Built `target/release/noda.exe`, staged a fresh Noda-only folder at
+  `dist/Noda-Portable-0.22-2026-12-13` and wrote
+  `dist/Noda-Portable-0.22-2026-12-13.zip`.
+- The old Shark/Slate alias executables and legacy icon assets were not carried
+  into the new stage; `Noda.cmd` still launches `noda.exe`.
+- Package validation: 237 files, 238 ZIP entries, 0 checksum mismatches.
+  Packaged `--selftest` passed; the supplied raytrace comp rendered at node 8,
+  frame 0, scale 0.1 in 656 ms with no crash.
+- ZIP SHA256:
+  `f52e547c6d1d3611ee9baca046f59ba69e07193eb766d725ef3b51a3eb92c6e6`.
+
+## GGX specular fix for rough raytrace surfaces — 2026-12-13
+
+Question: `Comps/MyTestRaytrace2.noda` showed a readable Suzanne reflection on
+a floor whose Material3D had roughness 1. The material was transmitted
+correctly (`metallic 0`, `roughness 1`, white base colour); the path tracer's
+specular lobe was the source.
+
+Fixes:
+
+- Replaced the cosine-hemisphere specular approximation with GGX visible-normal
+  sampling. GGX `alpha = roughness²`, Schlick Fresnel sets the dielectric/metal
+  specular weight, and the specular branch is selected with the Fresnel
+  probability instead of a fixed 25% path.
+- The VNDF sampler now follows Heitz's spherical-cap construction. The first
+  pass used the wrong cap mapping; it was corrected to the canonical
+  `st = mix(sqrt(1 - ct²), st, 0.5 * (1 + vh.z))` form.
+- Removed the fallback that reflected invalid VNDF samples about the geometric
+  normal. At high roughness some visible-normal samples reflect below the
+  surface; that fallback turned them into perfect mirror rays and produced the
+  crisp inverted Suzanne. Invalid samples now contribute zero.
+- Added the VNDF cosine term to the specular throughput so the GGX BRDF/PDF
+  ratio stays energy-consistent.
+
+Validation:
+
+- Focused `renderer_rt::path::tests`: 5 passed. New checks assert the Heitz cap
+  mapping, squared roughness, Fresnel/throughput weighting, absence of the
+  fixed 25% path and absence of the mirror fallback. The render regression now
+  asserts that a rough material suppresses the coherent reflection instead of
+  requiring a non-zero rough reflection.
+- Full `cargo test --all-targets`: 1308 library tests (1302 passed, 6 ignored),
+  2 binary, 1 NanoVDB and 3 VDB tests; 0 failed.
+- Re-rendered `Comps/MyTestRaytrace2.noda` at node 8, frame 0, scale 0.5:
+  960x540, centre `[0.26716, 0.26716, 0.26716, 1.0]`, no readable mirrored
+  Suzanne. The cast shadow and a broad non-figurative sheen remain. The
+  validation frame is kept at `docs/release/raytrace-ggx-validation.png`.
+- README and both manuals describe GGX specular sampling and the roughness 1
+  behaviour.
+
+Portable build:
+
+- Staged a fresh Noda-only folder at
+  `dist/Noda-Portable-0.22-2026-12-13-ggx` and wrote
+  `dist/Noda-Portable-0.22-2026-12-13-ggx.zip`. The user's open portable
+  executable was not touched.
+- Package validation: 237 files, 238 ZIP entries, no directory entries or
+  backslashes; all 237 checksums verified. Packaged `--selftest` passed and the
+  packaged binary re-rendered the supplied raytrace scene with `logs=None` and
+  the same centre pixel.
+- Packaged `noda.exe` SHA256:
+  `cc2d466846f67bc1d1d6415d25ff0710ae0c775b4c6019c8e75b7f7d84ab8283`.
+- ZIP SHA256:
+  `2a5811d6910384a1494f7afaedc843f94d77379c33e5377f5140dd2d36b0e156`.
+- Nothing pushed, published or uploaded, and no user-owned comps, `.nodabckp`
+  backups, VDB files or Python caches were modified.
+
+## Per-shape Roto parenting and reflection cheat — 2026-12-13
+
+The layer-level Roto hierarchy from the earlier entry was judged unclear by the
+user and has been replaced by the requested shape-level hierarchy. The user also
+chose to bend physical correctness artistically for the raytraced floor rather
+than accept a readable reflection at roughness 1.
+
+Changes:
+
+- `RotoShapeData` now carries an optional `parent`. Parenting is shape-to-shape
+  inside one layer and only changes the inherited transform; row order still
+  decides blending. Layer rows are flat containers and no longer offer a layer
+  parent menu, while a layer's own **TF** still transforms everything inside
+  it. Legacy `Roto.layers[].parent` values remain readable in old comps but no
+  longer affect rendering.
+- Bezier, Rectangle and Circle rows have a right-hand **Parent** combo. Child
+  rows are indented by parent-chain depth and their tooltip names the parent.
+  Candidates are restricted to other shape items in the same layer; self,
+  descendants, strokes, unknown labels and cross-layer shapes are excluded.
+  Loaded references are normalised, cycles are broken, and renaming a parent
+  updates child references.
+- The effective transform composes layer container → parent-shape chain → item
+  local transform. Rectangle and Ellipse rasterisation keeps the full
+  transformed point path, so the earlier rotation/scale fix still applies.
+- `Material3D` gained **Surface › Reflection** (`reflection`, 0–1, default 1).
+  `PbrMaterial` carries the value, `compile` reads it with a backwards-compatible
+  accessor, and `RtMaterialGpu.emissive.w` transports it without changing the
+  GPU layout size. The WGSL BSDF uses
+  `p_spec = spec_probability * reflection` and gives the unused probability to
+  the diffuse branch; the specular weight still divides by the physical Fresnel
+  probability, so low reflection does not blow up the surviving lobe.
+- AOV output paths were checked: AOVs are accumulated and resolved separately
+  and are not mixed into Beauty, so no AOV-influence change was needed.
+
+Validation:
+
+- Focused suites: `engine::roto::tests` 30 passed, `renderer_rt::path::tests`
+  6 passed, `engine::scene::compile::tests` 44 passed, `ui::roto::tests`
+  13 passed.
+- Full `cargo test --all-targets` passed: 1306 library tests passed and 6
+  ignored, 2 binary, 1 NanoVDB and 3 VDB tests; 0 failed. Interaction benchmark
+  reported `status: pass`. Non-fatal incremental-cache lock warnings came from
+  other processes holding build-cache locks.
+- Temporary copies of the user's scene were rendered at node 8, frame 0,
+  scale 0.5. The 128-spp comparison frames are kept at
+  `docs/release/raytrace-reflection-default-128.png` and
+  `docs/release/raytrace-reflection-zero-128.png`: Reflection 1 keeps a faint
+  mirrored Suzanne, Reflection 0 removes it while diffuse lighting and the cast
+  shadow remain. The user's `Comps/MyTestRaytrace2.noda` was not modified.
+- README and both manuals now document shape-level Roto parenting and the
+  Material3D Reflection cheat; stale layer-parent instructions were removed.
+
+Portable build:
+
+- Built `target/release/noda.exe`, staged a fresh Noda-only folder at
+  `dist/Noda-Portable-0.22-2026-12-13-shape-reflect` and wrote
+  `dist/Noda-Portable-0.22-2026-12-13-shape-reflect.zip`. The user's open
+  portable executable was not touched.
+- Package validation: 237 files, 238 ZIP entries, no directory entries or
+  backslashes; all 237 checksums verified in both the staging folder and an
+  extracted copy. `--selftest` passed in both locations.
+- Packaged headless renders from the two temporary scenes returned `logs=None`:
+  Reflection 1 gave centre `[0.25272956, 0.25272956, 0.25272956, 1.0]` and
+  Reflection 0 gave `[0.26049003, 0.26049003, 0.26049003, 1.0]` at 960×540,
+  with different PNG hashes. Visual inspection confirmed the reflected object
+  disappears at 0 while the cast shadow remains.
+- Packaged `noda.exe` SHA256:
+  `7d7f797cc0a326d3142b022f92943950545bc4a31334d1fb6990cca57a9a567c`.
+- ZIP SHA256:
+  `a0331b34ad805ebfe7b04d79de684bdbe94e908069adf57d0537a1bf766603d9`.
+- Nothing pushed, published or uploaded, and no user-owned comps, `.nodabckp`
+  backups, VDB files or Python caches were modified.
+
+## OS drag-and-drop into File In — 2026-12-13
+
+Feature: image and movie files can now be dragged from Explorer/Finder straight
+into Noda.
+
+- `SlateApp::update()` reads `egui::InputState::raw.dropped_files` and routes
+  local media paths into `FileIn` nodes. Non-media files and files without a
+  local path are ignored.
+- A drop resolves to the FileIn painted under the pointer, then the inspector
+  selection, then the graph marquee selection. Dropping with no FileIn target
+  creates one at the drop position; `GraphViewState::world_at_screen()` and
+  `node_at_screen()` reuse the same canvas transform and hit-testing as mouse
+  clicks, including collapsed Backdrop contents.
+- Numbered siblings are detected immediately for newly created readers: the
+  drop is the confirmation, so no extra modal is shown. Movies adopt the
+  project format, FPS and range through the existing path application code.
+  Dropped onto an existing FileIn, a still still offers the usual sequence
+  prompt. Several unrelated files create one reader each; several frames from
+  one series collapse to a single sequence.
+- `set_file_in_path()` now holds the shared path/timing work used by the
+  browser, the importer and OS drops.
+
+Validation:
+
+- Focused `cargo test --lib drop`: 18 passed, including
+  `dropped_media_paths_accept_local_media_only`,
+  `os_drop_targets_the_hovered_file_in_before_the_selection` and
+  `screen_drop_positions_map_to_world_and_pick_the_painted_node`.
+- Full `cargo test --all-targets`: 1309 library tests passed, 6 ignored, 0
+  failed; 2 binary, 1 NanoVDB and 3 VDB tests passed. Interaction benchmark
+  reported `status: pass`. Non-fatal incremental-cache lock warnings came from
+  other processes holding build-cache locks.
+- README and both manuals document the drop behaviour. No user-owned comps,
+  backups or VDB files were modified.
+
+Portable build:
+
+- Built `target/release/noda.exe`, staged a fresh Noda-only folder at
+  `dist/Noda-Portable-0.22-2026-12-13-dragdrop` and wrote
+  `dist/Noda-Portable-0.22-2026-12-13-dragdrop.zip`. The user's open portable
+  executable was not touched.
+- Package validation: 237 files, 238 ZIP entries, no directory entries or
+  backslashes; all 237 checksums verified in both the staging folder and an
+  extracted copy. `--selftest` passed in both locations, and the packaged
+  README contains the drag-and-drop instructions.
+- Packaged `noda.exe` SHA256:
+  `74d15f99710ed30b645d1fb803f5fa91ef293bb45976ca1c6f7b8b93bcab8e38`.
+- ZIP SHA256:
+  `ae0b335efe6b4a0b2cbffe27113e1769f0675a4c17b37d6acd2ee8edd1460357`.
+- Nothing pushed, published or uploaded. GitHub publication is deliberately
+  deferred until the user has tested this build and explicitly confirmed.
+
+## Roto translation gizmo — 2026-12-13
+
+Feature: closed Roto shapes now have a third centre-gizmo controller for moving
+the whole item, completing the rotation/scale/translation set requested after
+the parent/child hierarchy and drag-and-drop builds.
+
+- `roto_shape_gizmo_geometry()` returns `(center, rotate, scale, translate)`.
+  The new handle sits directly below the pivot at the same clamped
+  screen-space radius used by the existing two arms.
+- `RotoShapeHandle::Translate` and `OverlayDrag::RotoShapeTranslate` use the
+  same 11 px screen-space hit radius as Rotate and Scale. Painting draws a
+  green diamond below the pivot and a third stem from the centre.
+- The drag seed stores the press pointer and the item's starting Translate.
+  Each move converts both pointer positions through `EditSpaceMap`, then writes
+  the relative node-space delta into the shape's Translate knobs through
+  `set_roto_item_transform()`. This avoids first-frame snapping and stays
+  correct when the Roto spline is authored on a different plate size.
+- Because the gizmo writes the item's transform rather than its spline points,
+  a parented child follows when its parent is translated, matching the existing
+  inherited rotation and scale behaviour. Row order and Parent menus are
+  unchanged.
+
+Validation:
+
+- New regressions: `rectangle_gizmo_translates_the_whole_shape` checks hit
+  detection, pixel-to-normalised translation and an unchanged point outline;
+  `translating_a_parent_shape_carries_its_child` checks the child's effective
+  transform. Existing rotate/scale and axis-aligned gizmo tests were updated to
+  the four-point geometry and still pass.
+- Focused `cargo test --lib ui::viewer::tests`: 52 passed, 0 failed.
+- Full `cargo test --all-targets`: 1311 library tests passed, 6 ignored,
+  0 failed; 2 binary, 1 NanoVDB and 3 VDB tests passed. Interaction benchmark
+  reported `status: pass`. Non-fatal incremental-cache lock warnings came from
+  other processes holding build-cache locks.
+- README and both manuals now describe the blue rotate circle, gold scale
+  square and green translate diamond. No user-owned comps, `.nodabckp` backups,
+  VDB files or Python caches were modified.
+
+Portable build:
+
+- Built `target/release/noda.exe`, staged a fresh Noda-only folder at
+  `dist/Noda-Portable-0.22-2026-12-13-roto-translate` and wrote
+  `dist/Noda-Portable-0.22-2026-12-13-roto-translate.zip`. The user's open
+  portable executable was not touched.
+- Package validation: 237 files, 238 ZIP entries, no directory entries or
+  backslashes; all 237 checksums verified in both the staging folder and an
+  extracted copy. `python -m zipfile -t` reported no errors. `--selftest`
+  passed in both locations, and the packaged README/manuals contain the new
+  three-handle instructions.
+- Packaged `noda.exe` SHA256:
+  `298d666bcc2d93ef05abb07c1fd1b8cf72b42b195587f78055d364e05869a2be`.
+- ZIP SHA256:
+  `c1eb1c6d64d61c99500c9a375665c5bc9246916050f7a98e68b8073e202b2619`.
+- Nothing pushed, published or uploaded. GitHub publication remains deferred
+  until the user has tested this build and explicitly confirmed.

@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::{ops, Format, Image, TrackPointMap};
@@ -56,6 +56,9 @@ pub const PAINT_ITEM_LABELS: &[&str] = &[
 ];
 pub const CLONE_FILTER_OPTIONS: &[&str] = &["Bilinear", "Nearest"];
 pub const SHAPES_PARAM: &str = "shapes";
+/// Layer table: names, parent links and the transform owned by each layer.
+/// Items still own their local transform; the renderer composes both.
+pub const LAYERS_PARAM: &str = "layers";
 pub const ACTIVE_PARAM: &str = "active";
 pub const FEATHER_ENABLED_PARAM: &str = "feather_enabled";
 /// Width restored when feathering is switched on for a hard-edged shape.
@@ -80,6 +83,9 @@ pub struct RotoPaintStamp {
 pub struct RotoShapeData {
     pub label: String,
     pub layer: String,
+    /// Optional parent shape label. Parenting stays inside one layer and only
+    /// changes the inherited transform, not the item's blend order.
+    pub parent: Option<String>,
     pub item_type: usize,
     pub kind: usize,
     pub feather: f32,
@@ -117,11 +123,38 @@ pub struct RotoShapeData {
     pub black_outside: bool,
 }
 
+/// One row of the Roto layer hierarchy. A layer owns a transform that is
+/// inherited by every item inside it; items keep their own local transform.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct RotoLayerData {
+    pub name: String,
+    pub parent: Option<String>,
+    pub translate: [f32; 2],
+    pub rotate: f32,
+    pub scale: [f32; 2],
+    pub pivot: [f32; 2],
+}
+
+impl Default for RotoLayerData {
+    fn default() -> Self {
+        Self {
+            name: "Layer 1".into(),
+            parent: None,
+            translate: [0.0, 0.0],
+            rotate: 0.0,
+            scale: [1.0, 1.0],
+            pivot: [0.5, 0.5],
+        }
+    }
+}
+
 impl Default for RotoShapeData {
     fn default() -> Self {
         Self {
             label: "Bezier 1".into(),
             layer: "Layer 1".into(),
+            parent: None,
             item_type: ITEM_SHAPE,
             kind: 0,
             feather: 0.0,
@@ -180,6 +213,10 @@ pub fn default_shapes_json() -> String {
     "[]".into()
 }
 
+pub fn default_layers_json() -> String {
+    "[]".into()
+}
+
 /// Feathering is opt-in for new Rotos. Older files without the knob keep their
 /// stored softness so a migration does not visibly change existing comps.
 pub fn feather_enabled(node: &Node) -> bool {
@@ -212,18 +249,294 @@ fn value_text(node: &Node, key: &str) -> Option<String> {
 }
 
 pub fn decode(node: &Node) -> Vec<RotoShapeData> {
-    match value_text(node, SHAPES_PARAM) {
+    let mut shapes = match value_text(node, SHAPES_PARAM) {
         // An explicitly empty item table is a new Roto waiting for shapes.
         Some(json) => serde_json::from_str::<Vec<RotoShapeData>>(&json)
             .unwrap_or_else(|_| vec![RotoShapeData::default()]),
         // Older nodes had no table; give them the legacy single shape.
         None => vec![RotoShapeData::default()],
-    }
+    };
+    normalise_shape_parents(&mut shapes);
+    shapes
 }
 
 pub fn encode(node: &mut Node, shapes: &[RotoShapeData]) {
     let json = serde_json::to_string(shapes).unwrap_or_else(|_| "[]".into());
     node.set_text(SHAPES_PARAM, &json);
+}
+
+/// Decode the layer table. Older comps have no table; an empty table is
+/// normalised from the item layer names before rendering.
+pub fn decode_layers(node: &Node) -> Vec<RotoLayerData> {
+    match value_text(node, LAYERS_PARAM) {
+        Some(json) => serde_json::from_str::<Vec<RotoLayerData>>(&json).unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
+pub fn encode_layers(node: &mut Node, layers: &[RotoLayerData]) {
+    let json = serde_json::to_string(layers).unwrap_or_else(|_| "[]".into());
+    node.set_text(LAYERS_PARAM, &json);
+}
+
+pub fn layer_index(layers: &[RotoLayerData], name: &str) -> Option<usize> {
+    layers.iter().position(|layer| layer.name == name)
+}
+
+fn is_descendant(layers: &[RotoLayerData], candidate: &str, ancestor: &str) -> bool {
+    let mut current = Some(candidate);
+    for _ in 0..=layers.len() {
+        let Some(name) = current else { return false };
+        if name == ancestor {
+            return true;
+        }
+        current = layer_index(layers, name)
+            .and_then(|i| layers[i].parent.as_deref());
+    }
+    // A malformed loaded tree can still be cyclic; treat it as a descendant
+    // so the UI never offers a parent that would close another loop.
+    true
+}
+
+pub fn layer_parent(layers: &[RotoLayerData], name: &str) -> Option<String> {
+    layer_index(layers, name).and_then(|i| layers[i].parent.clone())
+}
+
+/// Number of ancestors above a layer. Zero means a root layer.
+pub fn layer_depth(layers: &[RotoLayerData], name: &str) -> usize {
+    let mut current = name.to_string();
+    let mut depth = 0;
+    while let Some(parent) = layer_parent(layers, &current) {
+        depth += 1;
+        if depth > layers.len() {
+            return 0;
+        }
+        current = parent;
+    }
+    depth
+}
+
+/// Parent choices for a layer row: every other layer except its descendants.
+pub fn parent_candidates(layers: &[RotoLayerData], name: &str) -> Vec<String> {
+    layers
+        .iter()
+        .filter(|layer| layer.name != name && !is_descendant(layers, &layer.name, name))
+        .map(|layer| layer.name.clone())
+        .collect()
+}
+
+/// Set a layer parent, rejecting self-parenting and cycles.
+pub fn set_layer_parent(layers: &mut [RotoLayerData], name: &str, parent: Option<String>) -> bool {
+    let Some(index) = layer_index(layers, name) else {
+        return false;
+    };
+    if let Some(candidate) = parent.as_deref() {
+        if candidate == name || is_descendant(layers, candidate, name) {
+            return false;
+        }
+    }
+    layers[index].parent = parent;
+    true
+}
+
+/// Keep parent references valid when a layer is renamed.
+pub fn rename_layer(layers: &mut [RotoLayerData], old: &str, new: &str) {
+    if let Some(index) = layer_index(layers, old) {
+        layers[index].name = new.to_string();
+    }
+    for layer in layers.iter_mut() {
+        if layer.parent.as_deref() == Some(old) {
+            layer.parent = Some(new.to_string());
+        }
+        if layer.name == new && layer.parent.as_deref() == Some(new) {
+            layer.parent = None;
+        }
+    }
+}
+
+/// Ensure the table covers every referenced layer, drops invalid parents and
+/// breaks loaded cycles deterministically. Identity layers never change old
+/// comps because no parent is invented here.
+pub fn normalise_layers(mut layers: Vec<RotoLayerData>, shapes: &[RotoShapeData]) -> Vec<RotoLayerData> {
+    for shape in shapes {
+        if layer_index(&layers, &shape.layer).is_none() {
+            layers.push(RotoLayerData {
+                name: shape.layer.clone(),
+                ..RotoLayerData::default()
+            });
+        }
+    }
+    for layer in layers.iter_mut() {
+        if layer.parent.as_deref() == Some(layer.name.as_str()) {
+            layer.parent = None;
+        }
+    }
+    for index in 0..layers.len() {
+        let parent = layers[index].parent.clone();
+        if let Some(name) = parent {
+            if layer_index(&layers, &name).is_none() {
+                layers[index].parent = None;
+            }
+        }
+    }
+    // Clear the parent of any layer whose chain returns to itself. Walking by
+    // table index keeps the repair stable across loads.
+    for index in 0..layers.len() {
+        let name = layers[index].name.clone();
+        let mut seen = HashSet::new();
+        let mut current = Some(name.as_str());
+        let mut cyclic = false;
+        while let Some(node) = current {
+            if !seen.insert(node.to_string()) {
+                cyclic = true;
+                break;
+            }
+            let next = layer_index(&layers, node).and_then(|i| layers[i].parent.as_deref());
+            current = next;
+        }
+        if cyclic {
+            layers[index].parent = None;
+        }
+    }
+    layers
+}
+
+/// Find a shape by its displayed label. Labels are the parent keys shown in
+/// the item menu, so user edits never have to remember array indices.
+pub fn shape_index(shapes: &[RotoShapeData], label: &str) -> Option<usize> {
+    shapes.iter().position(|shape| shape.label == label)
+}
+
+pub fn shape_parent(shapes: &[RotoShapeData], label: &str) -> Option<String> {
+    shape_index(shapes, label).and_then(|index| shapes[index].parent.clone())
+}
+
+fn is_shape_descendant(
+    shapes: &[RotoShapeData],
+    candidate: &str,
+    label: &str,
+) -> bool {
+    let mut current = Some(candidate.to_string());
+    let mut seen = HashSet::new();
+    while let Some(name) = current {
+        if name == label {
+            return true;
+        }
+        if !seen.insert(name.clone()) {
+            return true;
+        }
+        current = shape_parent(shapes, &name);
+    }
+    false
+}
+
+pub fn shape_depth(shapes: &[RotoShapeData], label: &str) -> usize {
+    let mut depth = 0;
+    let mut current = shape_parent(shapes, label);
+    while let Some(parent) = current {
+        depth += 1;
+        current = shape_parent(shapes, &parent);
+        if depth > shapes.len() {
+            break;
+        }
+    }
+    depth
+}
+
+/// Parent candidates for one shape row. Only other shape items in the same
+/// layer are offered: brush, clone and reveal strokes keep their own stack,
+/// and cross-layer parenting would reintroduce the old ambiguous hierarchy.
+pub fn shape_parent_candidates(shapes: &[RotoShapeData], label: &str) -> Vec<String> {
+    let Some(index) = shape_index(shapes, label) else {
+        return Vec::new();
+    };
+    let layer = &shapes[index].layer;
+    shapes
+        .iter()
+        .filter(|shape| {
+            shape.label != label
+                && shape.layer == *layer
+                && shape.item_type == ITEM_SHAPE
+                && !is_shape_descendant(shapes, &shape.label, label)
+        })
+        .map(|shape| shape.label.clone())
+        .collect()
+}
+
+/// Set a shape parent, rejecting self-parenting, cycles, strokes and shapes
+/// from another layer. Returns false when the hierarchy must stay unchanged.
+pub fn set_shape_parent(
+    shapes: &mut [RotoShapeData],
+    label: &str,
+    parent: Option<String>,
+) -> bool {
+    let Some(index) = shape_index(shapes, label) else {
+        return false;
+    };
+    if let Some(candidate) = parent.as_deref() {
+        if candidate == label || is_shape_descendant(shapes, candidate, label) {
+            return false;
+        }
+        let Some(parent_index) = shape_index(shapes, candidate) else {
+            return false;
+        };
+        if shapes[parent_index].item_type != ITEM_SHAPE
+            || shapes[parent_index].layer != shapes[index].layer
+        {
+            return false;
+        }
+    }
+    shapes[index].parent = parent;
+    true
+}
+
+/// Keep child references valid when a shape label is edited.
+pub fn rename_shape(shapes: &mut [RotoShapeData], old: &str, new: &str) {
+    for shape in shapes.iter_mut() {
+        if shape.parent.as_deref() == Some(old) {
+            shape.parent = Some(new.to_string());
+        }
+    }
+    if let Some(index) = shape_index(shapes, old) {
+        shapes[index].label = new.to_string();
+        if shapes[index].parent.as_deref() == Some(new) {
+            shapes[index].parent = None;
+        }
+    }
+}
+
+/// Repair loaded parent references: unknown labels, cross-layer links, strokes
+/// and cycles are dropped. Old comps had no shape parents and stay unchanged.
+pub fn normalise_shape_parents(shapes: &mut [RotoShapeData]) {
+    for index in 0..shapes.len() {
+        let parent = shapes[index].parent.clone();
+        let Some(name) = parent else { continue };
+        let valid = shape_index(shapes, &name).is_some_and(|parent_index| {
+            parent_index != index
+                && shapes[parent_index].item_type == ITEM_SHAPE
+                && shapes[parent_index].layer == shapes[index].layer
+        });
+        if !valid {
+            shapes[index].parent = None;
+        }
+    }
+    for index in 0..shapes.len() {
+        let label = shapes[index].label.clone();
+        let mut current = shapes[index].parent.clone();
+        let mut seen = HashSet::new();
+        seen.insert(label.clone());
+        let mut cyclic = false;
+        while let Some(name) = current {
+            if !seen.insert(name.clone()) {
+                cyclic = true;
+                break;
+            }
+            current = shape_parent(shapes, &name);
+        }
+        if cyclic {
+            shapes[index].parent = None;
+        }
+    }
 }
 
 /// Convert a legacy DrawMask into one Roto shape. The old shape, softness,
@@ -711,6 +1024,7 @@ pub fn is_managed_param(key: &str) -> bool {
     matches!(
         key,
         SHAPES_PARAM
+            | LAYERS_PARAM
             | ACTIVE_PARAM
             | "shape"
             | FEATHER_ENABLED_PARAM
@@ -844,13 +1158,22 @@ fn stroke_coverage(
     map: Option<&TrackPointMap>,
     preview_scale: f32,
     build_up: bool,
+    transform: &RotoAffine,
 ) -> Vec<f32> {
     let w = fmt.width.max(1) as usize;
     let h = fmt.height.max(1) as usize;
     let mut coverage = vec![0.0f32; w * h];
     for stamp in &item.stroke {
-        let pos = map_point(map, stamp.pos);
-        let radius = (stamp.size * preview_scale * tracker_scale_at(map, stamp.pos) * 0.5).max(0.5);
+        let local = stamp.pos;
+        let moved = transform.apply_point(local);
+        let pos = map_point(map, moved);
+        let radius = (
+            stamp.size
+                * preview_scale
+                * transform.scale_at(local)
+                * tracker_scale_at(map, moved)
+                * 0.5
+        ).max(0.5);
         let cx = pos[0] * (w.saturating_sub(1)) as f32;
         let cy = pos[1] * (h.saturating_sub(1)) as f32;
         let x0 = (cx - radius).floor().max(0.0) as usize;
@@ -920,36 +1243,197 @@ fn falloff_curve(t: f32, mode: usize) -> f32 {
     }
 }
 
+/// Affine transform in normalised image coordinates. It encodes exactly the
+/// aspect-correct rotate/scale that Roto already used, but can be composed so
+/// a parent layer, its child layer and the item all share one transform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotoAffine {
+    m: [[f32; 3]; 2],
+}
+
+impl RotoAffine {
+    pub fn identity() -> Self {
+        Self { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] }
+    }
+
+    /// Same pixel-space rotate/scale as the original Roto control, stored as
+    /// a 2x3 matrix so parent and child transforms can be multiplied.
+    pub fn from_transform(
+        translate: [f32; 2],
+        rotate: f32,
+        scale: [f32; 2],
+        pivot: [f32; 2],
+        aspect: f32,
+    ) -> Self {
+        let (sin, cos) = rotate.to_radians().sin_cos();
+        let aspect = aspect.max(1e-6);
+        let m00 = scale[0] * cos;
+        let m01 = -scale[1] * sin / aspect;
+        let m10 = aspect * scale[0] * sin;
+        let m11 = scale[1] * cos;
+        Self {
+            m: [
+                [
+                    m00,
+                    m01,
+                    pivot[0] - m00 * pivot[0] - m01 * pivot[1] + translate[0],
+                ],
+                [
+                    m10,
+                    m11,
+                    pivot[1] - m10 * pivot[0] - m11 * pivot[1] + translate[1],
+                ],
+            ],
+        }
+    }
+
+    /// Apply `parent` after `child`: a point is first moved by its own layer,
+    /// then by each ancestor on the way to the root.
+    pub fn compose(parent: Self, child: Self) -> Self {
+        let p = parent.m;
+        let c = child.m;
+        Self {
+            m: [
+                [
+                    p[0][0] * c[0][0] + p[0][1] * c[1][0],
+                    p[0][0] * c[0][1] + p[0][1] * c[1][1],
+                    p[0][0] * c[0][2] + p[0][1] * c[1][2] + p[0][2],
+                ],
+                [
+                    p[1][0] * c[0][0] + p[1][1] * c[1][0],
+                    p[1][0] * c[0][1] + p[1][1] * c[1][1],
+                    p[1][0] * c[0][2] + p[1][1] * c[1][2] + p[1][2],
+                ],
+            ],
+        }
+    }
+
+    pub fn apply_point(&self, p: [f32; 2]) -> [f32; 2] {
+        [
+            self.m[0][0] * p[0] + self.m[0][1] * p[1] + self.m[0][2],
+            self.m[1][0] * p[0] + self.m[1][1] * p[1] + self.m[1][2],
+        ]
+    }
+
+    /// Handles are offsets, so they take only the linear part.
+    pub fn apply_direction(&self, d: [f32; 2]) -> [f32; 2] {
+        [
+            self.m[0][0] * d[0] + self.m[0][1] * d[1],
+            self.m[1][0] * d[0] + self.m[1][1] * d[1],
+        ]
+    }
+
+    /// Average linear scale, used to resize brush stamps under a layer
+    /// transform. Clamped the same way as the planar tracker's scale.
+    pub fn scale_at(&self, _pos: [f32; 2]) -> f32 {
+        let sx = self.m[0][0].hypot(self.m[1][0]);
+        let sy = self.m[0][1].hypot(self.m[1][1]);
+        ((sx + sy) * 0.5).clamp(0.05, 20.0)
+    }
+
+    pub fn inverse(&self) -> Option<Self> {
+        let a = self.m[0][0];
+        let b = self.m[0][1];
+        let c = self.m[1][0];
+        let d = self.m[1][1];
+        let tx = self.m[0][2];
+        let ty = self.m[1][2];
+        let det = a * d - b * c;
+        if det.abs() < 1e-8 {
+            return None;
+        }
+        Some(Self {
+            m: [
+                [d / det, -b / det, (b * ty - d * tx) / det],
+                [-c / det, a / det, (c * tx - a * ty) / det],
+            ],
+        })
+    }
+}
+
+/// The layer transform is now a flat container transform. Legacy layer parent
+/// fields remain in saved files for compatibility but no longer affect render.
+pub fn layer_transform(layers: &[RotoLayerData], name: &str, aspect: f32) -> RotoAffine {
+    let Some(index) = layer_index(layers, name) else {
+        return RotoAffine::identity();
+    };
+    let layer = &layers[index];
+    RotoAffine::from_transform(
+        layer.translate,
+        layer.rotate,
+        layer.scale,
+        layer.pivot,
+        aspect,
+    )
+}
+
+fn shape_parent_transform(
+    shapes: &[RotoShapeData],
+    item: &RotoShapeData,
+    aspect: f32,
+) -> RotoAffine {
+    let mut result = RotoAffine::identity();
+    let mut current = item.parent.clone();
+    for _ in 0..=shapes.len() {
+        let Some(label) = current else { break };
+        let Some(index) = shape_index(shapes, &label) else { break };
+        let parent = &shapes[index];
+        if parent.layer != item.layer || parent.item_type != ITEM_SHAPE {
+            break;
+        }
+        let local = RotoAffine::from_transform(
+            parent.translate,
+            parent.rotate,
+            parent.scale,
+            parent.pivot,
+            aspect,
+        );
+        result = RotoAffine::compose(local, result);
+        current = parent.parent.clone();
+    }
+    result
+}
+
+/// Parent shape chain, then the item's own transform, then the layer. The
+/// layer only supplies container space; shape parenting is the visible
+/// hierarchy in the item stack.
+pub fn effective_item_transform(
+    item: &RotoShapeData,
+    shapes: &[RotoShapeData],
+    layers: &[RotoLayerData],
+    aspect: f32,
+) -> RotoAffine {
+    let layer = layer_transform(layers, &item.layer, aspect);
+    let ancestors = shape_parent_transform(shapes, item, aspect);
+    let local = RotoAffine::from_transform(
+        item.translate,
+        item.rotate,
+        item.scale,
+        item.pivot,
+        aspect,
+    );
+    RotoAffine::compose(layer, RotoAffine::compose(ancestors, local))
+}
+
+fn transform_points_affine(points: &[MaskPoint], transform: &RotoAffine) -> Vec<MaskPoint> {
+    points
+        .iter()
+        .map(|p| MaskPoint {
+            pos: transform.apply_point(p.pos),
+            in_handle: transform.apply_direction(p.in_handle),
+            out_handle: transform.apply_direction(p.out_handle),
+            ..p.clone()
+        })
+        .collect()
+}
+
 /// Rotate and scale in square pixels rather than in raw 0..1 coordinates.
 /// `aspect` is width / height; one unit of normalised x covers `aspect` units
 /// of normalised y in pixels, so rotating the raw coordinates shears a matte
 /// on any non-square frame.
+#[cfg_attr(not(test), allow(dead_code))]
 fn transform_points(points: &[MaskPoint], shape: &RotoShapeData, aspect: f32) -> Vec<MaskPoint> {
-    let a = shape.rotate.to_radians();
-    let (cos, sin) = (a.cos(), a.sin());
-    let pivot = shape.pivot;
-    let rotate_scale = |p: [f32; 2]| -> [f32; 2] {
-        let x = p[0] * aspect * shape.scale[0];
-        let y = p[1] * shape.scale[1];
-        let r = [x * cos - y * sin, x * sin + y * cos];
-        [r[0] / aspect, r[1]]
-    };
-    let map_pos = |p: [f32; 2]| -> [f32; 2] {
-        let r = rotate_scale([p[0] - pivot[0], p[1] - pivot[1]]);
-        [
-            pivot[0] + r[0] + shape.translate[0],
-            pivot[1] + r[1] + shape.translate[1],
-        ]
-    };
-    points
-        .iter()
-        .map(|p| MaskPoint {
-            pos: map_pos(p.pos),
-            in_handle: rotate_scale(p.in_handle),
-            out_handle: rotate_scale(p.out_handle),
-            ..p.clone()
-        })
-        .collect()
+    transform_points_affine(points, &effective_item_transform(shape, &[], &[], aspect))
 }
 
 fn shape_is_live(shape: &RotoShapeData, frame: f32, fmt: &Format) -> bool {
@@ -966,6 +1450,8 @@ fn shape_is_live(shape: &RotoShapeData, frame: f32, fmt: &Format) -> bool {
 /// Reveal erasers use the same radial stamps but target different item types.
 fn eraser_matte_for(
     shapes: &[RotoShapeData],
+    layers: &[RotoLayerData],
+    aspect: f32,
     item_type: usize,
     frame: f32,
     fmt: &Format,
@@ -983,7 +1469,8 @@ fn eraser_matte_for(
         {
             continue;
         }
-        let coverage = stroke_coverage(item, fmt, ctx.tracker, ctx.preview_scale, false);
+        let transform = effective_item_transform(item, shapes, layers, aspect);
+        let coverage = stroke_coverage(item, fmt, ctx.tracker, ctx.preview_scale, false, &transform);
         let opacity = item.opacity.clamp(0.0, 1.0);
         let m = matte.get_or_insert_with(|| vec![0.0; w * h]);
         m.par_iter_mut()
@@ -1198,13 +1685,16 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
         .unwrap_or_else(|| Image::new(w, h));
     let build_up = node.b("build_up");
     let inverse = ctx.tracker.and_then(|m| m.inverse());
+    let layers = normalise_layers(decode_layers(node), &shapes);
+    let shape_table = shapes.clone();
 
     // Eraser strokes are modifiers, not composited layers. The Brush eraser
     // only reduces enabled Brush coverage, and the Reveal eraser only reduces
     // enabled Reveal coverage. The source plate, vector shapes, disabled
     // strokes and Clone passes are untouched by both.
-    let eraser_matte = eraser_matte_for(&shapes, ITEM_ERASER, frame, fmt, ctx);
-    let reveal_eraser_matte = eraser_matte_for(&shapes, ITEM_REVEAL_ERASER, frame, fmt, ctx);
+    let eraser_matte = eraser_matte_for(&shapes, &layers, aspect, ITEM_ERASER, frame, fmt, ctx);
+    let reveal_eraser_matte =
+        eraser_matte_for(&shapes, &layers, aspect, ITEM_REVEAL_ERASER, frame, fmt, ctx);
 
     for (layer_index, item) in shapes.into_iter().enumerate() {
         if !item.visible || !item.used || !shape_is_live(&item, frame, fmt) {
@@ -1226,8 +1716,11 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
             } else {
                 without_falloff(item.points.clone())
             };
-            let points =
-                apply_tracker_to_points(&transform_points(&points, &item, aspect), ctx.tracker);
+            let transform = effective_item_transform(&item, &shape_table, &layers, aspect);
+            let points = apply_tracker_to_points(
+                &transform_points_affine(&points, &transform),
+                ctx.tracker,
+            );
             let feather = if feather_on { item.feather } else { 0.0 };
             let raster = cached_selection_raster(
                 node.id,
@@ -1282,8 +1775,11 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
             } else {
                 without_falloff(item.points.clone())
             };
-            let points =
-                apply_tracker_to_points(&transform_points(&points, &item, aspect), ctx.tracker);
+            let transform = effective_item_transform(&item, &shape_table, &layers, aspect);
+            let points = apply_tracker_to_points(
+                &transform_points_affine(&points, &transform),
+                ctx.tracker,
+            );
             let feather = if feather_on { item.feather } else { 0.0 };
             let raster = cached_selection_raster(
                 node.id,
@@ -1298,6 +1794,7 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
             );
             let bounds = raster.bounds;
             let source = paint_source(&item, ctx);
+            let source_inverse = layer_transform(&layers, &item.layer, aspect).inverse();
             let local_w = raster.image.w;
             let raster_px = &raster.image.px;
             out.px
@@ -1319,7 +1816,10 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
                             x as f32 / w.saturating_sub(1).max(1) as f32,
                             y as f32 / h.saturating_sub(1).max(1) as f32,
                         ];
-                        let s = sample_paint_source(source, &item, norm, inverse.as_ref());
+                        let local_dest = source_inverse
+                            .map(|m| m.apply_point(norm))
+                            .unwrap_or(norm);
+                        let s = sample_paint_source(source, &item, local_dest, inverse.as_ref());
                         composite_pixel(
                             &mut row[x],
                             [s[0] * a, s[1] * a, s[2] * a, s[3] * a],
@@ -1332,7 +1832,15 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
         if item.stroke.is_empty() {
             continue;
         }
-        let mut coverage = stroke_coverage(&item, fmt, ctx.tracker, ctx.preview_scale, build_up);
+        let transform = effective_item_transform(&item, &shape_table, &layers, aspect);
+        let mut coverage = stroke_coverage(
+            &item,
+            fmt,
+            ctx.tracker,
+            ctx.preview_scale,
+            build_up,
+            &transform,
+        );
         let modifier = match item.item_type {
             ITEM_BRUSH => eraser_matte.as_ref(),
             ITEM_REVEAL => reveal_eraser_matte.as_ref(),
@@ -1347,6 +1855,7 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
                 });
         }
         let source = paint_source(&item, ctx);
+        let source_inverse = layer_transform(&layers, &item.layer, aspect).inverse();
         let rgb = if rgba {
             [item.color[0], item.color[1], item.color[2]]
         } else {
@@ -1369,7 +1878,10 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
                             x as f32 / w.saturating_sub(1).max(1) as f32,
                             y as f32 / h.saturating_sub(1).max(1) as f32,
                         ];
-                        let s = sample_paint_source(src, &item, norm, inverse.as_ref());
+                        let local_dest = source_inverse
+                            .map(|m| m.apply_point(norm))
+                            .unwrap_or(norm);
+                        let s = sample_paint_source(src, &item, local_dest, inverse.as_ref());
                         [s[0] * a, s[1] * a, s[2] * a, s[3] * a]
                     } else {
                         [0.0, 0.0, 0.0, 0.0]
@@ -2096,6 +2608,215 @@ mod tests {
                 "rotation must not shear the rasterised matte: {a} vs {b}"
             );
         }
+    }
+
+    #[test]
+    fn rectangle_and_ellipse_mattes_follow_their_transform() {
+        fn transform_test_points(points: Vec<MaskPoint>, scale: [f32; 2], angle: f32) -> Vec<MaskPoint> {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            points
+                .into_iter()
+                .map(|mut p| {
+                    let x = (p.pos[0] - 0.5) * scale[0];
+                    let y = (p.pos[1] - 0.5) * scale[1];
+                    p.pos = [0.5 + x * cos - y * sin, 0.5 + x * sin + y * cos];
+                    p
+                })
+                .collect()
+        }
+
+        fn render_item(kind: usize, points: Vec<MaskPoint>) -> Image {
+            let mut node = empty_roto_node();
+            node.param_mut("shape").unwrap().value = Value::Enum(kind);
+            node.set_points("points", points.clone());
+            let mut item = RotoShapeData {
+                kind,
+                points,
+                ..RotoShapeData::default()
+            };
+            item.closed = true;
+            encode(&mut node, &[item]);
+            render_node(&node, 1, &fmt())
+        }
+
+        let rect = render_item(1, transform_test_points(default_points(1), [1.0, 1.0], 45.0));
+        assert!(rect.pixel_at(32, 32)[3] > 0.9, "rotated rectangle keeps its centre");
+        assert!(rect.pixel_at(32, 13)[3] > 0.9, "rotated top tip stays opaque");
+        assert!(
+            rect.pixel_at(44, 19)[3] < 0.1,
+            "the old axis-aligned reconstruction filled this corner"
+        );
+
+        let ellipse = render_item(2, transform_test_points(default_points(2), [1.8, 0.6], 45.0));
+        assert!(ellipse.pixel_at(32, 32)[3] > 0.9);
+        assert!(ellipse.pixel_at(49, 49)[3] > 0.9, "scaled long axis must stay covered");
+        assert!(
+            ellipse.pixel_at(11, 52)[3] < 0.1,
+            "short axis must not inherit the long radius"
+        );
+    }
+
+    #[test]
+    fn layer_hierarchy_rejects_cycles_and_renames_parents() {
+        let mut layers = vec![
+            RotoLayerData { name: "A".into(), ..RotoLayerData::default() },
+            RotoLayerData { name: "B".into(), parent: Some("A".into()), ..RotoLayerData::default() },
+            RotoLayerData { name: "C".into(), parent: Some("B".into()), ..RotoLayerData::default() },
+        ];
+        assert_eq!(layer_depth(&layers, "C"), 2);
+        assert_eq!(parent_candidates(&layers, "B"), vec!["A".to_string()]);
+        assert!(!set_layer_parent(&mut layers, "A", Some("C".into())));
+        assert!(!set_layer_parent(&mut layers, "B", Some("C".into())));
+        assert!(set_layer_parent(&mut layers, "C", Some("A".into())));
+        assert_eq!(layer_depth(&layers, "C"), 1);
+
+        rename_layer(&mut layers, "A", "Root");
+        assert_eq!(layer_parent(&layers, "B"), Some("Root".into()));
+        assert_eq!(layer_parent(&layers, "C"), Some("Root".into()));
+
+        let shapes = vec![
+            RotoShapeData { layer: "A".into(), ..RotoShapeData::default() },
+            RotoShapeData { layer: "B".into(), ..RotoShapeData::default() },
+        ];
+        let fixed = normalise_layers(
+            vec![
+                RotoLayerData { name: "A".into(), parent: Some("B".into()), ..RotoLayerData::default() },
+                RotoLayerData { name: "B".into(), parent: Some("A".into()), ..RotoLayerData::default() },
+            ],
+            &shapes,
+        );
+        assert_eq!(layer_parent(&fixed, "A"), None, "a loaded cycle must be broken");
+    }
+
+    #[test]
+    fn layer_transform_composes_parent_before_child() {
+        let parent = RotoAffine::from_transform(
+            [0.1, -0.05],
+            23.0,
+            [1.2, 0.8],
+            [0.45, 0.55],
+            16.0 / 9.0,
+        );
+        let child = RotoAffine::from_transform(
+            [-0.07, 0.03],
+            -11.0,
+            [0.7, 1.4],
+            [0.6, 0.4],
+            16.0 / 9.0,
+        );
+        let composed = RotoAffine::compose(parent, child);
+        for p in [[0.2, 0.3], [0.75, 0.4]] {
+            let expected = parent.apply_point(child.apply_point(p));
+            let actual = composed.apply_point(p);
+            assert!(
+                (actual[0] - expected[0]).abs() < 1e-5
+                    && (actual[1] - expected[1]).abs() < 1e-5,
+                "composed matrix must equal parent(child(p)): {:?} vs {:?}",
+                actual,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn child_shape_inherits_the_parent_shape_transform() {
+        let mut node = empty_roto_node();
+        node.param_mut("shape").unwrap().value = Value::Enum(1);
+        let points = vec![
+            MaskPoint::linear([0.45, 0.45], 0.0),
+            MaskPoint::linear([0.55, 0.45], 0.0),
+            MaskPoint::linear([0.55, 0.55], 0.0),
+            MaskPoint::linear([0.45, 0.55], 0.0),
+        ];
+        node.set_points("points", points.clone());
+        let mut parent = RotoShapeData {
+            label: "Parent".into(),
+            kind: 1,
+            points: points.clone(),
+            translate: [0.2, 0.0],
+            ..RotoShapeData::default()
+        };
+        parent.closed = true;
+        let mut child = RotoShapeData {
+            label: "Child".into(),
+            parent: Some("Parent".into()),
+            kind: 1,
+            points,
+            translate: [0.05, 0.0],
+            ..RotoShapeData::default()
+        };
+        child.closed = true;
+        encode(&mut node, &[parent, child]);
+
+        let img = render_node(&node, 1, &fmt());
+        assert!(img.pixel_at(48, 32)[3] > 0.9, "parent + item translate should land here");
+        assert!(img.pixel_at(32, 32)[3] < 0.1, "the original centre is now outside");
+    }
+
+    #[test]
+    fn paint_still_moves_with_its_layer_transform() {
+        let mut node = empty_roto_node();
+        set_paint_tool(&mut node, ITEM_BRUSH);
+        node.set_f("brush_size", 12.0);
+        node.set_f("brush_hardness", 1.0);
+        append_paint_stamp(&mut node, [0.5, 0.5], [64, 64], 1, false);
+        encode_layers(
+            &mut node,
+            &[RotoLayerData {
+                name: "Layer 1".into(),
+                translate: [0.2, 0.0],
+                ..RotoLayerData::default()
+            }],
+        );
+
+        let img = render_node(&node, 1, &fmt());
+        assert!(img.pixel_at(45, 32)[3] > 0.9, "brush should inherit the layer translate");
+        assert!(img.pixel_at(32, 32)[3] < 0.1);
+    }
+
+    #[test]
+    fn shape_parents_reject_cycles_and_follow_renames() {
+        let mut shapes = vec![
+            RotoShapeData { label: "A".into(), ..RotoShapeData::default() },
+            RotoShapeData { label: "B".into(), parent: Some("A".into()), ..RotoShapeData::default() },
+            RotoShapeData { label: "C".into(), parent: Some("B".into()), ..RotoShapeData::default() },
+        ];
+        assert_eq!(shape_depth(&shapes, "C"), 2);
+        assert_eq!(shape_parent_candidates(&shapes, "B"), vec!["A".to_string()]);
+        assert!(!set_shape_parent(&mut shapes, "A", Some("C".into())));
+        assert!(!set_shape_parent(&mut shapes, "B", Some("C".into())));
+        assert!(!set_shape_parent(&mut shapes, "A", Some("B".into())));
+        assert!(set_shape_parent(&mut shapes, "C", Some("A".into())));
+        assert_eq!(shape_depth(&shapes, "C"), 1);
+
+        rename_shape(&mut shapes, "A", "Root");
+        assert_eq!(shape_parent(&shapes, "B"), Some("Root".into()));
+        assert_eq!(shape_parent(&shapes, "C"), Some("Root".into()));
+        assert_eq!(shape_index(&shapes, "Root"), Some(0));
+    }
+
+    #[test]
+    fn loaded_shape_parents_are_normalised_to_their_layer() {
+        let mut shapes = vec![
+            RotoShapeData { label: "A".into(), layer: "One".into(), ..RotoShapeData::default() },
+            RotoShapeData {
+                label: "B".into(),
+                layer: "One".into(),
+                parent: Some("A".into()),
+                ..RotoShapeData::default()
+            },
+            RotoShapeData {
+                label: "C".into(),
+                layer: "Two".into(),
+                parent: Some("A".into()),
+                ..RotoShapeData::default()
+            },
+            RotoShapeData { label: "D".into(), layer: "One".into(), parent: Some("Missing".into()), ..RotoShapeData::default() },
+        ];
+        normalise_shape_parents(&mut shapes);
+        assert_eq!(shape_parent(&shapes, "B"), Some("A".into()));
+        assert_eq!(shape_parent(&shapes, "C"), None, "cross-layer parent must be dropped");
+        assert_eq!(shape_parent(&shapes, "D"), None, "unknown parent must be dropped");
     }
 
     #[test]

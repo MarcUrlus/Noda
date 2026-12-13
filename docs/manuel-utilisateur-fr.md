@@ -13,6 +13,13 @@ résultat vers le viewer ou vers le disque. Le projet est un fichier JSON
 expressions et les réglages de couleur. Les anciens projets `.slt`, `.slate`,
 `.shk`, `.cfp` et `.json` peuvent encore être ouverts.
 
+Master laisse volontairement deux chantiers de côté : **VDB Volume** et **3D
+Camera Tracker**. Leurs nodes se chargent encore depuis les
+projets enregistrés, mais ils n’apparaissent pas dans la shelf et sont ignorés
+par le rendu, avec un message dans le journal. Leur code vit sur des branches
+dédiées et peut être réactivé dans un build de développement en basculant la
+constante correspondante dans `src/model/node.rs`.
+
 La distribution portable Windows fonctionne sans installation ni droits
 administrateur. `noda.exe --selftest` rend une image de référence et permet de
 vérifier rapidement une installation. Le moteur lit les EXR multicanaux, les
@@ -156,6 +163,20 @@ ou les objets 3D dans le Viewer principal, et les deux fenêtres montrent la
 même image reconstruite. Sa position, sa taille et son état maximisé sont
 mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native.
 
+### Menu File et projets récents
+
+**File** regroupe New, **Open…** (`Ctrl+O`), **Open Recent**, Import Media…,
+Project Settings…, Save (`Ctrl+S`), Save As…, Render Current Frame, Render Range
+et Quit. **Open Recent** conserve les dix projets les plus récents, du plus
+récent au plus ancien : ouvrir ou enregistrer un projet le remonte en tête, et
+un même fichier atteint par une autre orthographe est déplacé plutôt que
+dupliqué. Chaque ligne affiche le nom du fichier qualifié par son dossier, le
+chemin complet étant dans l’infobulle. Un projet déplacé ou supprimé reste
+listé mais grisé jusqu’à ce qu’on le choisisse une fois — il est alors retiré
+avec un message dans la barre d’état — ou jusqu’à ce que **Clear Menu** vide la
+liste. La liste vit dans `preferences.json` : elle survit aux redémarrages et
+est partagée par tous les projets.
+
 ### Raccourcis principaux
 
 | Touche | Action |
@@ -219,6 +240,10 @@ Sur `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model` et
 Le tiroir Scale — ou Size pour 3D Card — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
+**3D Model** ajoute aussi **Unify XYZ** à côté de Lock Scale : une fois cochée,
+toute modification de Scale X/Y/Z, y compris le glissement du gizmo 3D
+correspondant, écrit la même valeur sur les trois axes. Les autres nodes 3D
+gardent des axes indépendants.
 
 La vue 3D propose **Textured** et **Lit**. Les plans et les modèles montrent
 leur plaque de couleur, et les lumières de la scène colorent et atténuent les
@@ -254,6 +279,7 @@ haut.
 - **Rôle :** Lire une image fixe, une vidéo ou un jeu complet de canaux EXR depuis le disque.
 - **Connecteurs :** `Mask`
 - **Réglages :** `File`, `Premultiply`, `Input Space`, `Sequence › Image Sequence`, `Sequence › First File`, `Sequence › Last File`, `Sequence › Frame Step`, `Sequence › Timeline Start`.
+- **Glisser-déposer :** faites glisser des images ou des vidéos depuis l’Explorateur/Finder. Déposez sur un `FileIn` sous le curseur, ou sur le `FileIn` sélectionné, pour remplir ce node ; déposez ailleurs pour créer un nouveau `FileIn` à cet endroit. Les images numérotées sont immédiatement chargées en séquence avec la plage du projet, et les vidéos adoptent leur format, leur FPS et leur plage. Plusieurs fichiers sans lien créent un node chacun ; plusieurs frames d’une même série sont regroupées en une seule séquence. Les fichiers non média sont ignorés.
 
 #### `FileOut`
 
@@ -295,7 +321,22 @@ haut.
 
 - **Rôle :** Formes de rotoscopie en calques, style Natron, avec plume et transformation.
 - **Connecteurs :** `Source` · `Mask`
-- **Réglages :** `Items › Shapes`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Tracker Node`.
+- **Réglages :** `Items › Shapes`, `Items › Layers`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Tracker Node`.
+
+  Les calques restent des conteneurs plats : le parentage se règle sur les
+  lignes de formes. Chaque ligne Bezier, Rectangle ou Circle propose un menu
+  **Parent** à droite. Choisir une autre forme du même calque indent l’enfant
+  et lui fait hériter de la chaîne de transformations des formes parentes.
+  L’ordre des lignes continue de décider du mélange : un enfant ne change pas
+  de place dans la pile. Les traits Brush, Clone et Reveal ne peuvent pas être
+  parents. Les cycles, les liens entre calques et les références invalides sont
+  rejetés ; renommer un parent met à jour ses enfants. Le **TF** d’un calque
+  transforme toujours tous ses items. Les items Rectangle, Ellipse et Bezier
+  fermés affichent un gizmo central à trois poignées : le cercle bleu tourne,
+  le carré doré met à l’échelle uniformément et le losange vert situé sous le
+  centre déplace toute la forme via ses paramètres Translate. Déplacer un parent
+  avec cette poignée entraîne ses enfants. Rectangle et Ellipse utilisent tous
+  les points transformés et ne se déforment plus en rotation ou en scale non uniforme.
 
 #### `Text`
 
@@ -755,9 +796,10 @@ haut.
 
 #### `Light3D`
 
-- **Rôle :** Lampe ponctuelle, directionnelle, ambiante, à aire ou spot dans la scène 3D.
+- **Rôle :** Lampe ponctuelle, directionnelle, ambiante, à aire, spot ou environnement HDRI dans la scène 3D. Les lampes ponctuelles projettent des ombres et peuvent ombrer chaque objet sur lui-même.
 - **Connecteurs :** aucun
-- **Réglages :** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `Shadow › Cast Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`.
+- **Réglages :** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `HDRI › HDRI File`, `HDRI › HDRI Rotation`, `HDRI › HDRI Samples`, `HDRI › Specular`, `HDRI › AO Strength`, `HDRI › AO Samples`, `HDRI › AO Radius`, `Shadow › Cast Shadow`, `Shadow › Self Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`.
+- **HDRI :** choisir `Type = HDRI`, puis utiliser le bouton **Load** à côté de **HDRI File** : il ouvre un sélecteur d’OpenEXR flottant et de fichiers Radiance `.hdr`/`.pic`, inutile de taper le chemin. **Colour** teinte l’environnement et **Intensity** met son échelle. **HDRI Rotation** décale la longitude du panorama ; **HDRI Samples** (1-256) règle la qualité de l’intégration hémisphérique diffuse. **Specular** (0-4) contrôle les reflets filtrés par la rugosité à partir d’une pyramide de radiance ; les métaux teintent le reflet avec leur couleur de base. **AO Strength**, **AO Samples** et **AO Radius** ajoutent une occlusion hémisphérique déterministe de la géométrie de scène à la lumière diffuse et spéculaire, avec **Shadow Bias** comme décalage des rayons. Aucun fond HDRI n’est affiché. Pour les lampes ponctuelles, **Cast Shadow** active les ombres portées et **Self Shadow** permet à un maillage de bloquer ses propres rayons ; le tiroir **Shadow** est ouvert par défaut. `Comps/HDRI Reference.noda` est la référence HDRI et `Comps/3D Shadow.noda` celle des ombres.
 
 #### `Card3D`
 
@@ -781,13 +823,15 @@ haut.
 
 - **Rôle :** Importer un modèle GLB, glTF, OBJ, FBX ou Alembic avec remplacement par un 3D Material.
 - **Connecteurs :** `Material`
-- **Réglages :** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Model › Visible`.
+- **Réglages :** `Model › Geometry`, `Model › Model (glb/gltf/obj/fbx/abc)`, `Model › Size`, `Model › Detail`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Scale › Unify XYZ`, `Model › Visible`.
+- **Primitives :** mettre `Geometry` sur `Plane`, `Cube` ou `Sphere` construit un maillage UV au lieu de lire un fichier. `Size` est la plus grande dimension et `Detail` règle les subdivisions du plan ou les segments de la sphère. Les primitives acceptent une image de matériau 3D, le déplacement, les plaques projectées et les ombres comme les maillages importés ; `File` conserve le chemin du modèle enregistré.
 
 #### `Material3D`
 
 - **Rôle :** Matériau PBR réutilisable pour les objets 3D. Il s’applique au maillage importé par `Model3D` et au maillage de `Text3D` via son connecteur **Material** ; il ne s’applique ni aux `Card3D` ni aux `Particle3D`.
 - **Connecteurs :** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (de haut en bas ; `DISP` est l’entrée du bas)
-- **Réglages :** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **Réglages :** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Reflection`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **Reflection :** vaut `1` par défaut, soit le lobe GGX physiquement correct. Une valeur plus faible réduit le lobe spéculaire dans le raytracing ; `0` supprime l’image réfléchie tout en conservant l’éclairage diffus et les ombres. La probabilité spéculaire inutilisée est rendue à la branche diffuse, donc la surface ne s’assombrit pas. Cette triche ne concerne que Raytrace Render.
 - **UV :** les images sont échantillonnées avec les UV interpolés du maillage (`TEXCOORD_0` glTF, `vt` OBJ, `LayerElementUV` FBX ou `uv` Alembic). `COLOR` donne l’albedo, `METAL` et `ROUGH` utilisent sa luminance, `A` sert de seuil alpha par texel et `DISP` déplace les sommets à leur UV. Le filtrage est au texel le plus proche avec répétition ; sans UV, l’image est lue en `(0, 0)`.
 
 #### `Text3D`
@@ -799,15 +843,27 @@ haut.
 
 #### `Particle3D`
 
-- **Rôle :** Émetteur de particules déterministe. Les nouveaux nœuds utilisent un émetteur de type Fyrox : volume cuboïde, sphérique, cylindrique ou **Plane** (rectangle XY plat), plages de durée, taille, croissance, vélocité, rotation et spin, accélération système, dégradé de couleur sur la durée de vie, coordonnées locales ou monde et interrupteur **Face Camera**. Quand Face Camera est désactivé, les sprites restent dans le plan XY de l’émetteur au lieu de se tourner vers la caméra. Les anciens projets conservent l’émetteur **Legacy** de style Effect Craft. Une icône sphère repère le nœud ; une plaque IMG facultative fournit la couleur et l’alpha du sprite.
+- **Rôle :** Émetteur 3D déterministe propre à Noda. Les anciens modèles Fyrox/Legacy ont été retirés de Master ; le système livré partage la même mémoire et les mêmes formules entre CPU et GPU. Les positions naissent dans un volume **Point**, **Sphere** ou **Box**, puis sont animées par gravité, traînée et turbulence curl-noise déterministe, avec des courbes de taille/opacité/couleur sur la durée de vie. Une icône sphère repère le nœud ; une plaque IMG facultative fournit la couleur et l’alpha du sprite. L’état d’une frame est reconstruit depuis un cache d’instantanés toutes les 30 frames : l’ordre de navigation dans la timeline ne change jamais le résultat. Les sprites font face à la caméra et commencent verticalement : **Random Rotation** est désactivé par défaut, donc une planche de sprites se lit à l’endroit et **Spin** n’a aucun effet. Activez **Random Rotation** pour donner à chaque particule un angle initial aléatoire animé par **Spin**. Les sprites sont triés de l’arrière vers l’avant. **Blend** vaut `Add` par défaut : les particules émettent de la lumière et les bords translucides d’un sprite étiré ne peuvent pas assombrir une particule plus brillante derrière eux. Choisissez `Over` pour de la fumée ou des drapeaux qui doivent occulter l’arrière-plan. Les cartes de particules n’écrivent jamais le tampon de profondeur.
 - **Connecteurs :** `IMG` (sprite facultatif)
-- **Réglages :** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Model`, `Fyrox Emitter › Emitter Shape`, `Offset X/Y/Z`, `Radius`, `Box Width`, `Box/Cyl Height`, `Box Depth`, `Spawn Rate`, `Max Particles`, `Life Min/Max`, `Size Min/Max`, `Grow Min/Max`, `Velocity X/Y/Z Min/Max`, `Spin Min/Max`, `Rotation Min/Max`, `Resurrect`, `Fyrox Physics › Acceleration X/Y/Z`, `Coordinate System`, `Fyrox Particle › Face Camera`, `Visible Distance`, `Fade Margin`, `Legacy Emitter/Legacy Physics` (anciens réglages Birth Rate, Longevity, Radius X/Y/Z, Velocity, Gravity, Resistance, Axis et Spread), `Particle Sprite › Shape`, `Particle › Start Colour`, `End Colour`, `Random Seed` et `Legacy Particle › Size`, `Max Particles`.
+- **Réglages :** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale` ; `Emitter › Initial State`, `Emitter › Face Camera`, `Emitter › Random Rotation`, `Emitter › Blend` (`Add`/`Over`), `Emitter Shape`, `Random Seed`, `Max Particles`, `Birth Rate / s`, `Sphere Radius`, `Box Width`, `Box Height`, `Box Depth` ; `Physics › Velocity X/Y/Z`, `Velocity Variance`, `Gravity X/Y/Z`, `Drag`, `Turbulence`, `Noise Scale`, `Noise Speed` ; `Lifetime › Life Min/Max`, `Size Start/End`, `Opacity Start/End`, `Curve Exponent`, `Spin` ; `Motion › Motion Blur` ; `Colour › Start Colour`, `End Colour`.
+
+#### `VdbIn`
+
+- **Rôle :** Importer une image ou une séquence numérotée `.vdb` OpenVDB comme volume de scène. Les grilles scalaires comme `density` et `flames` d’Embergen sont décodées et raymarchées ; les grilles vectorielles comme velocity conservent leurs métadonnées mais ne sont pas échantillonnées.
+- **Connecteurs :** aucun
+- **Réglages :** `File › File`, `Sequence › VDB Sequence`, `First File`, `Last File`, `Frame Step`, `Timeline Start`, `Volume › Grids`, `Coordinate System`, `Shading › Density Grid`, `Emission Grid`, `Emission Mode` (`Heat`, `Blackbody`, `RGB Grids`), `Emission Gain`, `Smoke Colour`, `Fire Colour`, `Temperature Grid`, `Kelvin Scale`, `Red/Green/Blue Grid`, `Density Threshold`, `Density Gamma`, `Density Scale`, `Ray Steps`, `Memory › Cached Frames`, plus `Translate` et `Scale`. Blackbody lit une grille de température en kelvin et **Emission Gain** pilote l’intensité émissive ; RGB Grids prend la couleur dans trois grilles scalaires et utilise l’émission amplifiée comme intensité. Smoke Colour et Fire Colour définissent la teinte Heat et le repli lorsqu’une grille manque. Seules les frames visitées sont décodées et mises en cache. Le bouton de parcours **File** filtre désormais les fichiers `.vdb` et détecte la série numérotée à côté de la frame choisie, y compris les noms Embergen sans zéro de padding comme `explosion_12.vdb` ; le bouton **Seq** permet de rescanner un chemin saisi manuellement. **Coordinate System** `Z-up (Blender)` tourne la grille de -90° autour de X pour l’amener dans la scène Y-up de Noda : les exports EmberGen et Blender restent droits ; `Y-up (Maya)` laisse la transformation inchangée. **Scale** pivote autour du centre des bornes de la grille : un gros volume importé rétrécit sur place au lieu de sortir du cadre. Un VDB portant ses propres unités, une explosion importée est en général bien plus grande que la scène ; **Fit to Volume** lit les bornes de densité de la frame affichée et règle **Scale** et **Translate** pour poser le volume sur l’origine avec son plus grand côté à 2 unités, en sautant les frames vides comme la frame 0 d’une déflagration. Cadrez ensuite la caméra de scène sur l’origine pour le voir. Le pic de densité de chaque frame est normalisé sur une référence fixe avant **Density Scale**, afin qu’un export très dense ne sature pas et qu’un feu de camp faible ne disparaisse pas ; **Density Threshold** s’applique dans ces unités normalisées, en CPU comme en GPU. Placez le nœud sous un `3D Scene` et reliez ce hub à `Scanline Render` ; `Comps/VDB Reference.noda` est un exemple fonctionnel avec la frame de feu de camp CC0 fournie, et `Comps/VDB Test1 Fixed.noda` montre le cadrage corrigé de `Gasoline_Explosion_01`.
 
 #### `ScanlineRender`
 
 - **Rôle :** Rastériser la scène 3D à travers la caméra du hub.
 - **Connecteurs :** `Scene`
 - **Réglages :** `Sampling › Anti-aliasing`, `Options › Backend`, `Options › Background`.
+
+#### `RaytraceRender`
+
+- **Rôle :** Path tracing progressif en WGSL sur le même sous-graphe 3D. Seuls les maillages `Model3D` compilés participent : les cards, particules et volumes restent sur le chemin scanline. La caméra vient du connecteur CAM du hub Scene. Un BVH borné est construit par maillage et sur les instances, ce qui évite l’épuisement de la pile avec les modèles importés denses. Les réflexions spéculaires utilisent un échantillonnage GGX des normales visibles avec Fresnel de Schlick : à roughness 1, le sol garde un large halo diffus et non une copie nette de la scène. Pour une triche artistique, mettez **Reflection** du matériau à 0 : la réflexion disparaît alors que l’éclairage diffus et les ombres restent.
+- **Connecteurs :** `Scene`
+- **Réglages :** `Sampling › Samples`, `Sampling › Sampler` (`PCG`, `Halton`, `Sobol`), `Sampling › Tile Size`, `Output › Output` (`Beauty`, `Albedo`, `Normal`, `Depth`, `Position`, `ObjectID`).
 
 ### 5.8 Other
 

@@ -251,6 +251,7 @@ enum OverlayDrag {
     SearchSize(usize),
     RotoShapeRotate,
     RotoShapeScale,
+    RotoShapeTranslate,
     RampStart,
     RampEnd,
 }
@@ -259,11 +260,12 @@ enum OverlayDrag {
 enum RotoShapeHandle {
     Rotate,
     Scale,
+    Translate,
 }
 
-/// Drag seed for a Rectangle/Ellipse centre-based rotate or uniform-scale
-/// handle. Angles and radii are captured on press so the first move does not
-/// snap the item.
+/// Drag seed for a Rectangle/Ellipse centre-based rotate, uniform-scale or
+/// translate handle. Angles, radii and the press point are captured on press
+/// so the first move does not snap the item.
 #[derive(Clone, Copy, Debug)]
 struct RotoShapeDrag {
     kind: RotoShapeHandle,
@@ -272,6 +274,8 @@ struct RotoShapeDrag {
     start_rotate: f32,
     start_radius: f32,
     start_scale: [f32; 2],
+    start_pointer: Pos2,
+    start_translate: [f32; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -1872,6 +1876,7 @@ pub fn show(
                     st.overlay_drag = Some(match drag.kind {
                         RotoShapeHandle::Rotate => OverlayDrag::RotoShapeRotate,
                         RotoShapeHandle::Scale => OverlayDrag::RotoShapeScale,
+                        RotoShapeHandle::Translate => OverlayDrag::RotoShapeTranslate,
                     });
                 } else {
                     let hit = hit_mask_handle(node, p, tentative_rect, st.zoom, &st.edit_map);
@@ -2114,7 +2119,7 @@ pub fn show(
             if !over_zoom(p) && img_rect.contains(p) {
                 let shift_click = ui.input(|i| i.modifiers.shift);
                 if roto_shape_drag_at(node, p, img_rect, &st.edit_map).is_some() {
-                    // A press on the rotate/scale gizmo is not a new point.
+                    // A press on the rotate/scale/translate gizmo is not a new point.
                 } else if roto_close_click(node, p, img_rect, st.zoom, &st.edit_map) {
                     engine::roto::close_active(node);
                     st.mask_selection = Some((node.id, vec![0]));
@@ -3520,14 +3525,14 @@ fn roto_shape_gizmo_geometry(
     node: &Node,
     img_rect: Rect,
     map: &EditSpaceMap,
-) -> Option<(Pos2, Pos2, Pos2)> {
+) -> Option<(Pos2, Pos2, Pos2, Pos2)> {
     let active = active_roto_shape(node)?;
     let aspect = roto_aspect(img_rect);
     let item = roto_gizmo_item(&active, aspect);
     if item.points.is_empty() {
         return None;
     }
-    // Anchor on the transformed pivot, then place both handles in screen
+    // Anchor on the transformed pivot, then place all three handles in screen
     // pixels. Deriving them from normalised bounding-box corners made the
     // cross stretch and skew whenever the item rotated on a non-square frame.
     let center = screen_pos(
@@ -3551,6 +3556,7 @@ fn roto_shape_gizmo_geometry(
         center,
         center + Vec2::new(0.0, -radius),
         center + Vec2::new(radius, 0.0),
+        center + Vec2::new(0.0, radius),
     ))
 }
 
@@ -3582,11 +3588,13 @@ fn roto_shape_drag_at(
     map: &EditSpaceMap,
 ) -> Option<RotoShapeDrag> {
     normalize_roto_pivot(node, roto_aspect(img_rect));
-    let (center, rotate, scale) = roto_shape_gizmo_geometry(node, img_rect, map)?;
+    let (center, rotate, scale, translate) = roto_shape_gizmo_geometry(node, img_rect, map)?;
     let kind = if p.distance(rotate) <= 11.0 {
         RotoShapeHandle::Rotate
     } else if p.distance(scale) <= 11.0 {
         RotoShapeHandle::Scale
+    } else if p.distance(translate) <= 11.0 {
+        RotoShapeHandle::Translate
     } else {
         return None;
     };
@@ -3598,6 +3606,8 @@ fn roto_shape_drag_at(
         start_rotate: item.rotate,
         start_radius: p.distance(center).max(1.0),
         start_scale: item.scale,
+        start_pointer: p,
+        start_translate: item.translate,
     })
 }
 
@@ -3607,18 +3617,32 @@ fn paint_roto_shape_gizmo(
     img_rect: Rect,
     map: &EditSpaceMap,
 ) {
-    let Some((center, rotate, scale)) = roto_shape_gizmo_geometry(node, img_rect, map) else {
+    let Some((center, rotate, scale, translate)) = roto_shape_gizmo_geometry(node, img_rect, map)
+    else {
         return;
     };
     let stem = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 190, 235, 160));
     let outline = Stroke::new(1.0_f32, Color32::from_rgb(24, 24, 24));
     painter.line_segment([center, rotate], stem);
     painter.line_segment([center, scale], stem);
+    painter.line_segment([center, translate], stem);
     painter.circle_filled(rotate, 4.5, Color32::from_rgb(100, 180, 235));
     painter.circle_stroke(rotate, 5.2, outline);
     let box_rect = Rect::from_center_size(scale, Vec2::splat(9.0));
     painter.rect_filled(box_rect, 1.0, Color32::from_rgb(235, 190, 100));
     painter.rect_stroke(box_rect, 1.0, outline);
+    let half = 5.0;
+    let diamond = vec![
+        Pos2::new(translate.x, translate.y - half),
+        Pos2::new(translate.x + half, translate.y),
+        Pos2::new(translate.x, translate.y + half),
+        Pos2::new(translate.x - half, translate.y),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        diamond,
+        Color32::from_rgb(120, 220, 160),
+        outline,
+    ));
 }
 
 fn set_roto_item_transform(node: &mut Node, edit: impl FnOnce(&mut engine::roto::RotoShapeData)) {
@@ -3738,6 +3762,26 @@ fn apply_overlay_drag(
                 drag.start_scale[1] * factor,
             ];
             set_roto_item_transform(node, |item| item.scale = scale);
+        }
+        OverlayDrag::RotoShapeTranslate => {
+            let Some(drag) = roto_shape_drag else { return };
+            let start = [
+                (drag.start_pointer.x - img_rect.left()) / img_rect.width().max(1.0),
+                (drag.start_pointer.y - img_rect.top()) / img_rect.height().max(1.0),
+            ];
+            let current = [
+                (p.x - img_rect.left()) / img_rect.width().max(1.0),
+                (p.y - img_rect.top()) / img_rect.height().max(1.0),
+            ];
+            // Convert through the edit-space map so a Roto overlay drawn on
+            // a differently sized plate still tracks the pointer exactly.
+            let start_node = map.to_node(start);
+            let current_node = map.to_node(current);
+            let translate = [
+                drag.start_translate[0] + current_node[0] - start_node[0],
+                drag.start_translate[1] + current_node[1] - start_node[1],
+            ];
+            set_roto_item_transform(node, |item| item.translate = translate);
         }
         OverlayDrag::RampStart
         | OverlayDrag::RampEnd
@@ -4764,7 +4808,7 @@ mod tests {
         let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
         let map = EditSpaceMap::identity();
         let before = roto_overlay_points(&node, roto_aspect(img_rect));
-        let (_, rotate, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let (_, rotate, _, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
         let _ = roto_shape_drag_at(&mut node, rotate, img_rect, &map).unwrap();
 
         let shapes = engine::roto::decode(&node);
@@ -4783,7 +4827,7 @@ mod tests {
         engine::roto::add_shape(&mut node, 1, "Rectangle");
         let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
         let map = EditSpaceMap::identity();
-        let (center, rotate, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let (center, rotate, _, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
 
         let drag = roto_shape_drag_at(&mut node, rotate, img_rect, &map).unwrap();
         assert_eq!(drag.kind, RotoShapeHandle::Rotate);
@@ -4801,10 +4845,10 @@ mod tests {
         let shapes = engine::roto::decode(&node);
         assert!((shapes[0].rotate - 90.0).abs() < 1.0, "rotate handle turns the item");
 
-        let (_, _, scale) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let (_, _, scale, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
         let drag = roto_shape_drag_at(&mut node, scale, img_rect, &map).unwrap();
         assert_eq!(drag.kind, RotoShapeHandle::Scale);
-        let (center, _, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let (center, _, _, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
         apply_overlay_drag(
             &mut node,
             OverlayDrag::RotoShapeScale,
@@ -4818,6 +4862,74 @@ mod tests {
         );
         let shapes = engine::roto::decode(&node);
         assert!(shapes[0].scale[0] > 1.3, "scale handle grows the item");
+    }
+
+    #[test]
+    fn rectangle_gizmo_translates_the_whole_shape() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        engine::roto::add_shape(&mut node, 1, "Rectangle");
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
+        let map = EditSpaceMap::identity();
+        let (_, _, _, translate) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let before = roto_overlay_points(&node, roto_aspect(img_rect));
+
+        let drag = roto_shape_drag_at(&mut node, translate, img_rect, &map).unwrap();
+        assert_eq!(drag.kind, RotoShapeHandle::Translate);
+        apply_overlay_drag(
+            &mut node,
+            OverlayDrag::RotoShapeTranslate,
+            translate + Vec2::new(10.0, -5.0),
+            img_rect,
+            1.0,
+            false,
+            &[],
+            &map,
+            Some(drag),
+        );
+
+        let shapes = engine::roto::decode(&node);
+        assert!((shapes[0].translate[0] - 0.1).abs() < 1e-5);
+        assert!((shapes[0].translate[1] + 0.05).abs() < 1e-5);
+        let after = roto_overlay_points(&node, roto_aspect(img_rect));
+        for (a, b) in after.iter().zip(before.iter()) {
+            assert!((a.pos[0] - b.pos[0] - 0.1).abs() < 1e-5);
+            assert!((a.pos[1] - b.pos[1] + 0.05).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn translating_a_parent_shape_carries_its_child() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        let parent = engine::roto::add_shape(&mut node, 1, "Parent");
+        let child = engine::roto::add_shape(&mut node, 1, "Child");
+        let mut shapes = engine::roto::decode(&node);
+        shapes[child].parent = Some("Parent".into());
+        engine::roto::encode(&mut node, &shapes);
+        engine::roto::activate(&mut node, parent);
+
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
+        let map = EditSpaceMap::identity();
+        let shapes = engine::roto::decode(&node);
+        let before = engine::roto::effective_item_transform(&shapes[child], &shapes, &[], 1.0)
+            .apply_point([0.5, 0.5]);
+        let (_, _, _, translate) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        let drag = roto_shape_drag_at(&mut node, translate, img_rect, &map).unwrap();
+        apply_overlay_drag(
+            &mut node,
+            OverlayDrag::RotoShapeTranslate,
+            translate + Vec2::new(10.0, -5.0),
+            img_rect,
+            1.0,
+            false,
+            &[],
+            &map,
+            Some(drag),
+        );
+        let shapes = engine::roto::decode(&node);
+        let after = engine::roto::effective_item_transform(&shapes[child], &shapes, &[], 1.0)
+            .apply_point([0.5, 0.5]);
+        assert!((after[0] - before[0] - 0.1).abs() < 1e-5);
+        assert!((after[1] - before[1] + 0.05).abs() < 1e-5);
     }
 
     #[test]
@@ -4905,12 +5017,17 @@ mod tests {
         engine::roto::encode(&mut node, &shapes);
         let after = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
 
-        for (center, rotate, scale) in [before, after] {
+        for (center, rotate, scale, translate) in [before, after] {
             assert!((rotate.x - center.x).abs() < 1e-4, "rotate stem stays vertical");
             assert!((scale.y - center.y).abs() < 1e-4, "scale stem stays horizontal");
+            assert!((translate.x - center.x).abs() < 1e-4, "translate stem stays vertical");
             assert!(
                 (center.distance(rotate) - center.distance(scale)).abs() < 1e-4,
-                "both arms keep the same pixel radius"
+                "rotate and scale arms keep the same pixel radius"
+            );
+            assert!(
+                (center.distance(rotate) - center.distance(translate)).abs() < 1e-4,
+                "all three arms keep the same pixel radius"
             );
         }
         assert!(

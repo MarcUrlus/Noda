@@ -175,24 +175,6 @@ fn migrate_text3d_geometry(node: &mut Node) {
     );
 }
 
-/// Particle3D used to be the Effect-Craft-style emitter only. New nodes expose
-/// the Fyrox model by default, so older comps are pinned to `Legacy` before the
-/// generic schema pass adds the missing parameter with its new default.
-fn migrate_particle3d_model(node: &mut Node) {
-    if node.kind != NodeKind::Particle3D || node.param(node::PARTICLE_MODEL_KEY).is_some() {
-        return;
-    }
-    node.params.push(
-        Param::enumeration(
-            node::PARTICLE_MODEL_KEY,
-            "Model",
-            node::PARTICLE_MODEL_LEGACY,
-            node::PARTICLE_MODEL_OPTIONS,
-        )
-        .group("Emitter"),
-    );
-}
-
 /// Find the first 3D Scene hub upstream of `root`, including `root` itself.
 /// Used once at load time to migrate legacy Camera sockets.
 fn upstream_scene_hub(g: &Graph, root: Option<NodeId>) -> Option<NodeId> {
@@ -716,7 +698,6 @@ impl Project {
                 migrate_grid_warp_wiggle_to_pixels(node, &project.format, project.loaded_version);
                 migrate_three_d_display_name(node);
                 migrate_text3d_geometry(node);
-                migrate_particle3d_model(node);
             }
             // Text used to store its font as an index into a hard-coded list.
             // Convert that index to the closest installed face before the
@@ -1534,8 +1515,7 @@ fn extract_string(text: &str, key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::model::node::{
-        PARTICLE_MODEL_KEY, PARTICLE_MODEL_FYROX, PARTICLE_MODEL_LEGACY, TEXT_GEOMETRY_KEY,
-        TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH,
+        TEXT_GEOMETRY_KEY, TEXT_GEOMETRY_LEGACY, TEXT_GEOMETRY_MESH,
     };
     use std::path::PathBuf;
 
@@ -2140,7 +2120,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_particle3d_keeps_the_original_emitter() {
+    fn legacy_particle3d_loads_with_the_native_emitter_schema() {
         let mut project = Project::default();
         project.version = PROJECT_VERSION - 1;
         let emitter = project.graph.add_node(NodeKind::Particle3D, [0.0, 0.0]);
@@ -2149,43 +2129,19 @@ mod tests {
             .node_mut(emitter)
             .unwrap()
             .params
-            .retain(|p| p.key != PARTICLE_MODEL_KEY);
+            .retain(|p| !p.key.starts_with("fx_") && p.key != "particle_model");
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_particle3d_model.slt");
+        let path = dir.join("legacy_particle3d_native.slt");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
-        let model = loaded
-            .graph
-            .node(emitter)
-            .unwrap()
-            .param(PARTICLE_MODEL_KEY)
-            .expect("migration must write the model parameter");
-        assert_eq!(model.value.as_i32(), PARTICLE_MODEL_LEGACY as i32);
-    }
-
-    #[test]
-    fn current_particle3d_keeps_its_chosen_model() {
-        let mut project = Project::default();
-        let emitter = project.graph.add_node(NodeKind::Particle3D, [0.0, 0.0]);
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("test-data");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("current_particle3d_model.slt");
-        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
-        let loaded = Project::load(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
-        let model = loaded
-            .graph
-            .node(emitter)
-            .unwrap()
-            .param(PARTICLE_MODEL_KEY)
-            .unwrap();
-        assert_eq!(model.value.as_i32(), PARTICLE_MODEL_FYROX as i32);
+        let node = loaded.graph.node(emitter).unwrap();
+        assert!(node.param("life_min").is_some());
+        assert!(node.param("turbulence").is_some());
+        assert!(node.param("particle_model").is_none());
     }
 
     #[test]
@@ -2327,11 +2283,18 @@ mod tests {
 
         let node = loaded.graph.node(id).unwrap();
         assert_eq!(node.e("light_type"), 3);
-        assert_eq!(node.param("light_type").unwrap().options.len(), 5);
-        assert_eq!(node.param("light_type").unwrap().options.last().unwrap(), "Spot");
+        assert_eq!(node.param("light_type").unwrap().options.len(), 6);
+        assert_eq!(node.param("light_type").unwrap().options.last().unwrap(), "HDRI");
         assert!(node.param("area_width").is_some());
         assert!(node.param("cast_shadow").is_some());
         assert!(node.param("link_mode").is_some());
+        assert!(node.param("hdri_path").is_some());
+        assert!(node.param("hdri_rotation").is_some());
+        assert!(node.param("hdri_samples").is_some());
+        assert!(node.param("hdri_specular").is_some());
+        assert!(node.param("hdri_ao_strength").is_some());
+        assert!(node.param("hdri_ao_samples").is_some());
+        assert!(node.param("hdri_ao_radius").is_some());
     }
 
     #[test]
@@ -2370,10 +2333,12 @@ mod tests {
                 "Ambient".to_string(),
                 "Area".to_string(),
                 "Spot".to_string(),
+                "HDRI".to_string(),
             ]
         );
         assert!(node.param("spot_angle").is_some());
         assert!(node.param("spot_penumbra").is_some());
+        assert!(node.param("hdri_path").is_some());
     }
 
     #[test]

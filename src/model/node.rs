@@ -310,23 +310,6 @@ pub const TEXT_SHADING_UNLIT: usize = 0;
 pub const TEXT_SHADING_LIT: usize = 1;
 pub const TEXT_SHADING_OPTIONS: &[&str] = &["Unlit", "Lit"];
 
-/// Particle simulation family. New nodes use the Fyrox-style model; projects
-/// written before it existed are migrated to `Legacy` so their renders do not
-/// change.
-pub const PARTICLE_MODEL_KEY: &str = "particle_model";
-pub const PARTICLE_MODEL_FYROX: usize = 0;
-pub const PARTICLE_MODEL_LEGACY: usize = 1;
-pub const PARTICLE_MODEL_OPTIONS: &[&str] = &["Fyrox", "Legacy"];
-
-/// Shape of the volume in which new particles are born.
-pub const PARTICLE_EMITTER_KEY: &str = "emitter_shape";
-pub const PARTICLE_EMITTER_OPTIONS: &[&str] = &["Cuboid", "Sphere", "Cylinder", "Plane"];
-
-/// Camera-facing sprites are the default. Turning this off keeps each particle
-/// in the emitter's local plane, so a sheet of particles behaves like flat
-/// geometry instead of a billboard.
-pub const PARTICLE_FACE_CAMERA_KEY: &str = "fx_face_camera";
-
 pub fn grid_wave_amount_param() -> Param {
     let mut param = Param::float(
         GRID_WAVE_AMOUNT_KEY,
@@ -623,8 +606,12 @@ pub enum NodeKind {
     Text3D,
     /// Deterministic CPU particle emitter placed in the 3D scene.
     Particle3D,
+    /// OpenVDB volume sequence from Embergen, Houdini or Blender.
+    VdbIn,
     /// Renders the 3D subgraph feeding its Scene input through its Camera input.
     ScanlineRender,
+    /// Progressive WGSL path tracer for the compiled 3D subgraph.
+    RaytraceRender,
     // Third-party
     Ofx,
     /// Invisible pass-through used to bend a connection in the node graph.
@@ -703,13 +690,18 @@ impl Category {
     }
 }
 
-/// Temporary distribution gate. `CameraTracker3D` stays in the model so
-/// projects that already contain one still load, but this build does not offer
-/// it or run it. Flip to `true` in a development build to restore it.
+/// Temporary distribution gates for the three workstreams that are still in
+/// progress. Gated kinds stay in [`NodeKind::ALL`] so saved projects and their
+/// legacy aliases still round-trip, but this build neither offers nor runs
+/// them. Flip the relevant constant to `true` in a development build to
+/// restore that workstream.
 pub const CAMERA_TRACKER_3D_ENABLED: bool = false;
+pub const PARTICLE_3D_ENABLED: bool = true;
+pub const VDB_ENABLED: bool = false;
+pub const RAYTRACE_RENDER_ENABLED: bool = true;
 
 impl NodeKind {
-    pub const ALL: [NodeKind; 89] = [
+    pub const ALL: [NodeKind; 91] = [
         NodeKind::FileIn,
         NodeKind::FileOut,
         NodeKind::Background,
@@ -799,7 +791,10 @@ impl NodeKind {
     NodeKind::Text3D,
     // Deterministic CPU particle emitter.
     NodeKind::Particle3D,
+    // Sparse volumetric grid sequence (OpenVDB).
+    NodeKind::VdbIn,
     NodeKind::ScanlineRender,
+    NodeKind::RaytraceRender,
         NodeKind::Ofx,
         NodeKind::Backdrop,
     ];
@@ -896,7 +891,9 @@ impl NodeKind {
             NodeKind::Material3D => "Material3D",
             NodeKind::Text3D => "Text3D",
             NodeKind::Particle3D => "Particle3D",
+            NodeKind::VdbIn => "VdbIn",
             NodeKind::ScanlineRender => "ScanlineRender",
+            NodeKind::RaytraceRender => "RaytraceRender",
             NodeKind::Ofx => "Ofx",
             NodeKind::Null => "Null",
             NodeKind::Backdrop => "Backdrop",
@@ -921,7 +918,9 @@ impl NodeKind {
             NodeKind::Material3D => "3D Material",
             NodeKind::Text3D => "3D Text",
             NodeKind::Particle3D => "3D Particles",
+            NodeKind::VdbIn => "VDB Volume",
             NodeKind::ScanlineRender => "Scanline Render",
+            NodeKind::RaytraceRender => "Raytrace Render",
             other => other.class_name(),
         }
     }
@@ -1027,7 +1026,9 @@ impl NodeKind {
             | NodeKind::Material3D
             | NodeKind::Text3D
             | NodeKind::Particle3D
-            | NodeKind::ScanlineRender => Category::ThreeD,
+            | NodeKind::VdbIn
+            | NodeKind::ScanlineRender
+            | NodeKind::RaytraceRender => Category::ThreeD,
             NodeKind::Ofx => Category::Ofx,
             NodeKind::Null => Category::Image,
             NodeKind::Custools | NodeKind::Backdrop => Category::Other,
@@ -1142,7 +1143,9 @@ impl NodeKind {
             NodeKind::Material3D => "Reusable PBR material for 3D objects",
             NodeKind::Text3D => "Editable 3D text with size, spacing and extrusion",
             NodeKind::Particle3D => "Deterministic particle emitter with gravity and sprite shapes",
+            NodeKind::VdbIn => "Read an OpenVDB volume sequence from disk",
             NodeKind::ScanlineRender => "Rasterise the 3D scene through a camera",
+            NodeKind::RaytraceRender => "Path trace 3D models with WGSL compute and output an AOV",
             NodeKind::Ofx => "Run an installed OpenFX image-effect plugin",
             NodeKind::Null => "Pass an image through and bend the connection",
             NodeKind::Backdrop => "Frame that groups nodes with a label and colour",
@@ -1174,6 +1177,9 @@ impl NodeKind {
             NodeKind::Text3D => &["Material"],
             // An optional plate supplies each particle's colour and alpha.
             NodeKind::Particle3D => &["IMG"],
+            // A volume is scene data, like a light: it has no compositing
+            // sockets and is found while walking a ScanlineRender's Scene input.
+            NodeKind::VdbIn => &[],
             // IMG is deliberately blunt: this socket takes an image to place
             // on the plane, not a 3D Material description. 3D Model has the
             // data socket named Material.
@@ -1190,7 +1196,7 @@ impl NodeKind {
             NodeKind::Material3D => &["DISP", "COLOR", "METAL", "ROUGH", "A"],
             // A renderer consumes exactly one 3D Scene. The camera comes from
             // that scene's CAM socket, so there is no Camera or Mask socket.
-            NodeKind::ScanlineRender => &["Scene"],
+            NodeKind::ScanlineRender | NodeKind::RaytraceRender => &["Scene"],
             NodeKind::Viewer => &["A", "B"],
             // Switch starts with two slots; more are appended at runtime.
             NodeKind::Switch => &["Input 1", "Input 2"],
@@ -1245,7 +1251,8 @@ impl NodeKind {
             | NodeKind::CameraTracker3D
             | NodeKind::Light3D
             | NodeKind::Material3D
-            | NodeKind::Text3D => 0,
+            | NodeKind::Text3D
+            | NodeKind::VdbIn => 0,
             NodeKind::Camera3D => 1,
             // The IMG socket of 3D Particles feeds every sprite's colour and alpha.
             NodeKind::Particle3D => 1,
@@ -1258,7 +1265,7 @@ impl NodeKind {
             NodeKind::Model3D => 0,
             // The single Scene input is a scene description, not a second
             // image buffer that could be reduced away by a mask.
-            NodeKind::ScanlineRender => 1,
+            NodeKind::ScanlineRender | NodeKind::RaytraceRender => 1,
             NodeKind::ContactSheet => self.inputs().len(),
             _ => self.inputs().len() - 1,
         }
@@ -1312,7 +1319,9 @@ impl NodeKind {
             | NodeKind::Material3D
             | NodeKind::Text3D
             | NodeKind::Particle3D
-            | NodeKind::ScanlineRender => usize::MAX,
+            | NodeKind::VdbIn
+            | NodeKind::ScanlineRender
+            | NodeKind::RaytraceRender => usize::MAX,
             _ => self.inputs().len() - 1,
         }
     }
@@ -1383,6 +1392,7 @@ impl NodeKind {
                 | NodeKind::Material3D
                 | NodeKind::Text3D
                 | NodeKind::Particle3D
+                | NodeKind::VdbIn
             )
     }
 
@@ -1597,6 +1607,12 @@ impl NodeKind {
         {
             return Some(NodeKind::ScanlineRender);
         }
+        if compact.eq_ignore_ascii_case("raytrace")
+            || compact.eq_ignore_ascii_case("raytracerender3d")
+            || compact.eq_ignore_ascii_case("pathtrace")
+        {
+            return Some(NodeKind::RaytraceRender);
+        }
         NodeKind::ALL
             .iter()
             .copied()
@@ -1615,7 +1631,13 @@ impl NodeKind {
     /// kinds remain in `ALL` so saved projects and their legacy aliases keep
     /// round-tripping; only new creation is blocked.
     pub fn is_creatable(self) -> bool {
-        self != NodeKind::CameraTracker3D || CAMERA_TRACKER_3D_ENABLED
+        match self {
+            NodeKind::CameraTracker3D => CAMERA_TRACKER_3D_ENABLED,
+            NodeKind::Particle3D => PARTICLE_3D_ENABLED,
+            NodeKind::VdbIn => VDB_ENABLED,
+            NodeKind::RaytraceRender => RAYTRACE_RENDER_ENABLED,
+            _ => true,
+        }
     }
 
     /// Shelf/menu listing with temporary distribution gates applied.
@@ -2585,6 +2607,12 @@ impl NodeKind {
                     &crate::engine::roto::default_shapes_json(),
                 )
                 .group("Items"),
+                Param::text(
+                    "layers",
+                    "Layers",
+                    &crate::engine::roto::default_layers_json(),
+                )
+                .group("Items"),
                 Param::int("active", "Active Shape", 0, 0, 256).group("Items"),
                 Param::enumeration(
                     "shape",
@@ -3082,7 +3110,15 @@ impl NodeKind {
                 Param::int("area_samples", "Area Samples", 4, 1, 16).group("Area"),
                 Param::float("spot_angle", "Spot Angle", 35.0, 1.0, 89.0).group("Spot"),
                 Param::float("spot_penumbra", "Spot Penumbra", 0.25, 0.0, 0.95).group("Spot"),
+                Param::text("hdri_path", "HDRI File", "").group("HDRI"),
+                Param::float("hdri_rotation", "HDRI Rotation", 0.0, -360.0, 360.0).group("HDRI"),
+                Param::int("hdri_samples", "HDRI Samples", 16, 1, 256).group("HDRI"),
+                Param::float("hdri_specular", "Specular", 1.0, 0.0, 4.0).group("HDRI"),
+                Param::float("hdri_ao_strength", "AO Strength", 0.5, 0.0, 1.0).group("HDRI"),
+                Param::int("hdri_ao_samples", "AO Samples", 8, 1, 16).group("HDRI"),
+                Param::float("hdri_ao_radius", "AO Radius", 5.0, 0.01, 10000.0).group("HDRI"),
                 Param::bool("cast_shadow", "Cast Shadow", false).group("Shadow"),
+                Param::bool("self_shadow", "Self Shadow", true).group("Shadow"),
                 Param::float("shadow_softness", "Shadow Softness", 0.0, 0.0, 10.0)
                     .group("Shadow"),
                 Param::float("shadow_bias", "Shadow Bias", 0.01, 0.0, 1.0).group("Shadow"),
@@ -3161,7 +3197,16 @@ impl NodeKind {
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 100.0).group("Scale"),
             ],
             Model3D => vec![
+                Param::enumeration(
+                    "primitive",
+                    "Geometry",
+                    0,
+                    crate::engine::scene::PRIMITIVE_OPTIONS,
+                )
+                .group("Model"),
                 Param::text("model_path", "Model (glb/gltf/obj/fbx/abc)", "").group("Model"),
+                Param::float("primitive_size", "Size", 2.0, 0.001, 10000.0).group("Model"),
+                Param::int("primitive_detail", "Detail", 16, 1, 128).group("Model"),
                 Param::float("translate_x", "Translate X", 0.0, -10000.0, 10000.0)
                     .group("Translate"),
                 Param::float("translate_y", "Translate Y", 0.0, -10000.0, 10000.0)
@@ -3175,6 +3220,7 @@ impl NodeKind {
                 Param::float("scale_y", "Scale Y", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
+                Param::bool("uniform_scale", "Unify Scale", false).group("Scale"),
                 Param::bool("visible", "Visible", true).group("Model"),
             ],
             Material3D => vec![
@@ -3191,6 +3237,7 @@ impl NodeKind {
                     .group("Surface"),
                 Param::float("metallic", "Metallic", 0.0, 0.0, 1.0).group("Surface"),
                 Param::float("roughness", "Roughness", 0.5, 0.0, 1.0).group("Surface"),
+                Param::float("reflection", "Reflection", 1.0, 0.0, 1.0).group("Surface"),
                 Param::float("alpha_cutoff", "Alpha Cutoff", 0.0, 0.0, 1.0).group("Surface"),
                 Param::color("emissive", "Emissive", [0.0, 0.0, 0.0, 1.0])
                     .group("Emission"),
@@ -3276,6 +3323,63 @@ impl NodeKind {
                 Param::float("opacity", "Opacity", 1.0, 0.0, 1.0).group("Options"),
                 Param::bool("double_sided", "Double Sided", true).group("Options"),
             ],
+            VdbIn => vec![
+                Param::text("path", "File", ""),
+                Param::bool("sequence", "VDB Sequence", true).group("Sequence"),
+                Param::int("seq_first", "First File", 0, i32::MIN / 4, i32::MAX / 4)
+                    .group("Sequence"),
+                Param::int("seq_last", "Last File", 199, i32::MIN / 4, i32::MAX / 4)
+                    .group("Sequence"),
+                Param::int("seq_step", "Frame Step", 1, 1, 1000).group("Sequence"),
+                Param::int("seq_start", "Timeline Start", 0, i32::MIN / 4, i32::MAX / 4)
+                    .group("Sequence"),
+                Param::text("grids", "Grids", "*").group("Volume"),
+                Param::text("density_grid", "Density Grid", "density").group("Shading"),
+                Param::text("emission_grid", "Emission Grid", "flames").group("Shading"),
+                Param::enumeration(
+                    "emission_mode",
+                    "Emission Mode",
+                    0,
+                    &["Heat", "Blackbody", "RGB Grids"],
+                )
+                .group("Shading"),
+                Param::float("emission_gain", "Emission Gain", 2.0, 0.0, 20.0)
+                    .group("Shading"),
+                Param::color("smoke_color", "Smoke Colour", [0.18, 0.20, 0.24, 1.0])
+                    .group("Shading"),
+                Param::color("fire_color", "Fire Colour", [1.0, 0.42, 0.09, 1.0])
+                    .group("Shading"),
+                Param::text("temperature_grid", "Temperature Grid", "temperature")
+                    .group("Shading"),
+                Param::float("temperature_scale", "Kelvin Scale", 1.0, 0.01, 100000.0)
+                    .group("Shading"),
+                Param::text("red_grid", "Red Grid", "").group("Shading"),
+                Param::text("green_grid", "Green Grid", "").group("Shading"),
+                Param::text("blue_grid", "Blue Grid", "").group("Shading"),
+                Param::float("density_threshold", "Density Threshold", 0.0, 0.0, 1000.0)
+                    .group("Shading"),
+                Param::float("density_gamma", "Density Gamma", 1.0, 0.01, 4.0)
+                    .group("Shading"),
+                Param::float("density_scale", "Density Scale", 55.0, 0.0, 5000.0)
+                    .group("Shading"),
+                Param::int("volume_steps", "Ray Steps", 96, 8, 256).group("Shading"),
+                Param::enumeration(
+                    "coordinate_system",
+                    "Coordinate System",
+                    0,
+                    &["Z-up (Blender)", "Y-up (Maya)"],
+                )
+                .group("Volume"),
+                Param::int("cache_frames", "Cached Frames", 3, 1, 16).group("Memory"),
+                Param::float("translate_x", "Translate X", 0.0, -10000.0, 10000.0)
+                    .group("Translate"),
+                Param::float("translate_y", "Translate Y", 0.0, -10000.0, 10000.0)
+                    .group("Translate"),
+                Param::float("translate_z", "Translate Z", 0.0, -10000.0, 10000.0)
+                    .group("Translate"),
+                Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
+                Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
+            ],
             Particle3D => vec![
                 Param::float("translate_x", "Translate X", 0.0, -10000.0, 10000.0)
                     .group("Translate"),
@@ -3285,114 +3389,48 @@ impl NodeKind {
                     .group("Translate"),
                 Param::float("scale", "Scale", 1.0, 0.001, 100.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
-                Param::enumeration(
-                    PARTICLE_MODEL_KEY,
-                    "Model",
-                    PARTICLE_MODEL_FYROX,
-                    PARTICLE_MODEL_OPTIONS,
-                )
-                .group("Emitter"),
-                Param::float("birth_rate", "Birth Rate", 40.0, 0.0, 5000.0).group("Legacy Emitter"),
-                Param::float("longevity", "Longevity", 2.0, 0.01, 60.0).group("Legacy Emitter"),
-                Param::float("radius_x", "Radius X", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
-                Param::float("radius_y", "Radius Y", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
-                Param::float("radius_z", "Radius Z", 0.1, 0.0, 1000.0).group("Legacy Emitter"),
-                Param::float("velocity", "Velocity", 1.5, 0.0, 1000.0).group("Legacy Physics"),
-                Param::float("gravity_x", "Gravity X", 0.0, -1000.0, 1000.0)
-                    .group("Legacy Physics"),
+                Param::bool("face_camera", "Face Camera", true).group("Emitter"),
+                Param::bool("random_rotation", "Random Rotation", false).group("Emitter"),
+                Param::enumeration("blend", "Blend", 0, &["Add", "Over"]).group("Emitter"),
+                Param::int("simulation_start", "Initial State", 0, 0, 100000)
+                    .group("Emitter"),
+                Param::enumeration("shape", "Emitter Shape", 1, &["Point", "Sphere", "Box"])
+                    .group("Emitter"),
+                Param::int("seed", "Random Seed", 7, 0, 9999).group("Emitter"),
+                Param::int("max_particles", "Max Particles", 4096, 1, 65536).group("Emitter"),
+                Param::float("birth_rate", "Birth Rate / s", 30.0, 0.0, 5000.0)
+                    .group("Emitter"),
+                Param::float("radius", "Sphere Radius", 0.5, 0.0, 1000.0).group("Emitter"),
+                Param::float("width", "Box Width", 1.0, 0.0, 1000.0).group("Emitter"),
+                Param::float("height", "Box Height", 1.0, 0.0, 1000.0).group("Emitter"),
+                Param::float("depth", "Box Depth", 1.0, 0.0, 1000.0).group("Emitter"),
+                Param::float("velocity_x", "Velocity X", 0.0, -1000.0, 1000.0).group("Physics"),
+                Param::float("velocity_y", "Velocity Y", 1.0, -1000.0, 1000.0).group("Physics"),
+                Param::float("velocity_z", "Velocity Z", 0.0, -1000.0, 1000.0).group("Physics"),
+                Param::float("velocity_variance", "Velocity Variance", 0.2, 0.0, 1000.0)
+                    .group("Physics"),
+                Param::float("gravity_x", "Gravity X", 0.0, -1000.0, 1000.0).group("Physics"),
                 Param::float("gravity_y", "Gravity Y", -1.8, -1000.0, 1000.0)
-                    .group("Legacy Physics"),
-                Param::float("gravity_z", "Gravity Z", 0.0, -1000.0, 1000.0)
-                    .group("Legacy Physics"),
-                Param::float("resistance", "Resistance", 0.1, 0.0, 20.0)
-                    .group("Legacy Physics"),
-                Param::float("axis_x", "Axis X", 0.0, -1.0, 1.0).group("Legacy Physics"),
-                Param::float("axis_y", "Axis Y", 1.0, -1.0, 1.0).group("Legacy Physics"),
-                Param::float("axis_z", "Axis Z", 0.0, -1.0, 1.0).group("Legacy Physics"),
-                Param::float("spread", "Spread", 40.0, 0.0, 180.0).group("Legacy Physics"),
-                Param::enumeration(
-                    PARTICLE_EMITTER_KEY,
-                    "Emitter Shape",
-                    1,
-                    PARTICLE_EMITTER_OPTIONS,
-                )
-                .group("Fyrox Emitter"),
-                Param::float("fx_offset_x", "Offset X", 0.0, -10000.0, 10000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_offset_y", "Offset Y", 0.0, -10000.0, 10000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_offset_z", "Offset Z", 0.0, -10000.0, 10000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_radius", "Radius", 0.5, 0.0, 1000.0).group("Fyrox Emitter"),
-                Param::float("fx_width", "Box Width", 1.0, 0.0, 1000.0).group("Fyrox Emitter"),
-                Param::float("fx_height", "Box/Cyl Height", 1.0, 0.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_depth", "Box Depth", 1.0, 0.0, 1000.0).group("Fyrox Emitter"),
-                Param::float("fx_spawn_rate", "Spawn Rate", 25.0, 0.0, 5000.0)
-                    .group("Fyrox Emitter"),
-                Param::int("fx_max_particles", "Max Particles", 100, 1, 20000)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_life_min", "Life Min", 5.0, 0.01, 60.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_life_max", "Life Max", 10.0, 0.01, 60.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_size_min", "Size Min", 0.125, 0.001, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_size_max", "Size Max", 0.25, 0.001, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_size_mod_min", "Grow Min", 0.0005, -10.0, 10.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_size_mod_max", "Grow Max", 0.001, -10.0, 10.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_x_min", "Velocity X Min", -0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_x_max", "Velocity X Max", 0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_y_min", "Velocity Y Min", -0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_y_max", "Velocity Y Max", 0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_z_min", "Velocity Z Min", -0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_vel_z_max", "Velocity Z Max", 0.01, -1000.0, 1000.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_rot_speed_min", "Spin Min", -0.02, -100.0, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_rot_speed_max", "Spin Max", 0.02, -100.0, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_rot_min", "Rotation Min", -std::f32::consts::PI, -100.0, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::float("fx_rot_max", "Rotation Max", std::f32::consts::PI, -100.0, 100.0)
-                    .group("Fyrox Emitter"),
-                Param::bool("fx_resurrect", "Resurrect", true).group("Fyrox Emitter"),
-                Param::float("fx_accel_x", "Acceleration X", 0.0, -1000.0, 1000.0)
-                    .group("Fyrox Physics"),
-                Param::float("fx_accel_y", "Acceleration Y", -9.81, -1000.0, 1000.0)
-                    .group("Fyrox Physics"),
-                Param::float("fx_accel_z", "Acceleration Z", 0.0, -1000.0, 1000.0)
-                    .group("Fyrox Physics"),
-                Param::enumeration(
-                    "fx_coordinate_system",
-                    "Coordinate System",
-                    0,
-                    &["Local", "World"],
-                )
-                .group("Fyrox Physics"),
-                Param::bool(PARTICLE_FACE_CAMERA_KEY, "Face Camera", true)
-                    .group("Fyrox Particle"),
-                Param::float("fx_visible_distance", "Visible Distance", 30.0, 0.0, 100000.0)
-                    .group("Fyrox Physics"),
-                Param::float("fx_fadeout_margin", "Fade Margin", 1.5, 0.0, 10000.0)
-                    .group("Fyrox Physics"),
-                Param::int("seed", "Random Seed", 7, 0, 9999).group("Particle"),
-                Param::float("size", "Size", 0.12, 0.001, 100.0).group("Legacy Particle"),
-                Param::enumeration("shape", "Shape", 2, &["Soft", "Disc", "Square", "Star"])
-                    .group("Particle Sprite"),
-                Param::color("color", "Start Colour", [1.0, 1.0, 1.0, 1.0]).group("Particle"),
-                Param::color("end_color", "End Colour", [1.0, 0.35, 0.1, 0.0])
-                    .group("Particle"),
-                Param::int("max_particles", "Max Particles", 2000, 1, 20000)
-                    .group("Legacy Particle"),
+                    .group("Physics"),
+                Param::float("gravity_z", "Gravity Z", 0.0, -1000.0, 1000.0).group("Physics"),
+                Param::float("drag", "Drag", 0.1, 0.0, 100.0).group("Physics"),
+                Param::float("turbulence", "Turbulence", 0.0, -100.0, 100.0).group("Physics"),
+                Param::float("noise_scale", "Noise Scale", 1.0, 0.01, 100.0).group("Physics"),
+                Param::float("noise_speed", "Noise Speed", 1.0, -100.0, 100.0).group("Physics"),
+                Param::float("life_min", "Life Min", 1.0, 0.01, 60.0).group("Lifetime"),
+                Param::float("life_max", "Life Max", 3.0, 0.01, 60.0).group("Lifetime"),
+                Param::float("size_start", "Size Start", 0.12, 0.0, 100.0).group("Lifetime"),
+                Param::float("size_end", "Size End", 0.0, 0.0, 100.0).group("Lifetime"),
+                Param::float("opacity_start", "Opacity Start", 1.0, 0.0, 1.0).group("Lifetime"),
+                Param::float("opacity_end", "Opacity End", 0.0, 0.0, 1.0).group("Lifetime"),
+                Param::float("curve_exponent", "Curve Exponent", 1.0, 0.01, 10.0)
+                    .group("Lifetime"),
+                Param::float("spin", "Spin", 0.0, -100.0, 100.0).group("Lifetime"),
+                Param::float("motion_blur", "Motion Blur", 0.0, 0.0, 4.0).group("Motion"),
+                Param::color("colour_start", "Start Colour", [1.0, 0.8, 0.3, 1.0])
+                    .group("Colour"),
+                Param::color("colour_end", "End Colour", [0.8, 0.1, 0.05, 0.0])
+                    .group("Colour"),
             ],
             ScanlineRender => vec![
                 Param::int("samples", "Anti-aliasing", 2, 1, 8).group("Sampling"),
@@ -3400,6 +3438,24 @@ impl NodeKind {
                     .group("Options"),
                 Param::color("background", "Background", [0.0, 0.0, 0.0, 0.0])
                     .group("Options"),
+            ],
+            RaytraceRender => vec![
+                Param::int("samples", "Samples", 16, 1, 256).group("Sampling"),
+                Param::enumeration(
+                    "sequence",
+                    "Sampler",
+                    2,
+                    &["PCG", "Halton", "Sobol"],
+                )
+                .group("Sampling"),
+                Param::int("tile", "Tile Size", 64, 16, 1024).group("Sampling"),
+                Param::enumeration(
+                    "aov",
+                    "Output",
+                    0,
+                    &["Beauty", "Albedo", "Normal", "Depth", "Position", "ObjectID"],
+                )
+                .group("Output"),
             ],
             Ofx => vec![Param::text("plugin", "OFX Plugin", "")],
             Viewer => vec![
@@ -3456,7 +3512,9 @@ impl NodeKind {
             && self != NodeKind::Material3D
             && self != NodeKind::Text3D
             && self != NodeKind::Particle3D
+            && self != NodeKind::VdbIn
             && self != NodeKind::ScanlineRender
+            && self != NodeKind::RaytraceRender
         {
             params.push(Param::float("strength", "Strength", 1.0, 0.0, 1.0));
         }
@@ -3490,7 +3548,7 @@ mod tests {
         assert_eq!(Category::ThreeD.name(), "3D");
         assert_eq!(Category::ThreeD.hotkey(), "D");
         assert_eq!(Category::ALL.len(), 9);
-        // The 3D tools are the only ones in the category, and all twelve of
+        // The 3D tools are the only ones in the category, and all fourteen of
         // them are in it, so the shelf tab and the Add menu are both populated.
         let mut kinds = NodeKind::of_category(Category::ThreeD);
         kinds.sort_by_key(|k| k.class_name());
@@ -3505,10 +3563,12 @@ mod tests {
                 NodeKind::Model3D,
                 NodeKind::Particle3D,
                 NodeKind::Projector3D,
+                NodeKind::RaytraceRender,
                 NodeKind::ScanlineRender,
                 NodeKind::Scene3D,
                 NodeKind::Text3D,
                 NodeKind::Transform3D,
+                NodeKind::VdbIn,
             ]
         );
         // Category tints must be distinct so the graph reads at a glance.
@@ -3558,46 +3618,44 @@ mod tests {
         assert_eq!(kind.image_input_count(), 1);
         assert!(!kind.shows_source_thumbnail());
         let params = kind.default_params();
-        assert!(params.iter().any(|p| p.key == "lock_scale" && p.value.as_bool() == false));
-        assert!(params.iter().any(|p| p.key == "shape" && p.value.as_f32() == 2.0));
-        assert!(params.iter().any(|p| {
-            p.key == PARTICLE_MODEL_KEY && p.value.as_i32() == PARTICLE_MODEL_FYROX as i32
-        }));
+        assert!(params.iter().any(|p| p.key == "lock_scale" && !p.value.as_bool()));
+        assert!(params.iter().any(|p| p.key == "shape" && p.value.as_f32() == 1.0));
+        assert!(params.iter().any(|p| p.key == "blend" && p.value.as_f32() == 0.0));
         for key in [
-            "birth_rate",
-            "longevity",
-            "velocity",
-            "gravity_y",
-            "resistance",
-            "seed",
+            "face_camera",
+            "random_rotation",
+            "blend",
+            "simulation_start",
             "shape",
-            PARTICLE_MODEL_KEY,
-            PARTICLE_EMITTER_KEY,
-            "fx_spawn_rate",
-            "fx_life_min",
-            "fx_size_max",
-            "fx_vel_x_min",
-            "fx_accel_y",
-            "fx_coordinate_system",
-            PARTICLE_FACE_CAMERA_KEY,
-            "fx_visible_distance",
+            "seed",
+            "max_particles",
+            "birth_rate",
+            "radius",
+            "width",
+            "height",
+            "depth",
+            "velocity_x",
+            "velocity_variance",
+            "gravity_y",
+            "drag",
+            "turbulence",
+            "noise_scale",
+            "life_min",
+            "life_max",
+            "size_start",
+            "size_end",
+            "opacity_start",
+            "opacity_end",
+            "curve_exponent",
+            "spin",
+            "motion_blur",
+            "colour_start",
+            "colour_end",
         ] {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }
-        assert!(params
-            .iter()
-            .find(|p| p.key == PARTICLE_EMITTER_KEY)
-            .unwrap()
-            .options
-            .iter()
-            .map(String::as_str)
-            .eq(PARTICLE_EMITTER_OPTIONS.iter().copied()));
-        assert!(params
-            .iter()
-            .find(|p| p.key == PARTICLE_FACE_CAMERA_KEY)
-            .unwrap()
-            .value
-            .as_bool());
+        assert!(!params.iter().any(|p| p.key == "particle_model"));
+        assert!(!params.iter().any(|p| p.key.starts_with("fx_")));
         assert!(!params.iter().any(|p| p.key == "strength"));
         assert!(NodeKind::from_class("particle3d").is_some());
     }
@@ -3779,6 +3837,38 @@ mod tests {
     }
 
     #[test]
+    fn master_gates_vdb_and_camera_tracking_but_ships_particles() {
+        use super::{
+            CAMERA_TRACKER_3D_ENABLED, PARTICLE_3D_ENABLED, RAYTRACE_RENDER_ENABLED, VDB_ENABLED,
+        };
+
+        assert!(!CAMERA_TRACKER_3D_ENABLED);
+        assert!(PARTICLE_3D_ENABLED);
+        assert!(!VDB_ENABLED);
+        assert!(RAYTRACE_RENDER_ENABLED);
+        for kind in [NodeKind::VdbIn, NodeKind::CameraTracker3D] {
+            assert!(NodeKind::ALL.contains(&kind), "{kind:?} must load from old comps");
+            assert!(!kind.is_creatable(), "{kind:?} must be hidden in Master");
+            assert!(NodeKind::from_class(kind.class_name()) == Some(kind));
+            assert!(!NodeKind::creatable_of_category(kind.category()).contains(&kind));
+        }
+        assert!(NodeKind::Particle3D.is_creatable());
+        assert!(NodeKind::creatable_of_category(Category::ThreeD)
+            .contains(&NodeKind::Particle3D));
+        for kind in [
+            NodeKind::Light3D,
+            NodeKind::Model3D,
+            NodeKind::Material3D,
+            NodeKind::Camera3D,
+            NodeKind::Projector3D,
+            NodeKind::ScanlineRender,
+            NodeKind::RaytraceRender,
+        ] {
+            assert!(kind.is_creatable(), "{kind:?} must stay in Master");
+        }
+    }
+
+    #[test]
     fn scanline_render_takes_only_a_scene() {
         let kind = NodeKind::ScanlineRender;
         assert_eq!(kind.inputs(), &["Scene"]);
@@ -3801,6 +3891,23 @@ mod tests {
     }
 
     #[test]
+    fn raytrace_render_exposes_path_tracer_controls() {
+        let kind = NodeKind::RaytraceRender;
+        assert_eq!(kind.inputs(), &["Scene"]);
+        assert_eq!(kind.image_input_count(), 1);
+        assert_eq!(kind.mask_slot(), usize::MAX);
+        assert_eq!(kind.default_input_slot(), Some(0));
+        assert_eq!(kind.category(), Category::ThreeD);
+        assert!(kind.is_creatable());
+        let params = kind.default_params();
+        for key in ["samples", "sequence", "tile", "aov"] {
+            assert!(params.iter().any(|p| p.key == key), "missing {key}");
+        }
+        assert!(params.iter().all(|p| p.key != "strength"));
+        assert!(params.iter().all(|p| p.key != "mask_channel"));
+    }
+
+    #[test]
     fn model_3d_takes_a_material_data_socket() {
         let kind = NodeKind::Model3D;
         assert_eq!(kind.inputs(), &["Material"]);
@@ -3808,6 +3915,20 @@ mod tests {
         assert_eq!(kind.mask_slot(), usize::MAX);
         assert_eq!(kind.default_input_slot(), Some(0));
         assert!(kind.is_source(), "a material socket is not an image input");
+        let params = kind.default_params();
+        for key in ["scale_x", "scale_y", "scale_z", "lock_scale", "uniform_scale"] {
+            assert!(params.iter().any(|p| p.key == key), "missing {key}");
+        }
+        assert!(!params
+            .iter()
+            .find(|p| p.key == "uniform_scale")
+            .unwrap()
+            .value
+            .as_bool());
+        assert!(NodeKind::Transform
+            .default_params()
+            .iter()
+            .all(|p| p.key != "uniform_scale"));
     }
 
     #[test]
@@ -3832,6 +3953,7 @@ mod tests {
             "base_color",
             "metallic",
             "roughness",
+            "reflection",
             "alpha_cutoff",
             "emissive",
             "displacement_scale",
@@ -4039,6 +4161,10 @@ mod tests {
             ("ScanlineRender", NodeKind::ScanlineRender),
             ("Scanline Render", NodeKind::ScanlineRender),
             ("render", NodeKind::ScanlineRender),
+            ("RaytraceRender", NodeKind::RaytraceRender),
+            ("Raytrace Render", NodeKind::RaytraceRender),
+            ("raytrace", NodeKind::RaytraceRender),
+            ("pathtrace", NodeKind::RaytraceRender),
         ] {
             assert_eq!(NodeKind::from_class(name), Some(kind), "{name}");
         }
@@ -4063,8 +4189,10 @@ mod tests {
             (NodeKind::Material3D, "3D Material"),
             (NodeKind::Text3D, "3D Text"),
             (NodeKind::Particle3D, "3D Particles"),
+            (NodeKind::VdbIn, "VDB Volume"),
             (NodeKind::Transform3D, "Transform 3D"),
             (NodeKind::ScanlineRender, "Scanline Render"),
+            (NodeKind::RaytraceRender, "Raytrace Render"),
         ] {
             assert_eq!(kind.display_name(), expected, "{}", kind.class_name());
             assert_eq!(kind.shelf_label(), expected, "{}", kind.class_name());
@@ -4608,6 +4736,7 @@ mod tests {
         let params = kind.default_params();
         for key in [
             "shapes",
+            "layers",
             "active",
             "shape",
             "feather_enabled",
@@ -5150,9 +5279,28 @@ mod tests {
                 &["Input", "Mask"][..],
                 &["custools_file", "custools_name", "custools_description"][..],
             ),
+            (
+                NodeKind::RaytraceRender,
+                Category::ThreeD,
+                "RaytraceRender",
+                &["Scene"][..],
+                &["samples", "sequence", "tile", "aov"][..],
+            ),
+            (
+                NodeKind::VdbIn,
+                Category::ThreeD,
+                "VdbIn",
+                &[][..],
+                &[
+                    "path", "sequence", "seq_first", "seq_last", "seq_step", "seq_start", "grids",
+                    "density_grid", "emission_grid", "density_scale", "volume_steps",
+                    "coordinate_system", "cache_frames", "translate_x", "translate_y",
+                    "translate_z", "scale", "lock_scale",
+                ][..],
+            ),
         ];
 
-        assert_eq!(NodeKind::ALL.len(), 89);
+        assert_eq!(NodeKind::ALL.len(), 91);
         let mut classes = HashSet::new();
         for (kind, category, class, inputs, keys) in expected {
             assert_eq!(kind.category(), category, "{}", class);
@@ -5165,7 +5313,9 @@ mod tests {
             for key in keys {
                 assert!(params.iter().any(|p| p.key == *key), "{} missing {}", class, key);
             }
-            assert!(params.iter().any(|p| p.key == "strength"), "{} missing Strength", class);
+            if kind != NodeKind::VdbIn && kind != NodeKind::RaytraceRender {
+                assert!(params.iter().any(|p| p.key == "strength"), "{} missing Strength", class);
+            }
         }
 
         for (spelling, kind) in [

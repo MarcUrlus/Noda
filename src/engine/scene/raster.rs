@@ -37,7 +37,9 @@ use rayon::prelude::*;
 use super::bend::Bend;
 use super::camera::{Camera, Projection};
 use super::compile::{spot_cosines, spot_weight, CompiledLight, LightKind, LightLinkMode};
-use super::material::{shade_at as shade_pbr_at, PbrMaterial};
+use super::material::{
+    environment_diffuse, environment_specular, shade_at as shade_pbr_at, PbrMaterial,
+};
 use super::math::{Mat4, Vec3, Vec4};
 use super::mesh::Mesh;
 use crate::engine::Image;
@@ -57,6 +59,14 @@ pub struct CardInstance {
     pub tint: [f32; 3],
     /// Draw both faces instead of culling the back one.
     pub double_sided: bool,
+    /// Add light instead of alpha-over compositing. Emissive particles use
+    /// this so their translucent edges cannot darken brighter sprites behind
+    /// them; solid cards keep the default `false`.
+    pub additive: bool,
+    /// Let this card write the depth buffer. Alpha-blended particles set this
+    /// to `false`: their stretched, mostly transparent quads would otherwise
+    /// punch fixed-depth holes in later sprites.
+    pub depth_write: bool,
     /// Control-mesh density used when Bend is active.
     pub subdiv_x: usize,
     pub subdiv_y: usize,
@@ -73,6 +83,8 @@ impl CardInstance {
             opacity: 1.0,
             tint: [1.0, 1.0, 1.0],
             double_sided: false,
+            additive: false,
+            depth_write: true,
             subdiv_x: 1,
             subdiv_y: 1,
             bend: Bend::OFF,
@@ -87,6 +99,8 @@ impl CardInstance {
             opacity: 1.0,
             tint: [1.0, 1.0, 1.0],
             double_sided: false,
+            additive: false,
+            depth_write: true,
             subdiv_x: 1,
             subdiv_y: 1,
             bend: Bend::OFF,
@@ -445,6 +459,8 @@ fn draw_card(
             sh,
             texture,
             tint,
+            card.additive,
+            card.depth_write,
             colour,
             depth,
         );
@@ -491,6 +507,8 @@ fn draw_card(
                 sh,
                 texture,
                 tint,
+                card.additive,
+                card.depth_write,
                 colour,
                 depth,
             );
@@ -508,6 +526,8 @@ fn draw_polygon(
     sh: usize,
     texture: Option<&Image>,
     tint: [f32; 4],
+    additive: bool,
+    depth_write: bool,
     colour: &mut [[f32; 4]],
     depth: &mut [f32],
 ) {
@@ -530,6 +550,8 @@ fn draw_polygon(
             sh,
             texture,
             tint,
+            additive,
+            depth_write,
             colour,
             depth,
         );
@@ -608,6 +630,8 @@ fn raster_triangle(
     sh: usize,
     texture: Option<&Image>,
     tint: [f32; 4],
+    additive: bool,
+    depth_write: bool,
     colour: &mut [[f32; 4]],
     depth: &mut [f32],
 ) {
@@ -687,12 +711,24 @@ fn raster_triangle(
                     (l0 * a.wz_over_w + l1 * b.wz_over_w + l2 * c.wz_over_w) / inv_w,
                 );
                 let src = apply_projectors(base, projectors, world);
-                let keep = 1.0 - src[3].clamp(0.0, 1.0);
                 let dst = &mut crow[x];
-                for k in 0..4 {
-                    dst[k] = src[k] + dst[k] * keep;
+                if additive {
+                    // Emissive particles add light. Their translucent texels
+                    // must never darken a brighter sprite underneath, which is
+                    // what alpha-over does when src.rgb < dst.rgb * src.a.
+                    for k in 0..3 {
+                        dst[k] += src[k];
+                    }
+                    dst[3] = (dst[3] + src[3]).min(1.0);
+                } else {
+                    let keep = 1.0 - src[3].clamp(0.0, 1.0);
+                    for k in 0..4 {
+                        dst[k] = src[k] + dst[k] * keep;
+                    }
                 }
-                drow[x] = z;
+                if depth_write {
+                    drow[x] = z;
+                }
             }
         });
 }
@@ -851,6 +887,25 @@ struct LightSample {
 fn light_samples(light: &CompiledLight, world: Vec3, n: Vec3) -> Vec<LightSample> {
     let strength = light.intensity;
     match light.kind {
+        LightKind::Hdri => {
+            // One deterministic hemispherical integral replaces a punctual
+            // sample. The direction is the normal so any generic caller that
+            // still uses N·L sees a uniform term; the rasteriser handles this
+            // kind separately and applies only the Lambert response.
+            let Some(map) = light.hdri_map.as_ref() else {
+                return vec![];
+            };
+            let irradiance = map.diffuse(n, light.hdri_rotation, light.hdri_samples);
+            vec![LightSample {
+                direction: n,
+                colour: [
+                    light.colour[0] * strength * irradiance[0],
+                    light.colour[1] * strength * irradiance[1],
+                    light.colour[2] * strength * irradiance[2],
+                ],
+                distance: f32::INFINITY,
+            }]
+        }
         LightKind::Point => {
             let origin = light.world.transform_point(Vec3::ZERO);
             let delta = origin - world;
@@ -1044,7 +1099,11 @@ fn shadow_visibility(
     px: u32,
     py: u32,
 ) -> f32 {
-    if !light.cast_shadow || light.kind == LightKind::Ambient || occluders.is_empty() {
+    if !light.cast_shadow
+        || light.kind == LightKind::Ambient
+        || light.kind == LightKind::Hdri
+        || occluders.is_empty()
+    {
         return 1.0;
     }
     // One jittered ray per pixel gives a crisp but dithered edge. Averaging a
@@ -1052,8 +1111,15 @@ fn shadow_visibility(
     // deterministic, which is what "softness" is meant to control here.
     const TAPS: u32 = 4;
     let taps = if light.shadow_softness > 0.0 { TAPS } else { 1 };
+    // Rays cast from a surface against its own mesh need a larger offset than
+    // inter-object rays: the origin sits on a triangle of that same mesh, so a
+    // small bias leaves the far edge of the corner within the hit test. The
+    // sideways jitter is scaled down as well, otherwise grazing pixels would
+    // step back inside the surface and acne would appear along the silhouette.
+    let bias = light.shadow_bias * if light.self_shadow { 3.0 } else { 1.0 };
+    let jitter_bias = bias * if light.self_shadow { 0.25 } else { 1.0 };
     let max_distance = if sample.distance.is_finite() {
-        (sample.distance - light.shadow_bias * 2.0).max(1.0e-4)
+        (sample.distance - bias * 2.0).max(1.0e-4)
     } else {
         1.0e6
     };
@@ -1067,9 +1133,9 @@ fn shadow_visibility(
             light.node as u32,
             tap,
         );
-        let origin = world + normal * light.shadow_bias + jittered * light.shadow_bias;
+        let origin = world + normal * bias + jittered * jitter_bias;
         let blocked = occluders.iter().any(|o| {
-            if o.node == receiver {
+            if o.node == receiver && !light.self_shadow {
                 return false;
             }
             o.triangles.iter().any(|tri| ray_hits_triangle(origin, jittered, max_distance, tri))
@@ -1079,6 +1145,66 @@ fn shadow_visibility(
         }
     }
     visible / taps as f32
+}
+
+/// Deterministic ambient occlusion for image-based lighting.
+///
+/// HDRI irradiance is integrated over the whole hemisphere, so a punctual
+/// shadow ray would be meaningless. Here a small cosine-weighted ray set asks
+/// whether nearby scene geometry blocks that hemisphere instead. The same ray
+/// set darkens the specular lookup, which keeps reflections from glowing
+/// through a neighbouring object.
+fn hdri_ambient_occlusion(
+    light: &CompiledLight,
+    world: Vec3,
+    normal: Vec3,
+    receiver: NodeId,
+    occluders: &[Occluder],
+    px: u32,
+    py: u32,
+) -> f32 {
+    let strength = light.hdri_ao_strength.clamp(0.0, 1.0);
+    if strength <= 0.0 || occluders.is_empty() {
+        return 1.0;
+    }
+    let count = light.hdri_ao_samples.clamp(1, 16);
+    let radius = light.hdri_ao_radius.max(0.01);
+    let bias = light.shadow_bias.max(0.0);
+    let up = if normal.dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y };
+    let tangent = up.cross(normal).normalized();
+    let bitangent = normal.cross(tangent).normalized();
+    let origin = world + normal * bias;
+    let light_id = light.node as u32;
+    let mut visible = 0.0;
+    for sample in 0..count {
+        let seed = px
+            .wrapping_mul(73856093)
+            .wrapping_add(py.wrapping_mul(19349663))
+            .wrapping_add(light_id.wrapping_mul(83492791))
+            .wrapping_add((sample as u32).wrapping_mul(2654435761));
+        let r1 = hash_unit(seed);
+        let r2 = hash_unit(seed ^ 0x9e37_79b9);
+        let phi = std::f32::consts::TAU * r1;
+        let r = r2.sqrt();
+        let local = Vec3::new(
+            r * phi.cos(),
+            (1.0 - r2).max(0.0).sqrt(),
+            r * phi.sin(),
+        );
+        let direction = tangent * local.x + normal * local.y + bitangent * local.z;
+        let ray_origin = origin + direction * bias;
+        let blocked = occluders.iter().any(|o| {
+            if o.node == receiver {
+                return false;
+            }
+            o.triangles.iter().any(|tri| ray_hits_triangle(ray_origin, direction, radius, tri))
+        });
+        if !blocked {
+            visible += 1.0;
+        }
+    }
+    let visibility = visible / count as f32;
+    1.0 - (1.0 - visibility) * strength
 }
 
 /// Draw one imported triangle mesh with PBR shading.
@@ -1290,6 +1416,47 @@ fn raster_lit_triangle(
                         if visibility <= 0.0 {
                             continue;
                         }
+                        if light.kind == LightKind::Hdri {
+                            // Diffuse irradiance is already integrated over
+                            // the hemisphere. Reflections read the mipped
+                            // radiance map along the mirror direction, then
+                            // both terms share the same scene-aware AO factor.
+                            let mut env = environment_diffuse(
+                                material,
+                                [u, v],
+                                albedo,
+                                sample.colour,
+                            );
+                            if let Some(map) = light.hdri_map.as_ref() {
+                                let reflected = normal * (2.0 * normal.dot(view_dir)) - view_dir;
+                                let radiance = map.sample_radiance(
+                                    reflected,
+                                    light.hdri_rotation,
+                                    material.roughness_at([u, v]),
+                                );
+                                let spec = environment_specular(
+                                    material,
+                                    [u, v],
+                                    albedo,
+                                    normal,
+                                    view_dir,
+                                    radiance,
+                                    light.hdri_specular,
+                                );
+                                for channel in 0..3 {
+                                    env[channel] += spec[channel]
+                                        * light.colour[channel]
+                                        * light.intensity;
+                                }
+                            }
+                            let ao = hdri_ambient_occlusion(
+                                light, world, normal, receiver, occluders, px as u32, py as u32,
+                            );
+                            shaded[0] += env[0] * ao;
+                            shaded[1] += env[1] * ao;
+                            shaded[2] += env[2] * ao;
+                            continue;
+                        }
                         let c = shade_pbr_at(
                             material,
                             albedo,
@@ -1331,7 +1498,7 @@ fn edge_screen(a: &LitScreenVertex, b: &LitScreenVertex, px: f32, py: f32) -> f3
 mod tests {
     use super::*;
     use crate::engine::scene::camera::Projection;
-    use crate::engine::scene::{BendAxis, Displacement, DisplacementDirection};
+    use crate::engine::scene::{BendAxis, Displacement, DisplacementDirection, HdriMap};
 
     fn close(a: f32, b: f32, tol: f32) -> bool {
         (a - b).abs() <= tol
@@ -1355,6 +1522,8 @@ mod tests {
             opacity: 1.0,
             tint: [1.0, 1.0, 1.0],
             double_sided: false,
+            additive: false,
+            depth_write: true,
             subdiv_x: 1,
             subdiv_y: 1,
             bend: Bend::OFF,
@@ -1461,6 +1630,33 @@ mod tests {
         let double = CardInstance { double_sided: true, ..CardInstance::plain(world) };
         let img = rasterise(&cam, &[double], &settings(32, 32, 1));
         assert!(close(at(&img, 16, 16)[3], 1.0, 1e-4), "double sided card must draw");
+    }
+
+    #[test]
+    fn additive_particles_never_darken_a_brighter_sprite() {
+        let cam = Camera::default();
+        let mut bright = Image::new(2, 2);
+        for p in &mut bright.px {
+            *p = [1.0, 0.8, 0.0, 1.0];
+        }
+        let mut dim_edge = Image::new(2, 2);
+        for p in &mut dim_edge.px {
+            // Premultiplied: dim RGB with a small alpha. Alpha-over would
+            // replace part of the brighter card with this darker value.
+            *p = [0.1, 0.05, 0.0, 0.2];
+        }
+        let behind = framing_card(&cam, 6.0, 1.0, Some(Arc::new(bright)));
+        let front = CardInstance {
+            additive: true,
+            depth_write: false,
+            ..framing_card(&cam, 4.0, 1.0, Some(Arc::new(dim_edge)))
+        };
+        let additive = rasterise(&cam, &[behind.clone(), front], &settings(32, 32, 1));
+        let over = rasterise(&cam, &[behind], &settings(32, 32, 1));
+        let a = at(&additive, 16, 16);
+        let o = at(&over, 16, 16);
+        assert!(a[0] > o[0] + 1e-3, "additive card must add light: {o:?} -> {a:?}");
+        assert!(a[1] > o[1] + 1e-3, "additive card must add green too");
     }
 
     /// Bend must change the rasterised geometry, not only the viewport
@@ -1757,6 +1953,112 @@ mod tests {
     }
 
     #[test]
+    fn hdri_light_samples_use_preintegrated_irradiance() {
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [0.25, 0.5, 1.0, 1.0];
+        }
+        let mut light = direct_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 2.0;
+        light.colour = [1.0, 1.0, 1.0];
+        light.hdri_map = Some(Arc::new(HdriMap::from_image(image)));
+
+        let samples = light_samples(&light, Vec3::ZERO, Vec3::Y);
+        assert_eq!(samples.len(), 1);
+        assert!(close(samples[0].colour[0], 0.5, 1e-5), "{:?}", samples[0].colour);
+        assert!(close(samples[0].colour[1], 1.0, 1e-5), "{:?}", samples[0].colour);
+        assert!(close(samples[0].colour[2], 2.0, 1e-5), "{:?}", samples[0].colour);
+        assert!(!samples[0].distance.is_finite());
+
+        light.hdri_map = None;
+        assert!(light_samples(&light, Vec3::ZERO, Vec3::Y).is_empty());
+    }
+
+    #[test]
+    fn hdri_light_illuminates_a_diffuse_surface() {
+        let cam = Camera { translate: Vec3::new(0.0, 0.0, 5.0), ..Camera::default() };
+        let set = settings(64, 64, 1);
+        let unlit = rasterise_scene(&cam, &[], &[lit_quad()], &[], &set);
+
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [0.5, 0.5, 0.5, 1.0];
+        }
+        let mut light = direct_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 2.0;
+        light.hdri_map = Some(Arc::new(HdriMap::from_image(image)));
+        let lit = rasterise_scene(&cam, &[], &[lit_quad()], &[light], &set);
+
+        let a = at(&unlit, 32, 32);
+        let b = at(&lit, 32, 32);
+        assert!(b[0] > a[0] + 0.5, "HDRI should brighten the quad: {a:?} -> {b:?}");
+        assert!(close(b[0], b[1], 1e-5), "uniform HDRI must stay neutral");
+    }
+
+    #[test]
+    fn hdri_reflections_follow_the_specular_control() {
+        let cam = Camera { translate: Vec3::new(0.0, 0.0, 5.0), ..Camera::default() };
+        let set = settings(64, 64, 1);
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [4.0, 4.0, 4.0, 1.0];
+        }
+        let mut light = direct_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 1.0;
+        light.hdri_map = Some(Arc::new(HdriMap::from_image(image)));
+
+        let mut metal = lit_quad();
+        metal.material.metallic = 1.0;
+        metal.material.roughness = 0.1;
+        light.hdri_specular = 0.0;
+        let plain = rasterise_scene(&cam, &[], &[metal.clone()], &[light.clone()], &set);
+        light.hdri_specular = 1.0;
+        let reflected = rasterise_scene(&cam, &[], &[metal], &[light], &set);
+        assert!(
+            at(&reflected, 32, 32)[0] > at(&plain, 32, 32)[0] + 1.0,
+            "a metal should pick up the environment reflection: {:?} -> {:?}",
+            at(&plain, 32, 32),
+            at(&reflected, 32, 32),
+        );
+    }
+
+    #[test]
+    fn hdri_ao_darkens_the_environment_hemisphere() {
+        let mut light = direct_light(false);
+        light.kind = LightKind::Hdri;
+        light.hdri_ao_strength = 0.5;
+        light.hdri_ao_samples = 16;
+        light.hdri_ao_radius = 4.0;
+        light.shadow_bias = 0.01;
+        let wall = Occluder {
+            node: 11,
+            triangles: vec![
+                [
+                    Vec3::new(-2.0, -2.0, 0.4),
+                    Vec3::new(2.0, -2.0, 0.4),
+                    Vec3::new(2.0, 2.0, 0.4),
+                ],
+                [
+                    Vec3::new(-2.0, -2.0, 0.4),
+                    Vec3::new(2.0, 2.0, 0.4),
+                    Vec3::new(-2.0, 2.0, 0.4),
+                ],
+            ],
+        };
+        let blocked = hdri_ambient_occlusion(
+            &light, Vec3::ZERO, Vec3::Z, 10, &[wall.clone()], 40, 40,
+        );
+        assert!(blocked < 0.75, "a nearby ceiling should occlude the hemisphere: {blocked}");
+
+        light.hdri_ao_strength = 0.0;
+        let off = hdri_ambient_occlusion(&light, Vec3::ZERO, Vec3::Z, 10, &[wall], 40, 40);
+        assert!(close(off, 1.0, 1e-6), "AO at zero strength must be a no-op");
+    }
+
+    #[test]
     fn height_displacement_moves_mesh_vertices() {
         let cam = Camera { translate: Vec3::new(0.0, 0.0, 5.0), ..Camera::default() };
         let set = settings(64, 64, 1);
@@ -1799,9 +2101,18 @@ mod tests {
             area_samples: 4,
             spot_angle: 35.0,
             spot_penumbra: 0.25,
+            hdri_path: String::new(),
+            hdri_rotation: 0.0,
+            hdri_samples: 32,
+            hdri_specular: 1.0,
+            hdri_ao_strength: 0.5,
+            hdri_ao_samples: 8,
+            hdri_ao_radius: 5.0,
+            hdri_map: None,
             cast_shadow: false,
             shadow_softness: 0.0,
             shadow_bias: 0.01,
+            self_shadow: true,
             link_mode: LightLinkMode::All,
             link_targets: Vec::new(),
         };
@@ -1826,9 +2137,18 @@ mod tests {
             area_samples: 4,
             spot_angle: 35.0,
             spot_penumbra: 0.25,
+            hdri_path: String::new(),
+            hdri_rotation: 0.0,
+            hdri_samples: 32,
+            hdri_specular: 1.0,
+            hdri_ao_strength: 0.5,
+            hdri_ao_samples: 8,
+            hdri_ao_radius: 5.0,
+            hdri_map: None,
             cast_shadow,
             shadow_softness: 0.0,
             shadow_bias: 0.01,
+            self_shadow: true,
             link_mode: LightLinkMode::All,
             link_targets: Vec::new(),
         }
@@ -1914,6 +2234,37 @@ mod tests {
         assert!(fully_blocked, "some taps should stay behind the wall");
         assert!(fully_lit, "some taps should escape around the wall");
         assert!(partial, "the jittered taps should produce a partial penumbra");
+    }
+
+    #[test]
+    fn self_shadow_darkens_a_surface_under_its_own_roof() {
+        let mesh = crate::engine::scene::primitives::shelter();
+        let triangles = mesh
+            .indices
+            .chunks_exact(3)
+            .map(|tri| {
+                [
+                    mesh.vertices[tri[0] as usize].position,
+                    mesh.vertices[tri[1] as usize].position,
+                    mesh.vertices[tri[2] as usize].position,
+                ]
+            })
+            .collect();
+        let occluder = Occluder { node: 10, triangles };
+        let mut light = direct_light(true);
+        light.world = Mat4::rotation_x(-90.0); // direct light along +Y
+        let world = Vec3::new(0.5, 0.1, 0.0);
+        let normal = Vec3::Y;
+        let sample = light_samples(&light, world, normal).remove(0);
+        assert!(sample.direction.dot(normal) > 0.99, "the floor should face the light");
+
+        light.self_shadow = false;
+        let without = shadow_visibility(&light, &sample, world, normal, 10, &[occluder.clone()], 12, 12);
+        light.self_shadow = true;
+        let with = shadow_visibility(&light, &sample, world, normal, 10, &[occluder], 12, 12);
+
+        assert!((without - 1.0).abs() < 1e-6, "own triangles must be skipped: {without}");
+        assert!(with < 0.1, "the roof should shadow the same mesh's floor: {with}");
     }
 
     #[test]

@@ -461,6 +461,7 @@ fn material_at(gltf: &Gltf, sources: &Sources, index: Option<usize>) -> PbrMater
             .unwrap_or([1.0, 1.0, 1.0, 1.0]),
         metallic: pbr.map(|p| p.metallic_factor.unwrap_or(1.0)).unwrap_or(0.0),
         roughness: pbr.map(|p| p.roughness_factor.unwrap_or(1.0)).unwrap_or(1.0),
+        reflection: 1.0,
         emissive: def.emissive_factor.unwrap_or([0.0; 3]),
         double_sided: def.double_sided.unwrap_or(false),
         alpha_cutoff: if def.alpha_mode.as_deref() == Some("MASK") {

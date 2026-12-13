@@ -31,6 +31,8 @@ use super::raster::{
     build_occluders, light_affects, CardInstance, MeshInstance, Occluder, ProjectorInstance,
     RasterSettings,
 };
+use super::volume::VolumeShading;
+use super::volume_gpu::GpuVolumeBuffer;
 use crate::engine::Image;
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -40,6 +42,20 @@ const VERTEX_SIZE: usize = 92;
 /// 3 × `vec4<f32>` per occluder triangle: two edge points plus the third and
 /// the node id packed into the first `w`.
 const OCCLUDER_SIZE: usize = 48;
+
+/// One NanoVDB-backed volume to composite over the rasterised scene.
+///
+/// The buffer is prepared on the CPU by [`build_gpu_volume`](super::super::volume_gpu::build_from_file);
+/// this draw only carries the immutable data plus the current shading state.
+#[derive(Clone, Copy)]
+pub struct GpuVolumeDraw<'a> {
+    pub buffer: &'a GpuVolumeBuffer,
+    pub shading: &'a VolumeShading,
+    /// True when an emission grid was found for this volume.
+    pub has_emission: bool,
+    /// Transform of the `VdbIn` node in the scene graph.
+    pub parent: Mat4,
+}
 
 /// Failure reported while creating or running the native GPU backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +86,28 @@ pub struct GpuRenderer {
     bind_group_layout: wgpu::BindGroupLayout,
     opaque_pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
+    volume_bind_group_layout: wgpu::BindGroupLayout,
+    volume_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    /// Wrapped sampler dedicated to environment textures; the scene sampler
+    /// stays clamped so card UVs do not suddenly wrap.
+    environment_sampler: wgpu::Sampler,
     // Kept only to own the texture behind `white_view`.
     _white_texture: wgpu::Texture,
     white_view: wgpu::TextureView,
 }
 
 impl GpuRenderer {
+    /// Shared device used by compositor GPU passes and the path tracer.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Shared queue used by compositor GPU passes and the path tracer.
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
     /// Create a device on the best available adapter. No window or surface is
     /// needed: every render is offscreen.
     pub fn new() -> Result<Self, GpuSceneError> {
@@ -161,6 +192,33 @@ impl GpuRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // Filtered radiance pyramid for environment reflections.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
 
@@ -190,6 +248,85 @@ impl GpuRenderer {
             "Noda GPU scene transparent",
         );
 
+        let volume_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Noda GPU volume resources"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let volume_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Noda GPU volume layout"),
+            bind_group_layouts: &[Some(&volume_bind_group_layout)],
+            immediate_size: 0,
+        });
+        let volume_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Noda GPU volume WGSL"),
+            source: wgpu::ShaderSource::Wgsl(VOLUME_SHADER.into()),
+        });
+        let volume_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Noda GPU volume raymarch"),
+            layout: Some(&volume_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &volume_shader,
+                entry_point: Some("vs_volume_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &volume_shader,
+                entry_point: Some("fs_volume_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Noda GPU scene sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -198,6 +335,16 @@ impl GpuRenderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let environment_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Noda GPU HDRI sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 
@@ -228,7 +375,10 @@ impl GpuRenderer {
             bind_group_layout,
             opaque_pipeline,
             transparent_pipeline,
+            volume_bind_group_layout,
+            volume_pipeline,
             sampler,
+            environment_sampler,
             _white_texture: white_texture,
             white_view,
         })
@@ -299,6 +449,8 @@ impl GpuRenderer {
         occluders: &wgpu::Buffer,
         view: &wgpu::TextureView,
         projector_view: &wgpu::TextureView,
+        environment_view: &wgpu::TextureView,
+        radiance_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Noda GPU scene draw resources"),
@@ -323,6 +475,18 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(projector_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(environment_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(radiance_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.environment_sampler),
                 },
             ],
         })
@@ -353,6 +517,30 @@ impl GpuRenderer {
         meshes: &[MeshInstance],
         lights: &[CompiledLight],
         projectors: &[ProjectorInstance],
+        settings: &RasterSettings,
+    ) -> Result<Image, GpuSceneError> {
+        self.render_projected_with_volumes(
+            camera,
+            cards,
+            meshes,
+            lights,
+            projectors,
+            &[],
+            settings,
+        )
+    }
+
+    /// Same offscreen render, with one or more NanoVDB volumes composited
+    /// after the geometry pass. Volumes are applied in order, matching the
+    /// CPU path's front-to-back compositing over the rasterised image.
+    pub fn render_projected_with_volumes(
+        &self,
+        camera: &Camera,
+        cards: &[CardInstance],
+        meshes: &[MeshInstance],
+        lights: &[CompiledLight],
+        projectors: &[ProjectorInstance],
+        volumes: &[GpuVolumeDraw<'_>],
         settings: &RasterSettings,
     ) -> Result<Image, GpuSceneError> {
         let w = settings.width.max(1);
@@ -469,7 +657,9 @@ impl GpuRenderer {
             w as u32,
             h as u32,
             COLOR_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             "Noda GPU scene colour",
         );
         let depth_texture = create_texture(
@@ -558,16 +748,101 @@ impl GpuRenderer {
             .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
             .unwrap_or_else(|| self.white_view.clone());
 
+        // One baked irradiance texture and one radiance pyramid are shared by
+        // all HDRI lights. If a comp has several, the first readable one wins;
+        // later ones pack as kind 5 but sample the same environment. This keeps
+        // the mapping deterministic and avoids re-baking per mesh.
+        let hdri_source = lights
+            .iter()
+            .find(|light| light.kind == LightKind::Hdri && light.hdri_map.is_some());
+        let environment_owned_texture = hdri_source.and_then(|light| {
+            let map = light.hdri_map.as_ref()?;
+            let image = map.bake_irradiance(light.hdri_samples.max(1), 64, 32);
+            let tex = create_texture(
+                &self.device,
+                image.w as u32,
+                image.h as u32,
+                COLOR_FORMAT,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                "Noda GPU scene HDRI irradiance",
+            );
+            self.queue.write_texture(
+                tex.as_image_copy(),
+                &image_half_bytes(&image),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(image.w as u32 * 8),
+                    rows_per_image: Some(image.h as u32),
+                },
+                wgpu::Extent3d {
+                    width: image.w as u32,
+                    height: image.h as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            Some(tex)
+        });
+        let environment_view = environment_owned_texture
+            .as_ref()
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
+            .unwrap_or_else(|| self.white_view.clone());
+
+        let radiance_owned_texture = hdri_source.and_then(|light| {
+            let map = light.hdri_map.as_ref()?;
+            let levels = map.radiance_levels();
+            let tex = create_texture_with_mips(
+                &self.device,
+                levels[0].w as u32,
+                levels[0].h as u32,
+                COLOR_FORMAT,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                levels.len() as u32,
+                "Noda GPU scene HDRI radiance",
+            );
+            for (level, image) in levels.iter().enumerate() {
+                let mut copy = tex.as_image_copy();
+                copy.mip_level = level as u32;
+                self.queue.write_texture(
+                    copy,
+                    &image_half_bytes(image),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(image.w as u32 * 8),
+                        rows_per_image: Some(image.h as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: image.w as u32,
+                        height: image.h as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            Some(tex)
+        });
+        let radiance_view = radiance_owned_texture
+            .as_ref()
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
+            .unwrap_or_else(|| self.white_view.clone());
+
         let white_bind_group = self.bind_group(
             &globals_buffer,
             &occluder_buffer,
             &self.white_view,
             &projector_view,
+            &environment_view,
+            &radiance_view,
         );
         let card_bind_groups: Vec<wgpu::BindGroup> = card_views
             .iter()
             .map(|view| {
-                self.bind_group(&globals_buffer, &occluder_buffer, view, &projector_view)
+                self.bind_group(
+                    &globals_buffer,
+                    &occluder_buffer,
+                    view,
+                    &projector_view,
+                    &environment_view,
+                    &radiance_view,
+                )
             })
             .collect();
 
@@ -622,7 +897,92 @@ impl GpuRenderer {
             }
         }
 
+        // Volume passes ping-pong: each pass reads the previous colour
+        // texture and writes the volume composited over it. Keeping every
+        // texture and bind group alive until submit avoids dangling views.
+        let mut source_view = colour_view.clone();
+        let mut volume_textures: Vec<wgpu::Texture> = Vec::new();
+        let mut volume_resources: Vec<(wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup)> = Vec::new();
+        for draw in volumes {
+            if draw.buffer.samples.len() < 2 {
+                continue;
+            }
+            let volume_texture = create_texture(
+                &self.device,
+                w as u32,
+                h as u32,
+                COLOR_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                "Noda GPU volume colour",
+            );
+            let output_view = volume_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let uniform = volume_uniform_bytes(camera, draw, w, h);
+            let uniform_buffer = create_buffer_with(
+                &self.device,
+                &self.queue,
+                &uniform,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                "Noda GPU volume uniforms",
+            );
+            let sample_buffer = create_buffer_with(
+                &self.device,
+                &self.queue,
+                &f32_bytes(&draw.buffer.samples),
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                "Noda GPU volume samples",
+            );
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Noda GPU volume draw resources"),
+                layout: &self.volume_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&source_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: sample_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Noda GPU volume pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &output_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.volume_pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            source_view = output_view;
+            volume_textures.push(volume_texture);
+            volume_resources.push((uniform_buffer, sample_buffer, bind_group));
+        }
+
         let bytes_per_row = align_to(w * 8, 256) as u32;
+        let final_texture = volume_textures
+            .last()
+            .unwrap_or(&colour_texture);
         let readback = create_buffer(
             &self.device,
             bytes_per_row as u64 * h as u64,
@@ -630,7 +990,7 @@ impl GpuRenderer {
             "Noda GPU scene readback",
         );
         encoder.copy_texture_to_buffer(
-            colour_texture.as_image_copy(),
+            final_texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &readback,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -642,6 +1002,7 @@ impl GpuRenderer {
             wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
         );
         self.queue.submit(Some(encoder.finish()));
+        let _ = &volume_resources;
 
         // wgpu 30 reports map completion through a callback rather than a
         // future. Poll once with `Wait` so headless renders block until the
@@ -858,6 +1219,79 @@ fn push_mesh(
     }
 }
 
+/// Serialise the volume pass uniforms in WGSL column-major order.
+fn volume_uniform_bytes(
+    camera: &Camera,
+    draw: &GpuVolumeDraw<'_>,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let aspect = width as f32 / height.max(1) as f32;
+    let inv_view_projection = camera.view_projection(aspect).inverse();
+    let parent_inverse = draw.parent.inverse();
+    let buffer = draw.buffer;
+    let shading = draw.shading;
+    let mut values = Vec::with_capacity(64 + 8 * 4);
+
+    for matrix in [inv_view_projection, parent_inverse] {
+        for col in 0..4 {
+            for row in 0..4 {
+                values.push(matrix.0[row][col]);
+            }
+        }
+    }
+    let translation = buffer.transform.translation;
+    let voxel_size = buffer.transform.voxel_size;
+    values.extend_from_slice(&[
+        translation[0] as f32,
+        translation[1] as f32,
+        translation[2] as f32,
+        0.0,
+    ]);
+    values.extend_from_slice(&[
+        buffer.min[0] as f32,
+        buffer.min[1] as f32,
+        buffer.min[2] as f32,
+        shading.density_scale.max(0.0) * buffer.density_unit,
+    ]);
+    values.extend_from_slice(&[
+        voxel_size[0] as f32,
+        voxel_size[1] as f32,
+        voxel_size[2] as f32,
+        shading.steps.clamp(1, 256) as f32,
+    ]);
+    values.extend_from_slice(&[
+        buffer.dims[0] as f32,
+        buffer.dims[1] as f32,
+        buffer.dims[2] as f32,
+        0.0,
+    ]);
+    values.extend_from_slice(&[
+        buffer.mode.index() as f32,
+        shading.emission_gain.max(0.0),
+        if buffer.density_unit > 1.0e-8 {
+            shading.density_threshold / buffer.density_unit
+        } else {
+            shading.density_threshold
+        },
+        shading.density_gamma.max(0.01),
+    ]);
+    values.extend_from_slice(&[
+        shading.smoke[0],
+        shading.smoke[1],
+        shading.smoke[2],
+        if draw.has_emission { 1.0 } else { 0.0 },
+    ]);
+    values.extend_from_slice(&[
+        shading.fire[0],
+        shading.fire[1],
+        shading.fire[2],
+        0.0,
+    ]);
+    values.extend_from_slice(&[width as f32, height as f32, 0.0, 0.0]);
+    f32_bytes(&values)
+}
+
 fn globals_bytes(
     view_proj: Mat4,
     eye: Vec3,
@@ -896,11 +1330,15 @@ fn globals_bytes(
             LightKind::Ambient => (2.0, Vec3::ZERO),
             LightKind::Planar => (3.0, light.world.transform_point(Vec3::ZERO)),
             LightKind::Spot => (4.0, light.world.transform_point(Vec3::ZERO)),
+            LightKind::Hdri => (5.0, Vec3::ZERO),
         };
+        // Ambient is scaled inside the shader; HDRI is already in irradiance
+        // units and only needs the light's own intensity and colour.
+        let intensity = light.intensity;
         let right = light.world.transform_vector(Vec3::X).normalized();
         let up = light.world.transform_vector(Vec3::Y).normalized();
-        // For Spot, the two emitter vectors carry the local -Z axis and the
-        // outer/inner cone cosines instead of area width and height.
+        // Spot packs its cone in these vectors; HDRI packs its panorama
+        // rotation in `width` and uses the sample count as the third scalar.
         let (right, width, up, height) = if light.kind == LightKind::Spot {
             let axis = light.world.transform_vector(Vec3::new(0.0, 0.0, -1.0));
             let axis = if axis.length() > 1.0e-5 {
@@ -910,6 +1348,15 @@ fn globals_bytes(
             };
             let (outer, inner) = spot_cosines(light.spot_angle, light.spot_penumbra);
             (axis, outer, Vec3::ZERO, inner)
+        } else if light.kind == LightKind::Hdri {
+            // The right vector is unused by environment lights, so its Y
+            // channel carries the AO ray count. Rotation stays in `width`.
+            (
+                Vec3::new(0.0, light.hdri_ao_samples.clamp(1, 16) as f32, 0.0),
+                light.hdri_rotation,
+                Vec3::ZERO,
+                light.hdri_samples.clamp(1, 256) as f32,
+            )
         } else {
             (
                 right,
@@ -918,25 +1365,61 @@ fn globals_bytes(
                 light.area_height.max(1e-4),
             )
         };
-        values.extend_from_slice(&[centre.x, centre.y, centre.z, 0.0]);
+        values.extend_from_slice(&[
+            centre.x,
+            centre.y,
+            centre.z,
+            if light.kind == LightKind::Hdri {
+                light.hdri_ao_strength.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        ]);
         values.extend_from_slice(&[
             light.colour[0],
             light.colour[1],
             light.colour[2],
-            light.intensity,
+            intensity,
         ]);
         values.extend_from_slice(&[right.x, right.y, right.z, width]);
         values.extend_from_slice(&[up.x, up.y, up.z, height]);
+        let quality = if light.kind == LightKind::Hdri {
+            light.hdri_samples.clamp(1, 256) as f32
+        } else {
+            light.area_samples.clamp(1, 16) as f32
+        };
         values.extend_from_slice(&[
             kind,
             light.range.max(1e-4),
-            light.area_samples.clamp(1, 16) as f32,
-            0.0,
+            quality,
+            if light.kind == LightKind::Hdri {
+                light.hdri_specular.max(0.0)
+            } else {
+                0.0
+            },
         ]);
-        // Shadow block: cast flag, softness in degrees, bias, source node id.
+        // Shadow block: cast/AO flag, softness or AO radius, bias, node id.
+        // HDRI lights never use punctual shadows, so the first slot becomes
+        // the AO enable flag and the second carries AO radius in world units.
+        // For punctual lights 1 means cast and 2 means cast including the
+        // receiver's own triangles, which is the self-shadow toggle.
+        let punctual_shadow = light.cast_shadow
+            && light.kind != LightKind::Ambient
+            && light.kind != LightKind::Hdri;
+        let ao_enabled = light.kind == LightKind::Hdri && light.hdri_ao_strength > 0.0;
         values.extend_from_slice(&[
-            if light.cast_shadow && light.kind != LightKind::Ambient { 1.0 } else { 0.0 },
-            light.shadow_softness.max(0.0),
+            if punctual_shadow {
+                if light.self_shadow { 2.0 } else { 1.0 }
+            } else if ao_enabled {
+                1.0
+            } else {
+                0.0
+            },
+            if light.kind == LightKind::Hdri {
+                light.hdri_ao_radius.max(0.01)
+            } else {
+                light.shadow_softness.max(0.0)
+            },
             light.shadow_bias.max(0.0),
             light.node as u32 as f32,
         ]);
@@ -1018,10 +1501,22 @@ fn create_texture(
     usage: wgpu::TextureUsages,
     label: &str,
 ) -> wgpu::Texture {
+    create_texture_with_mips(device, w, h, format, usage, 1, label)
+}
+
+fn create_texture_with_mips(
+    device: &wgpu::Device,
+    w: u32,
+    h: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+    mip_level_count: u32,
+    label: &str,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-        mip_level_count: 1,
+        mip_level_count: mip_level_count.max(1),
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -1122,17 +1617,226 @@ fn half_to_f32(value: u16) -> f32 {
     }
 }
 
+/// Fullscreen raymarch over a NanoVDB-derived four-channel sample buffer.
+/// The traversal, trilinear sample and front-to-back integration mirror
+/// `scene::volume::raymarch`, including blackbody, RGB-grid and density-ramp
+/// shading, so GPU output can be checked against the CPU reference.
+const VOLUME_SHADER: &str = r#"
+struct VolumeUniforms {
+    inv_view_projection: mat4x4<f32>,
+    parent_inverse: mat4x4<f32>,
+    origin: vec4<f32>,
+    grid: vec4<f32>,
+    voxel: vec4<f32>,
+    dims: vec4<f32>,
+    // x = emission mode, y = emission gain, z = density threshold, w = gamma.
+    shading: vec4<f32>,
+    // w = 1 when an emission grid was present.
+    smoke: vec4<f32>,
+    fire: vec4<f32>,
+    screen: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> volume: VolumeUniforms;
+@group(0) @binding(1) var scene_colour: texture_2d<f32>;
+@group(0) @binding(2) var scene_sampler: sampler;
+@group(0) @binding(3) var<storage, read> samples: array<vec4<f32>>;
+
+struct VolumeVertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_volume_main(@builtin(vertex_index) index: u32) -> VolumeVertexOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let p = corners[index];
+    var out: VolumeVertexOutput;
+    out.position = vec4<f32>(p, 0.0, 1.0);
+    out.uv = vec2<f32>(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+    return out;
+}
+
+fn fetch_sample(coord: vec3<i32>) -> vec4<f32> {
+    let dims = vec3<u32>(volume.dims.xyz);
+    if (coord.x < 0 || coord.y < 0 || coord.z < 0) {
+        return vec4<f32>(0.0);
+    }
+    let u = vec3<u32>(coord);
+    if (u.x >= dims.x || u.y >= dims.y || u.z >= dims.z) {
+        return vec4<f32>(0.0);
+    }
+    let index = u.x + dims.x * (u.y + dims.y * u.z);
+    return samples[index];
+}
+
+fn sample_volume(point: vec3<f32>) -> vec4<f32> {
+    let p = point - volume.grid.xyz;
+    let base = vec3<i32>(floor(p));
+    let w = fract(p);
+    let c000 = fetch_sample(base);
+    let c100 = fetch_sample(base + vec3<i32>(1, 0, 0));
+    let c010 = fetch_sample(base + vec3<i32>(0, 1, 0));
+    let c110 = fetch_sample(base + vec3<i32>(1, 1, 0));
+    let c001 = fetch_sample(base + vec3<i32>(0, 0, 1));
+    let c101 = fetch_sample(base + vec3<i32>(1, 0, 1));
+    let c011 = fetch_sample(base + vec3<i32>(0, 1, 1));
+    let c111 = fetch_sample(base + vec3<i32>(1, 1, 1));
+    let x00 = mix(c000, c100, w.x);
+    let x10 = mix(c010, c110, w.x);
+    let x01 = mix(c001, c101, w.x);
+    let x11 = mix(c011, c111, w.x);
+    return mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z);
+}
+
+// Standard piecewise Planckian fit, 1000 K .. 40000 K.
+fn blackbody_rgb(kelvin: f32) -> vec3<f32> {
+    let t = clamp(kelvin, 1000.0, 40000.0) / 100.0;
+    var r: f32;
+    var g: f32;
+    var b: f32;
+    if (t <= 66.0) {
+        r = 255.0;
+        g = 99.4708025861 * log(t) - 161.1195681661;
+        if (t <= 19.0) {
+            b = 0.0;
+        } else {
+            b = 138.5177312231 * log(t - 10.0) - 305.0447927307;
+        }
+    } else {
+        r = 329.698727446 * pow(t - 60.0, -0.1332047592);
+        g = 288.1221695283 * pow(t - 60.0, -0.0755148492);
+        b = 255.0;
+    }
+    return clamp(vec3<f32>(r, g, b) / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn unpack_rgb(payload: f32) -> vec3<f32> {
+    let bits = bitcast<u32>(payload) & 0x00ffffffu;
+    return vec3<f32>(
+        f32(bits & 255u) / 255.0,
+        f32((bits >> 8u) & 255u) / 255.0,
+        f32((bits >> 16u) & 255u) / 255.0,
+    );
+}
+
+// RGB is bit-packed, so it must never be linearly mixed with neighbouring
+// payloads. Use the nearest voxel for colour while density stays trilinear.
+fn nearest_rgb(point: vec3<f32>) -> vec3<f32> {
+    let base = vec3<i32>(floor(point - volume.grid.xyz));
+    return unpack_rgb(fetch_sample(base).z);
+}
+
+fn ray_box(origin: vec3<f32>, dir: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> vec2<f32> {
+    var near_t = -3.4028235e38;
+    var far_t = 3.4028235e38;
+    for (var axis = 0u; axis < 3u; axis = axis + 1u) {
+        let d = dir[axis];
+        if (abs(d) < 1e-8) {
+            if (origin[axis] < lo[axis] || origin[axis] > hi[axis]) {
+                return vec2<f32>(1.0, 0.0);
+            }
+            continue;
+        }
+        let inv = 1.0 / d;
+        var a = (lo[axis] - origin[axis]) * inv;
+        var b = (hi[axis] - origin[axis]) * inv;
+        if (a > b) {
+            let tmp = a;
+            a = b;
+            b = tmp;
+        }
+        near_t = max(near_t, a);
+        far_t = min(far_t, b);
+        if (near_t > far_t) {
+            return vec2<f32>(1.0, 0.0);
+        }
+    }
+    return vec2<f32>(max(near_t, 0.0), far_t);
+}
+
+@fragment
+fn fs_volume_main(in: VolumeVertexOutput) -> @location(0) vec4<f32> {
+    let tex_uv = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+    let dst = textureSample(scene_colour, scene_sampler, tex_uv);
+    let ndc = in.uv * 2.0 - vec2<f32>(1.0);
+    let near_h = volume.inv_view_projection * vec4<f32>(ndc, -1.0, 1.0);
+    let far_h = volume.inv_view_projection * vec4<f32>(ndc, 1.0, 1.0);
+    let near_w = near_h.xyz / near_h.w;
+    let far_w = far_h.xyz / far_h.w;
+    let direction = normalize(far_w - near_w);
+    if (dot(direction, direction) < 1e-8) {
+        return dst;
+    }
+
+    let local_origin = (volume.parent_inverse * vec4<f32>(near_w, 1.0)).xyz;
+    let local_dir = (volume.parent_inverse * vec4<f32>(direction, 0.0)).xyz;
+    let voxel = volume.voxel.xyz;
+    let origin = (local_origin - volume.origin.xyz) / voxel;
+    let dir = local_dir / voxel;
+    let lo = volume.grid.xyz - vec3<f32>(0.5);
+    let hi = volume.grid.xyz + volume.dims.xyz - vec3<f32>(0.5);
+    let span = ray_box(origin, dir, lo, hi);
+    let start = span.x;
+    let end = span.y;
+    if (end <= start) {
+        return dst;
+    }
+
+    let steps = max(u32(volume.voxel.w), 1u);
+    let dt = (end - start) / f32(steps);
+    let density_scale = max(volume.grid.w, 0.0);
+    let mode = u32(volume.shading.x + 0.5);
+    var alpha = 0.0;
+    var colour = vec3<f32>(0.0);
+    var t = start;
+    for (var i = 0u; i < steps; i = i + 1u) {
+        let point = origin + dir * (t + 0.5 * dt);
+        let pair = sample_volume(point);
+        let scaled = max(max(pair.x, 0.0) - volume.shading.z, 0.0) * density_scale;
+        let density = pow(scaled, max(volume.shading.w, 0.01));
+        if (density > 1e-5) {
+            let a = 1.0 - exp(-density * dt);
+            let heat = select(0.0, clamp(max(pair.y, 0.0) * volume.shading.y, 0.0, 1.0), volume.smoke.w > 0.5);
+            var shade = mix(volume.smoke.xyz, volume.fire.xyz, heat);
+            if (mode == 1u && pair.z >= 1000.0) {
+                shade = blackbody_rgb(pair.z) * volume.shading.y;
+            } else if (mode == 2u) {
+                let intensity = select(1.0, heat, volume.smoke.w > 0.5);
+                shade = nearest_rgb(point) * intensity;
+            }
+            let contribution = (1.0 - alpha) * a;
+            colour = colour + shade * contribution;
+            alpha = alpha + contribution;
+            if (alpha > 0.995) {
+                break;
+            }
+        }
+        t = t + dt;
+    }
+    let keep = 1.0 - clamp(alpha, 0.0, 1.0);
+    return vec4<f32>(colour + dst.rgb * keep, clamp(alpha, 0.0, 1.0) + dst.a * keep);
+}
+"#;
 const SHADER: &str = r#"
 const MAX_LIGHTS: u32 = 16u;
 const PI: f32 = 3.14159265359;
 
 struct Light {
+    // For HDRI, w carries ambient-occlusion strength.
     center: vec4<f32>,
     color_intensity: vec4<f32>,
+    // For HDRI, y carries AO samples and w carries panorama rotation.
     right_width: vec4<f32>,
     up_height: vec4<f32>,
+    // x = kind, y = range, z = quality, w = HDRI specular strength.
     kind_range: vec4<f32>,
-    // x = cast flag, y = softness degrees, z = bias, w = node id.
+    // x = cast/AO flag, y = softness degrees or AO radius, z = bias,
+    // w = node id.
     shadow: vec4<f32>,
 };
 
@@ -1160,6 +1864,9 @@ struct Occluder {
 @group(0) @binding(2) var albedo_sampler: sampler;
 @group(0) @binding(3) var<storage, read> occluders: array<Occluder>;
 @group(0) @binding(4) var plate_texture: texture_2d<f32>;
+@group(0) @binding(5) var environment_texture: texture_2d<f32>;
+@group(0) @binding(6) var radiance_texture: texture_2d<f32>;
+@group(0) @binding(7) var environment_sampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -1290,9 +1997,13 @@ fn shadow_visibility(light: Light, direction: vec3<f32>, distance: f32,
         return 1.0;
     }
     let taps = select(1u, 4u, light.shadow.y > 0.0);
+    // A value of 2 packs the self-shadow toggle; HDRI AO always uses 1.
+    let self_shadow = light.shadow.x > 1.5;
+    let bias = light.shadow.z * select(1.0, 3.0, self_shadow);
+    let jitter_bias = bias * select(1.0, 0.25, self_shadow);
     // Direct lights sit at infinity: the CPU uses 1e6 as its finite ray cap.
     let max_distance = select(
-        max(distance - light.shadow.z * 2.0, 1.0e-4),
+        max(distance - bias * 2.0, 1.0e-4),
         1.0e6,
         distance >= 1.0e6
     );
@@ -1300,11 +2011,11 @@ fn shadow_visibility(light: Light, direction: vec3<f32>, distance: f32,
     var visible = 0.0;
     for (var tap = 0u; tap < taps; tap = tap + 1u) {
         let jittered = jitter_direction(direction, light.shadow.y, px, py, light_id, tap);
-        let origin = world + normal * light.shadow.z + jittered * light.shadow.z;
+        let origin = world + normal * bias + jittered * jitter_bias;
         var blocked = false;
         for (var i = 0u; i < count; i = i + 1u) {
             let o = occluders[i];
-            if (u32(o.a.w + 0.5) == receiver) {
+            if (u32(o.a.w + 0.5) == receiver && !self_shadow) {
                 continue;
             }
             var tri: array<vec4<f32>, 3> = array<vec4<f32>, 3>(o.a, o.b, o.c);
@@ -1328,6 +2039,123 @@ fn spot_cone(cos_theta: f32, cos_outer: f32, cos_inner: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+// The baked texture stores E/pi without rotation, using the same equirectangular
+// convention as HdriMap::direction_to_uv. Rotation is a per-light parameter,
+// so one baked map can serve several differently oriented HDRI lights.
+fn environment_uv(direction: vec3<f32>, rotation_degrees: f32) -> vec2<f32> {
+    let d = normalize(direction);
+    let u = fract(atan2(d.z, d.x) / (2.0 * PI) + 0.5 + rotation_degrees / 360.0);
+    let v = acos(clamp(d.y, -1.0, 1.0)) / PI;
+    return vec2<f32>(u, clamp(v, 0.0, 1.0));
+}
+
+fn environment_irradiance(n: vec3<f32>, rotation_degrees: f32) -> vec3<f32> {
+    return textureSampleLevel(
+        environment_texture,
+        environment_sampler,
+        environment_uv(n, rotation_degrees),
+        0.0
+    ).rgb;
+}
+
+// Reflections sample the radiance pyramid with an explicit LOD. The fetch is
+// written out rather than left to `textureSampleLevel` so the shader follows
+// exactly the same wrap/clamp and mip-lerp rules as HdriMap::sample_radiance.
+fn radiance_texel(level: u32, xi: i32, yi: i32) -> vec3<f32> {
+    let dims = vec2<i32>(textureDimensions(radiance_texture, level));
+    let x = ((xi % dims.x) + dims.x) % dims.x;
+    let y = clamp(yi, 0, dims.y - 1);
+    return textureLoad(radiance_texture, vec2<i32>(x, y), i32(level)).rgb;
+}
+
+fn radiance_sample_level(level: u32, uv: vec2<f32>) -> vec3<f32> {
+    let dims = vec2<i32>(textureDimensions(radiance_texture, level));
+    let x = uv.x * f32(dims.x) - 0.5;
+    let y = uv.y * f32(dims.y - 1);
+    let x0 = i32(floor(x));
+    let y0 = i32(floor(y));
+    let fx = x - f32(x0);
+    let fy = y - f32(y0);
+    let p00 = radiance_texel(level, x0, y0);
+    let p10 = radiance_texel(level, x0 + 1, y0);
+    let p01 = radiance_texel(level, x0, y0 + 1);
+    let p11 = radiance_texel(level, x0 + 1, y0 + 1);
+    let top = p00 + (p10 - p00) * fx;
+    let bottom = p01 + (p11 - p01) * fx;
+    return max(top + (bottom - top) * fy, vec3<f32>(0.0));
+}
+
+fn environment_radiance(
+    direction: vec3<f32>,
+    rotation_degrees: f32,
+    roughness: f32
+) -> vec3<f32> {
+    let levels = u32(textureNumLevels(radiance_texture));
+    let uv = environment_uv(direction, rotation_degrees);
+    // Match HdriMap::sample_radiance's split-sum mip floor.
+    let filtered = clamp(0.30 + 0.70 * roughness, 0.0, 1.0);
+    let lod = filtered * f32(levels - 1u);
+    let lower = u32(floor(lod));
+    let upper = min(lower + 1u, levels - 1u);
+    let a = radiance_sample_level(lower, uv);
+    if (lower == upper) {
+        return a;
+    }
+    let t = lod - f32(lower);
+    let b = radiance_sample_level(upper, uv);
+    return mix(a, b, t);
+}
+
+// Cosine-weighted hemisphere occlusion, mirroring raster::hdri_ambient_occlusion.
+// It uses the same hash so neighbouring pixels see the same occluder pattern
+// on either backend.
+fn hdri_ambient_occlusion(light: Light, world: vec3<f32>, normal: vec3<f32>,
+                          receiver: u32, px: u32, py: u32) -> f32 {
+    let strength = clamp(light.center.w, 0.0, 1.0);
+    let count = u32(globals.counts.y);
+    if (strength <= 0.0 || count == 0u) {
+        return 1.0;
+    }
+    let samples = clamp(u32(light.right_width.y + 0.5), 1u, 16u);
+    let radius = max(light.shadow.y, 0.01);
+    let bias = max(light.shadow.z, 0.0);
+    let light_id = u32(light.shadow.w + 0.5);
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0),
+                    abs(normal.y) > 0.999);
+    let tangent = normalize(cross(up, normal));
+    let bitangent = normalize(cross(normal, tangent));
+    let origin = world + normal * bias;
+    var visible = 0.0;
+    for (var s = 0u; s < samples; s = s + 1u) {
+        let seed = px * 73856093u + py * 19349663u
+                 + light_id * 83492791u + s * 2654435761u;
+        let r1 = hash_unit(seed);
+        let r2 = hash_unit(seed ^ 0x9e3779b9u);
+        let phi = 2.0 * PI * r1;
+        let r = sqrt(r2);
+        let local = vec3<f32>(r * cos(phi), sqrt(max(1.0 - r2, 0.0)), r * sin(phi));
+        let direction = tangent * local.x + normal * local.y + bitangent * local.z;
+        let ray_origin = origin + direction * bias;
+        var blocked = false;
+        for (var i = 0u; i < count; i = i + 1u) {
+            let o = occluders[i];
+            if (u32(o.a.w + 0.5) == receiver) {
+                continue;
+            }
+            var tri: array<vec4<f32>, 3> = array<vec4<f32>, 3>(o.a, o.b, o.c);
+            if (ray_hits_triangle(ray_origin, direction, radius, &tri)) {
+                blocked = true;
+                break;
+            }
+        }
+        if (!blocked) {
+            visible = visible + 1.0;
+        }
+    }
+    let visibility = visible / f32(samples);
+    return 1.0 - (1.0 - visibility) * strength;
+}
+
 fn shade_mesh(albedo: vec4<f32>, material: vec4<f32>, emission: vec4<f32>,
               world: vec3<f32>, normal_in: vec3<f32>, mask: u32,
               receiver: u32, px: u32, py: u32) -> vec4<f32> {
@@ -1344,6 +2172,24 @@ fn shade_mesh(albedo: vec4<f32>, material: vec4<f32>, emission: vec4<f32>,
         let kind = u32(light.kind_range.x + 0.5);
         let range = max(light.kind_range.y, 0.0001);
         let intensity = light.color_intensity.w;
+        if (kind == 5u) {
+            let metallic = clamp(material.x, 0.0, 1.0);
+            let roughness = clamp(material.y, 0.045, 1.0);
+            let env = environment_irradiance(n, light.right_width.w);
+            let diffuse = albedo.rgb * (1.0 - metallic) * env;
+
+            let reflected = reflect(-v, n);
+            let radiance = environment_radiance(reflected, light.right_width.w, roughness);
+            let f0 = vec3<f32>(0.04) * (1.0 - metallic) + albedo.rgb * metallic;
+            let fresnel = f0 + (vec3<f32>(1.0) - f0)
+                          * pow(1.0 - max(dot(n, v), 0.0001), 5.0);
+            let specular = radiance * fresnel * max(1.0 - 0.28 * roughness, 0.0)
+                         * max(light.kind_range.w, 0.0);
+
+            let ao = hdri_ambient_occlusion(light, world, n, receiver, px, py);
+            lit = lit + (diffuse + specular) * light.color_intensity.rgb * intensity * ao;
+            continue;
+        }
         var samples = 1u;
         if (kind == 3u) {
             samples = min(max(u32(light.kind_range.z + 0.5), 1u), 4u);
@@ -1470,17 +2316,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+// Some headless wgpu drivers crash when several devices are created at once.
+// Serialise every test that opens a device, including engine reference comps
+// that select the GPU backend through `ScanlineRender`.
+#[cfg(test)]
+pub(crate) static DEVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Some headless wgpu drivers crash when several devices are created at
-    // once. Serialise the tests that open a device; this is a test-harness
-    // guard only and does not affect the renderer used by the application.
-    static DEVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn locked_renderer() -> Option<(std::sync::MutexGuard<'static, ()>, GpuRenderer)> {
-        let guard = DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = super::DEVICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         GpuRenderer::new().ok().map(|gpu| (guard, gpu))
     }
 
@@ -1597,9 +2444,18 @@ mod tests {
             area_samples: 4,
             spot_angle: 35.0,
             spot_penumbra: 0.25,
+            hdri_path: String::new(),
+            hdri_rotation: 0.0,
+            hdri_samples: 32,
+            hdri_specular: 1.0,
+            hdri_ao_strength: 0.5,
+            hdri_ao_samples: 8,
+            hdri_ao_radius: 5.0,
+            hdri_map: None,
             cast_shadow,
             shadow_softness: 0.0,
             shadow_bias: 0.01,
+            self_shadow: true,
             link_mode: LightLinkMode::All,
             link_targets: Vec::new(),
         }
@@ -1642,6 +2498,209 @@ mod tests {
         assert!((floats[base + 11] - outer).abs() < 1e-5);
         assert!((floats[base + 15] - inner).abs() < 1e-5);
         assert!((floats[base + 16] - 4.0).abs() < 1e-5, "Spot is kind 4");
+    }
+
+    #[test]
+    fn hdri_light_packs_rotation_and_unscaled_intensity() {
+        let mut light = shadow_light(true);
+        light.kind = LightKind::Hdri;
+        light.intensity = 4.0;
+        light.hdri_rotation = 90.0;
+        light.hdri_samples = 24;
+        light.hdri_specular = 1.5;
+        light.hdri_ao_strength = 0.6;
+        light.hdri_ao_samples = 6;
+        light.hdri_ao_radius = 3.0;
+        let bytes = globals_bytes(
+            Mat4::IDENTITY,
+            Vec3::ZERO,
+            [0.0; 4],
+            Mat4::IDENTITY,
+            [0.0; 4],
+            &[light],
+            0,
+        );
+        let floats: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let base = 16 + 3 * 4 + 16 + 4;
+        assert!((floats[base + 16] - 5.0).abs() < 1e-5, "HDRI is kind 5");
+        assert!((floats[base + 7] - 4.0).abs() < 1e-5, "intensity is unscaled");
+        assert!((floats[base + 11] - 90.0).abs() < 1e-5, "rotation is packed in width");
+        assert!((floats[base + 18] - 24.0).abs() < 1e-5, "sample count is carried");
+        assert!((floats[base + 3] - 0.6).abs() < 1e-5, "AO strength rides in centre.w");
+        assert!((floats[base + 9] - 6.0).abs() < 1e-5, "AO samples ride in right.y");
+        assert!((floats[base + 19] - 1.5).abs() < 1e-5, "specular rides in kind_range.w");
+        assert!((floats[base + 20] - 1.0).abs() < 1e-5, "AO flag uses the shadow slot");
+        assert!((floats[base + 21] - 3.0).abs() < 1e-5, "AO radius uses the softness slot");
+    }
+
+    #[test]
+    fn shadow_slot_packs_the_self_shadow_flag() {
+        let read_slot = |light: &CompiledLight| -> f32 {
+            let bytes = globals_bytes(
+                Mat4::IDENTITY,
+                Vec3::ZERO,
+                [0.0; 4],
+                Mat4::IDENTITY,
+                [0.0; 4],
+                std::slice::from_ref(light),
+                0,
+            );
+            let floats: Vec<f32> = bytes
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+            let base = 16 + 3 * 4 + 16 + 4;
+            floats[base + 20]
+        };
+        let mut light = shadow_light(true);
+        assert!((read_slot(&light) - 2.0).abs() < 1e-5, "default is self-shadowing");
+        light.self_shadow = false;
+        assert!((read_slot(&light) - 1.0).abs() < 1e-5, "cast only packs as one");
+        light.cast_shadow = false;
+        assert!(read_slot(&light).abs() < 1e-5, "no shadow packs as zero");
+    }
+
+    #[test]
+    fn gpu_hdri_diffuse_matches_the_cpu_reference() {
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let camera = Camera::at(Vec3::new(0.0, 0.0, 5.0));
+        let settings = RasterSettings {
+            width: 64,
+            height: 64,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [0.5, 0.5, 0.5, 1.0];
+        }
+        let mut light = shadow_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 2.0;
+        light.hdri_samples = 16;
+        light.hdri_specular = 0.0;
+        light.hdri_ao_strength = 0.0;
+        light.hdri_map = Some(Arc::new(super::super::hdri::HdriMap::from_image(image)));
+
+        let cpu = super::super::raster::rasterise_scene(
+            &camera,
+            &[],
+            &[shadow_quad("Receiver", 10, 0.0, Vec3::Z)],
+            &[light.clone()],
+            &settings,
+        );
+        let acc = gpu
+            .render_scene(
+                &camera,
+                &[],
+                &[shadow_quad("Receiver", 10, 0.0, Vec3::Z)],
+                &[light],
+                &settings,
+            )
+            .expect("HDRI GPU render");
+        let a = cpu.px[32 * 64 + 32];
+        let b = acc.px[32 * 64 + 32];
+        for channel in 0..3 {
+            assert!(
+                (a[channel] - b[channel]).abs() < 0.02,
+                "CPU {a:?} vs GPU {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_hdri_specular_matches_the_cpu_reference() {
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let camera = Camera::at(Vec3::new(0.0, 0.0, 5.0));
+        let settings = RasterSettings {
+            width: 64,
+            height: 64,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [3.0, 3.0, 3.0, 1.0];
+        }
+        let mut light = shadow_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 1.0;
+        light.hdri_samples = 8;
+        light.hdri_specular = 1.0;
+        light.hdri_ao_strength = 0.0;
+        light.hdri_map = Some(Arc::new(super::super::hdri::HdriMap::from_image(image)));
+
+        let mut receiver = shadow_quad("Receiver", 10, 0.0, Vec3::Z);
+        receiver.material.metallic = 1.0;
+        receiver.material.roughness = 0.1;
+        let cpu = super::super::raster::rasterise_scene(
+            &camera, &[], &[receiver.clone()], &[light.clone()], &settings,
+        );
+        let acc = gpu
+            .render_scene(
+                &camera, &[], &[receiver], &[light], &settings,
+            )
+            .expect("HDRI GPU specular render");
+        let a = cpu.px[32 * 64 + 32];
+        let b = acc.px[32 * 64 + 32];
+        for channel in 0..3 {
+            assert!(
+                (a[channel] - b[channel]).abs() < 0.05,
+                "CPU {a:?} vs GPU {b:?}"
+            );
+        }
+        assert!(a[0] > 1.0, "a metal should reflect the bright environment: {a:?}");
+    }
+
+    #[test]
+    fn gpu_hdri_ao_matches_the_cpu_reference() {
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let camera = Camera::at(Vec3::new(0.0, 0.0, 5.0));
+        let settings = RasterSettings {
+            width: 64,
+            height: 64,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let mut image = Image::new(4, 2);
+        for pixel in &mut image.px {
+            *pixel = [1.0, 1.0, 1.0, 1.0];
+        }
+        let mut light = shadow_light(false);
+        light.kind = LightKind::Hdri;
+        light.intensity = 2.0;
+        light.hdri_samples = 8;
+        light.hdri_specular = 0.0;
+        light.hdri_ao_strength = 0.8;
+        light.hdri_ao_samples = 8;
+        light.hdri_ao_radius = 4.0;
+        light.shadow_bias = 0.01;
+        light.hdri_map = Some(Arc::new(super::super::hdri::HdriMap::from_image(image)));
+
+        let receiver = shadow_quad("Receiver", 10, 0.0, Vec3::Z);
+        // A vertical side wall blocks part of the hemisphere without covering
+        // the receiver's centre pixel from the camera.
+        let wall = shadow_quad("Blocker", 11, 0.5, Vec3::X);
+        let cpu = super::super::raster::rasterise_scene(
+            &camera, &[], &[receiver.clone(), wall.clone()], &[light.clone()], &settings,
+        );
+        let acc = gpu
+            .render_scene(
+                &camera, &[], &[receiver, wall], &[light], &settings,
+            )
+            .expect("HDRI GPU AO render");
+        let a = cpu.px[32 * 64 + 32];
+        let b = acc.px[32 * 64 + 32];
+        for channel in 0..3 {
+            assert!(
+                (a[channel] - b[channel]).abs() < 0.05,
+                "AO CPU {a:?} vs GPU {b:?}"
+            );
+        }
+        assert!(a[0] < 1.95, "the side wall should darken the environment: {a:?}");
     }
 
     #[test]
@@ -1698,6 +2757,44 @@ mod tests {
             b[0] < a[0] * 0.5,
             "the side wall should cast a shadow on the centre: {a:?} -> {b:?}"
         );
+    }
+
+    #[test]
+    fn gpu_self_shadow_darkens_a_surface_under_its_own_roof() {
+        use super::super::primitives::shelter;
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let mut camera = Camera::at(Vec3::new(0.0, 0.2, 3.0));
+        camera.rotate = Vec3::new(-2.0, 0.0, 0.0);
+        let settings = RasterSettings {
+            width: 96,
+            height: 96,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let mesh = MeshInstance {
+            world: Mat4::IDENTITY,
+            mesh: Arc::new(shelter()),
+            material: super::super::material::PbrMaterial::default(),
+            node: 10 as crate::model::NodeId,
+            name: "Shelter".into(),
+        };
+        let mut light = shadow_light(true);
+        light.world = Mat4::rotation_x(-90.0); // overhead, so the roof occludes the floor
+        light.self_shadow = false;
+        let plain = gpu
+            .render_scene(&camera, &[], &[mesh.clone()], &[light.clone()], &settings)
+            .expect("self-shadow off render");
+        light.self_shadow = true;
+        let shadowed = gpu
+            .render_scene(&camera, &[], &[mesh], &[light], &settings)
+            .expect("self-shadow on render");
+        let sum = |image: &crate::engine::Image| -> f32 {
+            image.px.iter().map(|p| p[0] * p[3]).sum()
+        };
+        let a = sum(&plain);
+        let b = sum(&shadowed);
+        assert!(a > 1.0, "the shelter should be lit with self-shadow off: {a}");
+        assert!(b < a * 0.75, "its roof should darken the floor: {a} -> {b}");
     }
 
     #[test]
@@ -1769,6 +2866,213 @@ mod tests {
         let centre = image.px[32 * 64 + 32];
         assert!(centre[0] > 0.5 && centre[1] > 0.5 && centre[2] > 0.5 && centre[3] > 0.5,
             "expected a white card at the centre, got {centre:?}");
+    }
+
+    #[test]
+    fn gpu_volume_raymarch_matches_the_cpu_reference() {
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/vdb/smallCampfire_0000.vdb");
+        let shading = VolumeShading {
+            steps: 32,
+            ..VolumeShading::default()
+        };
+        let buffer = super::super::volume_gpu::build_from_file(
+            &path, "density", Some("flames"), &shading,
+        )
+        .expect("NanoVDB buffer must build");
+        let mut camera = Camera::at(Vec3::new(0.0, 159.0, 200.0));
+        camera.focal = 42.0;
+        camera.aperture = 36.0;
+        let settings = RasterSettings {
+            width: 64,
+            height: 36,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let draw = GpuVolumeDraw {
+            buffer: &buffer,
+            shading: &shading,
+            has_emission: true,
+            parent: Mat4::IDENTITY,
+        };
+        let gpu_image = gpu
+            .render_projected_with_volumes(
+                &camera, &[], &[], &[], &[], &[draw], &settings,
+            )
+            .expect("GPU volume render must succeed on an initialised device");
+
+        let frame = super::super::volume::load_frame(&path, 0).expect("CPU volume frame loads");
+        let cpu_image = super::super::volume::raymarch(
+            &camera,
+            &frame,
+            "density",
+            Some("flames"),
+            &Mat4::IDENTITY,
+            64,
+            36,
+            &shading,
+        );
+
+        let cpu_lit = cpu_image.px.iter().filter(|p| p[3] > 0.01).count();
+        let gpu_lit = gpu_image.px.iter().filter(|p| p[3] > 0.01).count();
+        assert!(cpu_lit > 0, "the CC0 volume must cover some pixels");
+        assert!(
+            (gpu_lit as i64 - cpu_lit as i64).abs() <= (cpu_lit / 10).max(2) as i64,
+            "GPU coverage {gpu_lit} drifted from CPU coverage {cpu_lit}"
+        );
+
+        // Grazing rays can fall on either side of a sparse fire boundary, so
+        // compare the whole frame statistically rather than demanding a
+        // bit-exact match at those few pixels.
+        let mut total = 0.0f64;
+        let mut worst = 0.0f32;
+        for (actual, expected) in gpu_image.px.iter().zip(cpu_image.px.iter()) {
+            for channel in 0..4 {
+                let delta = (actual[channel] - expected[channel]).abs();
+                total += delta as f64;
+                worst = worst.max(delta);
+            }
+        }
+        let mean = total / (64.0 * 36.0 * 4.0);
+        assert!(mean < 0.005, "mean GPU/CPU volume delta is {mean}");
+        assert!(worst < 0.95, "a GPU volume pixel diverged by {worst}");
+    }
+
+    #[test]
+    fn gpu_shading_modes_match_the_cpu_reference() {
+        let Some((_guard, gpu)) = locked_renderer() else { return };
+        let make_grid = |name: &str, value: f32| {
+            let mut values = Vec::new();
+            for z in -8..=7 {
+                for y in -8..=7 {
+                    for x in -8..=7 {
+                        values.push(super::super::volume::VolumeVoxel {
+                            coord: [x, y, z],
+                            value,
+                            scale: 1.0,
+                        });
+                    }
+                }
+            }
+            super::super::volume::VolumeGrid {
+                name: name.to_string(),
+                grid_type: "Tree_float_5_4_3".into(),
+                bbox_min: [-8, -8, -8],
+                bbox_max: [7, 7, 7],
+                voxel_count: values.len() as i64,
+                half_float: false,
+                sampled: true,
+                transform: super::super::volume::VolumeTransform {
+                    translation: [0.0; 3],
+                    voxel_size: [1.0; 3],
+                },
+                values,
+            }
+        };
+        let frame = super::super::volume::VolumeFrame {
+            path: std::path::PathBuf::from("synthetic.vdb"),
+            frame: 0,
+            grids: vec![
+                make_grid("density", 0.5),
+                make_grid("flames", 0.5),
+                make_grid("temperature", 3000.0),
+                make_grid("red", 1.0),
+                make_grid("green", 0.0),
+                make_grid("blue", 0.0),
+            ],
+        };
+        let settings = RasterSettings {
+            width: 64,
+            height: 36,
+            background: [0.0; 4],
+            samples: 1,
+        };
+        let mut camera = Camera::at(Vec3::new(0.0, 0.0, 30.0));
+        camera.focal = 42.0;
+        camera.aperture = 36.0;
+
+        let check = |mode: VolumeShading, extra: f32| {
+            let mut samples = Vec::new();
+            for _ in 0..16usize * 16 * 16 {
+                samples.extend_from_slice(&[0.5, 0.5, extra, 0.0]);
+            }
+            let buffer = GpuVolumeBuffer {
+                path: std::path::PathBuf::from("synthetic.vdb"),
+                density_grid: "density".into(),
+                emission_grid: Some("flames".into()),
+                mode: mode.emission_mode,
+                min: [-8, -8, -8],
+                dims: [16, 16, 16],
+                stride: 1,
+                density_unit: super::super::volume::density_unit(0.5),
+                transform: super::super::volume::VolumeTransform {
+                    translation: [0.0; 3],
+                    voxel_size: [1.0; 3],
+                },
+                samples,
+                nano_bytes: 0,
+                active_voxels: 4096,
+            };
+            let draw = GpuVolumeDraw {
+                buffer: &buffer,
+                shading: &mode,
+                has_emission: true,
+                parent: Mat4::IDENTITY,
+            };
+            let gpu_image = gpu
+                .render_projected_with_volumes(
+                    &camera, &[], &[], &[], &[], &[draw], &settings,
+                )
+                .expect("synthetic GPU volume render must succeed");
+            let cpu_image = super::super::volume::raymarch(
+                &camera, &frame, "density", Some("flames"),
+                &Mat4::IDENTITY, 64, 36, &mode,
+            );
+            let mut total = 0.0f64;
+            for (a, b) in gpu_image.px.iter().zip(cpu_image.px.iter()) {
+                for channel in 0..4 {
+                    total += (a[channel] - b[channel]).abs() as f64;
+                }
+            }
+            let mean = total / (64.0 * 36.0 * 4.0);
+            assert!(mean < 0.03, "mode {:?} drifted from CPU by {mean}", mode.emission_mode);
+            (gpu_image, cpu_image)
+        };
+
+        let base = VolumeShading {
+            steps: 16,
+            density_scale: 20.0,
+            ..VolumeShading::default()
+        };
+        let blackbody = VolumeShading {
+            steps: 16,
+            density_scale: 20.0,
+            emission_mode: super::super::volume::EmissionMode::Blackbody,
+            ..VolumeShading::default()
+        };
+        let rgb = VolumeShading {
+            steps: 16,
+            density_scale: 20.0,
+            emission_mode: super::super::volume::EmissionMode::RgbGrids,
+            rgb_grids: ["red".into(), "green".into(), "blue".into()],
+            ..VolumeShading::default()
+        };
+        let ramped = VolumeShading {
+            steps: 16,
+            density_scale: 20.0,
+            density_threshold: 0.6,
+            ..VolumeShading::default()
+        };
+
+        check(base, 0.0);
+        check(blackbody, 3000.0);
+        check(rgb, super::super::volume_gpu::pack_rgb([1.0, 0.0, 0.0]));
+        let (gpu_ramped, _) = check(ramped, 0.0);
+        assert!(
+            gpu_ramped.px.iter().all(|p| p[3] < 1e-6),
+            "density threshold must remove the synthetic cube on the GPU"
+        );
     }
 
     #[test]

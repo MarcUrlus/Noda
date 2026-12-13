@@ -402,6 +402,24 @@ impl GraphViewState {
         self.last_pointer_world.unwrap_or_else(|| self.center_world())
     }
 
+    /// Convert a screen position from the last painted graph frame to world
+    /// coordinates. Used when files are dropped into the window: eframe gives
+    /// a pointer position but no graph-space information.
+    pub fn world_at_screen(&self, p: Pos2) -> [f32; 2] {
+        let world = tw(p, self.canvas, self.zoom, self.pan);
+        [world.x, world.y]
+    }
+
+    /// Pick the node painted under a screen position, honouring collapsed
+    /// Backdrops and the same draw order as mouse clicks.
+    pub fn node_at_screen(&self, graph: &Graph, p: Pos2) -> Option<NodeId> {
+        if !self.canvas.contains(p) {
+            return None;
+        }
+        let hidden = graph.hidden_ids();
+        hit_node(graph, &hidden, p, self.canvas, self.zoom, self.pan)
+    }
+
     /// Closing must also clear the filter: leaving it would reopen a tiny
     /// one-result menu the next time the user right-clicks.
     fn close_add_menu(&mut self) {
@@ -4095,5 +4113,21 @@ mod tests {
         assert_eq!(bounds.0[0], 0.0, "a hidden node must not stretch the finder");
         assert!(graph_content_bounds(&graph, &hidden).is_some());
         assert!(!hidden.contains(&frame));
+    }
+
+    #[test]
+    fn screen_drop_positions_map_to_world_and_pick_the_painted_node() {
+        let mut graph = Graph::new();
+        let id = graph.add_node(NodeKind::FileIn, [40.0, 20.0]);
+        let state = GraphViewState {
+            canvas: Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0)),
+            pan: Vec2::new(30.0, 10.0),
+            zoom: 2.0,
+            ..Default::default()
+        };
+        assert_eq!(state.world_at_screen(Pos2::new(110.0, 50.0)), [40.0, 20.0]);
+        assert_eq!(state.node_at_screen(&graph, Pos2::new(130.0, 60.0)), Some(id));
+        assert_eq!(state.node_at_screen(&graph, Pos2::new(390.0, 290.0)), None);
+        assert_eq!(state.node_at_screen(&graph, Pos2::new(-10.0, 0.0)), None);
     }
 }

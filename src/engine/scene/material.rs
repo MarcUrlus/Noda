@@ -124,6 +124,9 @@ pub struct PbrMaterial {
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    /// Artistic multiplier for the specular lobe. 1 is physically correct;
+    /// 0 removes reflections completely without changing diffuse lighting.
+    pub reflection: f32,
     /// Linear RGB emission, added after lighting.
     pub emissive: [f32; 3],
     pub double_sided: bool,
@@ -148,6 +151,7 @@ impl Default for PbrMaterial {
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: 0.0,
             roughness: 0.5,
+            reflection: 1.0,
             emissive: [0.0, 0.0, 0.0],
             double_sided: true,
             alpha_cutoff: None,
@@ -261,6 +265,54 @@ pub fn shade_at(
         l,
         light_colour,
     )
+}
+
+/// Diffuse response to preintegrated environment irradiance.
+///
+/// `irradiance` is the `E / pi` value returned by `HdriMap::diffuse`, so the
+/// Lambert term is simply `albedo * (1 - metallic) * irradiance`.
+pub fn environment_diffuse(
+    material: &PbrMaterial,
+    uv: [f32; 2],
+    albedo: [f32; 4],
+    irradiance: [f32; 3],
+) -> [f32; 3] {
+    let kd = 1.0 - material.metallic_at(uv).clamp(0.0, 1.0);
+    [
+        albedo[0] * kd * irradiance[0].max(0.0),
+        albedo[1] * kd * irradiance[1].max(0.0),
+        albedo[2] * kd * irradiance[2].max(0.0),
+    ]
+}
+
+/// Specular response to roughness-filtered environment radiance.
+///
+/// `radiance` comes from `HdriMap::sample_radiance` along the reflection
+/// vector, so roughness has already widened and blurred the lobe. This term
+/// applies the metallic/ggx Fresnel colour and a mild roughness energy loss,
+/// which is enough to give dielectrics a 4% white sheen and metals an albedo-
+/// tinted reflection without a second importance-sampled integration.
+pub fn environment_specular(
+    material: &PbrMaterial,
+    uv: [f32; 2],
+    albedo: [f32; 4],
+    n: Vec3,
+    v: Vec3,
+    radiance: [f32; 3],
+    strength: f32,
+) -> [f32; 3] {
+    let metallic = material.metallic_at(uv).clamp(0.0, 1.0);
+    let roughness = material.roughness_at(uv).clamp(0.045, 1.0);
+    let ndotv = n.dot(v).clamp(1.0e-4, 1.0);
+    let edge = (1.0 - ndotv).powi(5);
+    let gain = strength.max(0.0) * (1.0 - 0.28 * roughness);
+    let mut out = [0.0f32; 3];
+    for channel in 0..3 {
+        let f0 = 0.04 * (1.0 - metallic) + albedo[channel] * metallic;
+        let fresnel = f0 + (1.0 - f0) * edge;
+        out[channel] = radiance[channel].max(0.0) * fresnel * gain;
+    }
+    out
 }
 
 fn shade_with(
@@ -446,5 +498,57 @@ mod tests {
         assert_eq!(c[0], 0.0);
         assert_eq!(c[1], 0.0);
         assert_eq!(c[3], 1.0);
+    }
+
+    #[test]
+    fn environment_diffuse_follows_albedo_and_metallic() {
+        let dielectric = PbrMaterial::default();
+        let lit = environment_diffuse(
+            &dielectric,
+            [0.0, 0.0],
+            [0.5, 0.25, 1.0, 1.0],
+            [2.0, 4.0, 6.0],
+        );
+        assert!((lit[0] - 1.0).abs() < 1e-6);
+        assert!((lit[1] - 1.0).abs() < 1e-6);
+        assert!((lit[2] - 6.0).abs() < 1e-6);
+
+        let metal = PbrMaterial { metallic: 1.0, ..PbrMaterial::default() };
+        let dark = environment_diffuse(&metal, [0.0, 0.0], [1.0; 4], [2.0, 4.0, 6.0]);
+        assert_eq!(dark, [0.0, 0.0, 0.0], "metals have no diffuse response");
+    }
+
+    #[test]
+    fn environment_specular_uses_metallic_fresnel_and_roughness() {
+        let dielectric = PbrMaterial::default();
+        let metal = PbrMaterial {
+            metallic: 1.0,
+            roughness: 0.1,
+            base_color: [0.8, 0.4, 0.2, 1.0],
+            ..PbrMaterial::default()
+        };
+        let n = Vec3::Y;
+        let v = Vec3::Y;
+        let radiance = [2.0, 2.0, 2.0];
+        let d = environment_specular(
+            &dielectric, [0.0, 0.0], [1.0; 4], n, v, radiance, 1.0,
+        );
+        let m = environment_specular(
+            &metal, [0.0, 0.0], metal.base_color, n, v, radiance, 1.0,
+        );
+        assert!(d[0] < 0.1, "dielectrics keep the 4% dielectric F0: {d:?}");
+        assert!(m[0] > d[0] * 5.0 && m[0] > m[2] * 2.0, "metals tint the reflection: {m:?}");
+
+        let grazing = Vec3::new(0.0, 0.1, 0.995).normalized();
+        let edge = environment_specular(
+            &dielectric, [0.0, 0.0], [1.0; 4], n, grazing, radiance, 1.0,
+        );
+        assert!(edge[0] > d[0] * 2.0, "Fresnel rises at grazing angles: {edge:?}");
+
+        let rough = PbrMaterial { roughness: 1.0, ..PbrMaterial::default() };
+        let soft = environment_specular(
+            &rough, [0.0, 0.0], [1.0; 4], n, v, radiance, 1.0,
+        );
+        assert!(soft[0] < d[0], "roughness loses specular energy: {soft:?}");
     }
 }

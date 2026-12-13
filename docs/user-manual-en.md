@@ -12,6 +12,13 @@ the viewer or writes it to disk. A project is a JSON `.noda` file containing
 the graph, parameters, animation keys, expressions and colour settings.
 Older `.slt`, `.slate`, `.shk`, `.cfp` and `.json` projects can still be opened.
 
+Master intentionally leaves two workstreams out: **VDB Volume** and **3D
+Camera Tracker**. Their nodes still load from saved
+projects but are absent from the shelf and skipped by the renderer, with a
+message in the render log. Their code lives on dedicated branches and can be
+restored in a development build by flipping the matching constant in
+`src/model/node.rs`.
+
 The portable Windows build needs no installation and no administrator rights.
 `noda.exe --selftest` renders a reference image and is the quickest way to
 check an installation. The engine reads multichannel EXRs, DPX/TIFF sequences
@@ -150,6 +157,19 @@ Viewer, and both windows show the same rebuilt picture. Its position, size and
 maximized state are saved per workspace; close it with **Close**, the menu item
 or the native window close button.
 
+### File menu and recent projects
+
+**File** carries New, **Open…** (`Ctrl+O`), **Open Recent**, Import Media…,
+Project Settings…, Save (`Ctrl+S`), Save As…, Render Current Frame, Render Range
+and Quit. **Open Recent** keeps the ten most recent projects, newest first:
+opening or saving a project moves it to the top, and the same file reached
+through a different spelling is moved rather than duplicated. Each row shows the
+file name qualified by its folder, with the full path in the tooltip. A project
+that has been moved or deleted stays listed but greyed out until it is picked
+once — which drops it with a status-line note — or until **Clear Menu** empties
+the list. The list is stored in `preferences.json`, so it survives restarts and
+is shared by every project.
+
 ### Main shortcuts
 
 | Key | Action |
@@ -212,7 +232,9 @@ On `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model`
 and `3D Particles`, the Translate and Rotate drawers have no **Link X/Y**.
 The Scale drawer — Size for 3D Card — carries a **Lock Scale** checkbox instead,
 also available in the 3D viewport toolbar. Locking it makes the scale slider and
-gizmo inert, while typed values remain editable.
+gizmo inert, while typed values remain editable. **3D Model** also has **Unify
+XYZ** beside Lock Scale: checking it writes any Scale X/Y/Z edit, including the
+matching 3D gizmo drag, to all three axes. Other 3D nodes keep independent axes.
 
 The 3D view offers **Textured** and **Lit** toggles. Cards and models show
 their colour plate, while scene lights tint and attenuate surfaces; the
@@ -245,6 +267,7 @@ above.
 - **Role:** Read a still, movie or full EXR channel set from disk.
 - **Sockets:** `Mask`
 - **Settings:** `File`, `Premultiply`, `Input Space`, `Sequence › Image Sequence`, `Sequence › First File`, `Sequence › Last File`, `Sequence › Frame Step`, `Sequence › Timeline Start`.
+- **Drag & drop:** drag image or movie files in from Explorer/Finder. Drop on a `FileIn` under the pointer, or on the selected `FileIn`, to fill that node; drop elsewhere to create a new `FileIn` at that spot. Numbered siblings load immediately as a sequence with the project range, and movies adopt their format, FPS and range. Multiple unrelated files create one node each; frames from the same series collapse into one sequence. Non-media files are ignored.
 
 #### `FileOut`
 
@@ -286,7 +309,21 @@ above.
 
 - **Role:** Layered Natron-style rotoscoping shapes with feather and transform.
 - **Sockets:** `Source` · `Mask`
-- **Settings:** `Items › Shapes`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Tracker Node`.
+- **Settings:** `Items › Shapes`, `Items › Layers`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Tracker Node`.
+
+  Layer rows are flat containers; parenting is set on shape rows instead. Each
+  Bezier, Rectangle or Circle row has a right-hand **Parent** menu: choose
+  another shape from the same layer to indent the child and inherit the parent
+  shape chain's transform. Row order still controls blending, so a child does
+  not move in the stack. Brush, Clone and Reveal strokes cannot be parents.
+  Cycles, cross-layer links and invalid references are rejected, and renaming a
+  parent updates its children. A layer's **TF** still transforms every item in
+  that layer. Rectangle, Ellipse and closed Bezier items show a three-handle
+  centre gizmo: the blue circle rotates, the gold square scales uniformly and
+  the green diamond below the centre moves the whole shape by its Translate
+  knobs. Moving a parent with that handle carries its children. Rectangle and
+  Ellipse items use every transformed point, so they no longer deform under
+  rotation or non-uniform scale.
 
 #### `Text`
 
@@ -746,9 +783,10 @@ above.
 
 #### `Light3D`
 
-- **Role:** Point, direct, ambient, area or spot light in the 3D scene.
+- **Role:** Point, direct, ambient, area, spot or HDRI environment light in the 3D scene. Punctual lights cast projected and optional self shadows on every lit mesh.
 - **Sockets:** none
-- **Settings:** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `Shadow › Cast Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`.
+- **Settings:** `Light › Type`, `Light › Colour`, `Light › Intensity`, `Light › Lock Intensity`, `Light › Range`, `Area › Area Width`, `Area › Area Height`, `Area › Area Samples`, `Spot › Spot Angle`, `Spot › Spot Penumbra`, `HDRI › HDRI File`, `HDRI › HDRI Rotation`, `HDRI › HDRI Samples`, `HDRI › Specular`, `HDRI › AO Strength`, `HDRI › AO Samples`, `HDRI › AO Radius`, `Shadow › Cast Shadow`, `Shadow › Self Shadow`, `Shadow › Shadow Softness`, `Shadow › Shadow Bias`, `Light Linking › Light Linking`, `Light Linking › Linked Objects`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale`, `Scale › Lock Scale`.
+- **HDRI:** choose `Type = HDRI`, then use the **Load** button beside **HDRI File** — it opens a picker for float OpenEXR and Radiance `.hdr`/`.pic` maps, so the path no longer has to be typed. **Colour** tints it and **Intensity** scales it. **HDRI Rotation** shifts the panorama longitude; **HDRI Samples** (1-256) sets the diffuse hemisphere integration quality. **Specular** (0-4) controls roughness-filtered reflections from a radiance mip pyramid; metallic surfaces take their reflection colour from the base colour. **AO Strength**, **AO Samples** and **AO Radius** add deterministic hemisphere occlusion from scene geometry to both diffuse and specular environment light, using **Shadow Bias** as the ray offset. No HDRI background is drawn. For punctual lights, **Cast Shadow** enables projected shadows and **Self Shadow** lets each mesh block rays from its own surface; the **Shadow** drawer is open by default. `Comps/HDRI Reference.noda` is the HDRI reference and `Comps/3D Shadow.noda` the shadow reference.
 
 #### `Card3D`
 
@@ -770,15 +808,17 @@ above.
 
 #### `Model3D`
 
-- **Role:** Import a GLB, glTF, OBJ, FBX or Alembic model with a 3D Material override.
+- **Role:** Import a GLB, glTF, OBJ, FBX or Alembic model, or generate a Plane, Cube or Sphere, with a 3D Material override.
 - **Sockets:** `Material`
-- **Settings:** `Model › Model (glb/gltf/obj/fbx/abc)`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Model › Visible`.
+- **Settings:** `Model › Geometry`, `Model › Model (glb/gltf/obj/fbx/abc)`, `Model › Size`, `Model › Detail`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Scale › Unify XYZ`, `Model › Visible`.
+- **Primitives:** set `Geometry` to `Plane`, `Cube` or `Sphere` to build a UV-mapped mesh instead of reading a file. `Size` is the longest dimension and `Detail` controls plane subdivisions or sphere segments. Primitives accept a wired 3D Material image, displacement, projector plates and shadows just like imported meshes; `File` keeps the saved model path.
 
 #### `Material3D`
 
 - **Role:** Reusable PBR material for 3D objects. It applies to the mesh imported by `Model3D` and to the `Text3D` mesh through its **Material** socket; it does not apply to `Card3D` or `Particle3D`.
 - **Sockets:** `A` · `COLOR` · `METAL` · `ROUGH` · `DISP` (top to bottom; `DISP` is the bottom socket)
-- **Settings:** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **Settings:** `Material › Material Type`, `Surface › Base Colour`, `Surface › Metallic`, `Surface › Roughness`, `Surface › Reflection`, `Surface › Alpha Cutoff`, `Emission › Emissive`, `Displacement › Displacement Scale`, `Displacement › Displacement Midlevel`, `Displacement › Displacement Direction`, `Options › Double Sided`.
+- **Reflection:** defaults to `1`, the physically correct GGX lobe. Lower values scale the raytraced specular lobe; `0` removes the reflected image while keeping diffuse illumination and shadows. The unused specular probability returns to the diffuse branch, so the surface does not darken. This cheat affects Raytrace Render only.
 - **UV:** images are sampled with the mesh's interpolated UVs (`TEXCOORD_0` for glTF, `vt` for OBJ, `LayerElementUV` for FBX or `uv` for Alembic). `COLOR` supplies the albedo RGBA, `METAL` and `ROUGH` use its luma, `A` uses its luma as a per-texel alpha cutoff and `DISP` is sampled at each vertex UV to move the mesh before projection. Filtering is nearest-texel with repeat wrapping; a mesh without UVs reads `(0, 0)` and returns one constant texel.
 
 #### `Text3D`
@@ -790,15 +830,27 @@ above.
 
 #### `Particle3D`
 
-- **Role:** Deterministic particle emitter. New nodes use a Fyrox-style base emitter (cuboid, sphere, cylinder or flat Plane volume; ranges for life, size, growth, velocity, rotation and spin; system acceleration, colour-over-lifetime gradient, local/world coordinates and an optional Face Camera switch). With Face Camera off, sprites stay in the emitter's XY plane instead of turning towards the camera. Older projects keep the **Legacy** Effect-Craft-style emitter. A sphere icon marks the node, and an optional IMG plate supplies sprite colour and alpha.
+- **Role:** Noda's own deterministic 3D emitter. Earlier Fyrox/Legacy models were removed from Master; the shipped system shares one memory layout and one set of formulas between CPU and GPU. Emitted positions come from a **Point**, **Sphere** or **Box** volume, are driven by gravity, drag and deterministic curl-noise turbulence, and are shaded with lifetime size/opacity/colour curves. A sphere icon marks the node, and an optional IMG plate supplies sprite colour and alpha. State at any frame is reproduced from a 30-frame snapshot cache, so scrubbing order never changes the result. Sprites face the camera and start upright by default: **Random Rotation** is off, so a sprite sheet reads vertically and **Spin** is ignored. Enable **Random Rotation** to give each particle a random starting angle animated by **Spin**. Sprites are sorted back-to-front; **Blend** is `Add` by default so emissive particles cannot darken brighter sprites under their translucent edges, with `Over` available for smoke and flags. Particle cards never write depth.
 - **Sockets:** `IMG` (optional sprite)
-- **Settings:** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale`, `Emitter › Model`, `Fyrox Emitter › Emitter Shape`, `Offset X/Y/Z`, `Radius`, `Box Width`, `Box/Cyl Height`, `Box Depth`, `Spawn Rate`, `Max Particles`, `Life Min/Max`, `Size Min/Max`, `Grow Min/Max`, `Velocity X/Y/Z Min/Max`, `Spin Min/Max`, `Rotation Min/Max`, `Resurrect`, `Fyrox Physics › Acceleration X/Y/Z`, `Coordinate System`, `Fyrox Particle › Face Camera`, `Visible Distance`, `Fade Margin`, `Legacy Emitter/Legacy Physics` (original Birth Rate, Longevity, Radius X/Y/Z, Velocity, Gravity, Resistance, Axis and Spread controls), `Particle Sprite › Shape`, `Particle › Start Colour`, `End Colour`, `Random Seed` and `Legacy Particle › Size`, `Max Particles`.
+- **Settings:** `Translate › Translate X/Y/Z`, `Scale › Scale`, `Scale › Lock Scale`; `Emitter › Initial State`, `Emitter › Face Camera`, `Emitter › Random Rotation`, `Emitter › Blend` (`Add`/`Over`), `Emitter Shape`, `Random Seed`, `Max Particles`, `Birth Rate / s`, `Sphere Radius`, `Box Width`, `Box Height`, `Box Depth`; `Physics › Velocity X/Y/Z`, `Velocity Variance`, `Gravity X/Y/Z`, `Drag`, `Turbulence`, `Noise Scale`, `Noise Speed`; `Lifetime › Life Min/Max`, `Size Start/End`, `Opacity Start/End`, `Curve Exponent`, `Spin`; `Motion › Motion Blur`; `Colour › Start Colour`, `End Colour`.
+
+#### `VdbIn`
+
+- **Role:** Import a sparse OpenVDB frame or numbered `.vdb` sequence as a scene volume. Scalar grids such as Embergen's `density` and `flames` are decoded and raymarched; vector grids such as velocity keep their metadata but are not sampled.
+- **Sockets:** none
+- **Settings:** `File › File`, `Sequence › VDB Sequence`, `First File`, `Last File`, `Frame Step`, `Timeline Start`, `Volume › Grids`, `Coordinate System`, `Shading › Density Grid`, `Emission Grid`, `Emission Mode` (`Heat`, `Blackbody`, `RGB Grids`), `Emission Gain`, `Smoke Colour`, `Fire Colour`, `Temperature Grid`, `Kelvin Scale`, `Red/Green/Blue Grid`, `Density Threshold`, `Density Gamma`, `Density Scale`, `Ray Steps`, `Memory › Cached Frames`, plus `Translate` and `Scale`. Blackbody reads a temperature grid in kelvin, and **Emission Gain** scales its emissive intensity; RGB Grids takes colour from three scalar grids and uses the gained emission as intensity. Smoke Colour and Fire Colour set the Heat tint and the fallback where a grid is missing. Only visited frames are decoded and cached. The **File** browse button now filters for `.vdb` files and detects the numbered series next to the chosen frame, including unpadded Embergen names such as `explosion_12.vdb`; the nearby **Seq** button rescans a typed path. **Coordinate System** `Z-up (Blender)` rotates the grid -90° about X into Noda's Y-up scene, which keeps EmberGen and Blender exports upright; `Y-up (Maya)` leaves the transform unchanged. **Scale** pivots around the grid's own bounds centre, so a large import shrinks in place instead of sliding out of frame. Because a VDB carries its own units, an imported explosion is usually far larger than the scene; **Fit to Volume** reads the density bounds of the frame on screen and sets **Scale** and **Translate** so the volume sits on the origin with its longest side 2 units long, skipping empty frames such as a burst's frame 0. Aim the scene camera at the origin afterwards to see it. Each frame's density peak is normalised to a fixed reference before **Density Scale**, so different exports do not saturate or disappear; **Density Threshold** is applied in those normalised units on both CPU and GPU. Add the node under a `3D Scene` and connect that hub to `Scanline Render`; `Comps/VDB Reference.noda` is a working example using the bundled CC0 campfire frame, and `Comps/VDB Test1 Fixed.noda` shows the corrected `Gasoline_Explosion_01` framing.
 
 #### `ScanlineRender`
 
 - **Role:** Rasterise the 3D scene through a camera.
 - **Sockets:** `Scene`
 - **Settings:** `Sampling › Anti-aliasing`, `Options › Backend`, `Options › Background`.
+
+#### `RaytraceRender`
+
+- **Role:** Progressive WGSL path tracer for the same 3D subgraph. Only compiled `Model3D` meshes take part: cards, particles and volumes stay on the scanline path. The camera is taken from the Scene hub's CAM socket. A bounded BVH is built per mesh and over the instances, so dense imported models render without exhausting the stack. Specular reflections use GGX visible-normal sampling with Schlick Fresnel: roughness 1 produces a broad sheen, not a readable mirror copy of the scene. For an artistic cheat, set the material's **Reflection** to 0 to remove the reflection entirely while diffuse lighting and shadows remain.
+- **Sockets:** `Scene`
+- **Settings:** `Sampling › Samples`, `Sampling › Sampler` (`PCG`, `Halton`, `Sobol`), `Sampling › Tile Size`, `Output › Output` (`Beauty`, `Albedo`, `Normal`, `Depth`, `Position`, `ObjectID`).
 
 ### 5.8 Other
 

@@ -115,6 +115,10 @@ pub enum Action {
     Redo,
     NewProject,
     OpenProject,
+    /// Reopen a project straight from the File › Open Recent submenu.
+    OpenRecentProject(std::path::PathBuf),
+    /// Empty the Open Recent submenu and persist the change.
+    ClearRecentProjects,
     ImportMedia,
     /// Offer to treat a selected still as the first frame of an image sequence.
     /// The flag is true when the user pressed the inspector's manual Seq button.

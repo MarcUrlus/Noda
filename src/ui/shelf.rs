@@ -583,6 +583,7 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Projector3D => Some(include_bytes!("../../assets/3D Projector.png")),
         NodeKind::Scene3D => Some(include_bytes!("../../assets/Scene3D.png")),
         NodeKind::ScanlineRender => Some(include_bytes!("../../assets/ScanlineRender.png")),
+        NodeKind::RaytraceRender => Some(include_bytes!("../../assets/RaytraceRender.png")),
         NodeKind::Model3D => Some(include_bytes!("../../assets/Modele3D.png")),
         NodeKind::Material3D => Some(include_bytes!("../../assets/Material3D.png")),
         NodeKind::Card3D => Some(include_bytes!("../../assets/Card3D.png")),
@@ -660,6 +661,7 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Transform3D => Some(include_bytes!("../../assets/Transform3D.png")),
         NodeKind::Under => Some(include_bytes!("../../assets/Under.png")),
         NodeKind::Unpremult => Some(include_bytes!("../../assets/Unpremult.png")),
+        NodeKind::VdbIn => Some(include_bytes!("../../assets/VDB.png")),
         NodeKind::Viewer => Some(include_bytes!("../../assets/Viewer.png")),
         NodeKind::ZCompose => Some(include_bytes!("../../assets/ZCompose.png")),
         _ => None,
@@ -750,10 +752,10 @@ mod tests {
             Light3D, Lightwrap, LumaKey, Merge, Mix, Noise, Normalize, NormalMap, Particle3D,
             PlanarTracker, Precomp, Premult, Ramp,
             Relight2D, Reformat, Retime, Roto, Saturation, Sharpen, Soften, Speck, SpeckColor,
-            Switch, Text, Text3D, Tracking2D, Transform, Transform3D, Under, Unpremult, Viewer,
-            ZCompose,
+            Switch, Text, Text3D, Tracking2D, Transform, Transform3D, Under, Unpremult, VdbIn,
+            Viewer, ZCompose,
         ];
-        assert_eq!(mapped.len(), 86, "every supplied PNG should be mapped");
+        assert_eq!(mapped.len(), 87, "every supplied PNG should be mapped");
         for kind in mapped {
             let bytes = icon_bytes(kind).unwrap_or_else(|| panic!("{} icon not mapped", kind.class_name()));
             let decoded = image::load_from_memory(bytes)

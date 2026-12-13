@@ -12,6 +12,17 @@ parameter inspector, a timebar and a small command console.
 
 Current release line: **Noda 0.22** (portable Windows build).
 
+**Master scope.** This build carries the finished workstreams — 2D compositing,
+3D cameras and projectors, lights with projected and self shadows, HDRI
+image-based lighting, 3D Model primitives, extruded 3D Text, materials,
+Open Recent, the supplied tool artwork and a clean-room deterministic particle
+system. Two workstreams are still in progress and are gated off in Master:
+**VDB Volume** and **3D Camera Tracker**. Their code and dedicated branches are preserved, and
+saved projects containing them still load, but Master does not offer them in
+the shelf or simulate/draw them; the render log names any gated node it skips.
+A development build can restore one by flipping its constant in
+`src/model/node.rs` (`VDB_ENABLED`, `CAMERA_TRACKER_3D_ENABLED`).
+
 User manuals are available in French
 ([`docs/manuel-utilisateur-fr.md`](docs/manuel-utilisateur-fr.md)) and English
 ([`docs/user-manual-en.md`](docs/user-manual-en.md)). Both are included in the
@@ -35,17 +46,16 @@ cargo run
 ```
 
 The compiled executable is `noda` (`noda.exe` on Windows), written under
-`target/debug` or `target/release`. For transition compatibility the release
-folder also carries `slate.exe`, `shark.exe` and `slate_shake.exe` aliases with
-the same binary. Python scripting uses PyO3 with the Python 3.12+ stable ABI. Building needs a
+`target/debug` or `target/release`. The portable distribution ships Noda only.
+Python scripting uses PyO3 with the Python 3.12+ stable ABI. Building needs a
 Python 3.12+ interpreter discoverable by PyO3 (set `PYO3_PYTHON` if `python`
 points elsewhere); running needs a Python 3.12+ shared library on the system
 path.
 
 ### Windows portable distribution
 
-`dist/Noda-Portable/` (and the matching `dist/Noda-Portable-2026-12-02.zip`)
-is a no-install build for locked-down Windows machines. It carries the official
+The generated `dist/Noda-Portable-*` folder and ZIP are no-install builds for
+locked-down Windows machines. They carry the official
 CPython 3.13.14 Windows embeddable runtime, the required Visual C++ DLLs, the
 sample comps and the optional DepthMap installer beside `noda.exe`. Launch it
 with `Noda.cmd`; no administrator rights, Python installation or PATH edit is
@@ -83,8 +93,9 @@ every branch of the shelf grows together. The choice is
 saved in `%APPDATA%\Noda\preferences.json`, so sizes can be compared without a
 new build. These tiles are project artwork and introduce no new third-party
 licence. The 3D Camera Tracker tool uses its own `CameraTracker3D.png` tile
-instead of reusing the plain 3D Camera artwork, and the 3D Light tile uses the
-latest supplied `Light3D.png`.
+instead of reusing the plain 3D Camera artwork, the 3D Light tile uses the
+latest supplied `Light3D.png`, and the VDB Volume tile uses the supplied
+`VDB.png` on the same 512×295 canvas as every other tool badge.
 
 The Parameters header is responsive: below 620 px the node name/class and the
 `Presets` / `Reset` / `Clear Keys` / `Key All` / `AutoKey` / `Viewer` action row
@@ -207,7 +218,7 @@ ship with Noda.
 | Menus (top, full width) | File / Edit / Tools / Viewers / Render / Workspace / Help. |
 | Node View (left column) | Noodles, thumbnails for sources, drag nodes, drag on empty space to marquee-select several nodes (`Shift` adds; a click or an empty marquee clears the selection), `F` frames the selection (or all nodes), drag an output port toward a node to connect — the noodle magnetically snaps to the nearest compatible input within 28 px and turns green, `Ctrl`+click a noodle to insert a Null, drag an existing node onto a noodle to insert it between the two linked nodes, `Alt`+click an input port or a noodle to unlink, right-click a node for its menu, right-click empty canvas for the **Add Tool** menu — a narrow single scrollable column with a search field that always reopens at its full size, dim category headers and every tool listed beneath its panel, each row spanning the full popup width so the scroll bar stays at the right edge (captions capped at 17 letters, then `...`), placing the chosen tool where you pointed, wheel to zoom, middle-drag (or Space+drag) to pan. The two small icons beside **Graph** switch noodles between curved and straight; hit-testing follows the chosen shape. Click the **▸** button on a node's title bar to send it to the active Viewer; double-click the node body does the same, while double-clicking the node title opens an in-place name editor (Enter or focus loss commits, Escape cancels, duplicates gain a numeric suffix, and expression references are rewritten). Keys `1`-`9` show that numbered Viewer node, creating it from the current selection when the slot is empty. `Fit` frames the whole tree. Ports are colour-coded and rearranged for vertical flow: Foreground/A/Source on the left, Background/B on top, Mask/Matte on the right, Output at the bottom. |
 | Viewers (top right) | The Viewer shows the camera image; right-click inside the 3D view to choose **1 view**, **2 views** or **4 views**, with the four panes arranged like the Maya reference (`top -Y`, `persp`, `front -Z`, `side -X`). Selecting a `3D Scene` node opens the 3D view and uses that hub as the scene root; activating the 3D tab when the project has no hub creates one automatically with a `3D Camera` already attached to its CAM socket, and repeated activation reuses the existing pair. In Viewer mode a pane renders the viewed node. `A` shows alpha, `LUT` toggles the display transform, `Fit` / `1:1`, exposure (stops), gamma and the **View:** menu that picks the OpenColorIO display and view transform. Click the `Exp` or `Y` label to reset exposure to 0 EV or gamma to 1.0. While colour management is on, the `LUT` and gamma controls are disabled because the view transform owns the encoding. The Viewers menu selects the interaction proxy and the **GPU Preview (shader chain)** switch; the status bar appends `GPU` while a GPU frame is on screen. Wheel zooms, drag pans, and inspector parameter edits keep the current zoom/pan instead of refitting the image. The logical full frame format (for example `1920 × 1080`) is captioned just above the image's upper-right corner, outside the frame, even while a proxy is displayed. The status bar probes the pixel under the cursor and shows render progress. With a `Roto` node selected, the viewer shows shape controls and an editable mask overlay; with a `Ramp` selected it shows draggable start/end handles; with a tracker selected it shows a track-specific toolbar (add/remove, pixel pattern/search width × height, track backward/forward, clear, AutoKey) and numbered track points or planar corners that can be dragged in the image. |
-| Tools (bottom middle) | Nine categories (Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX) with the native operator set, now including 3D Material, plus installed OFX effects. Click a tile to add a node at the centre of the node view, or right-click empty canvas there to open the same set as one narrow, searchable, category-grouped column with full-width rows and captions capped at 17 letters and drop a tool where you point. All 85 mapped tool PNGs in `assets/` are wired to their native tools; the remaining Natron-style tools and OFX entries use the two-letter fallback until artwork is added. The OFX category has a name/identifier filter and collapsible Vendor / Type / Flat folders. |
+| Tools (bottom middle) | Nine categories (Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX) with the native operator set, now including 3D Material, plus installed OFX effects. Click a tile to add a node at the centre of the node view, or right-click empty canvas there to open the same set as one narrow, searchable, category-grouped column with full-width rows and captions capped at 17 letters and drop a tool where you point. All 87 mapped tool PNGs in `assets/` are wired to their native tools, including the supplied `VDB.png` tile on the VDB Volume node; the remaining Natron-style tools and OFX entries use the two-letter fallback until artwork is added. The OFX category has a name/identifier filter and collapsible Vendor / Type / Flat folders. |
 | Parameters (bottom right) | Inspector generated from the selected node's typed parameters: **Controls** come first, followed by node-specific sections, then **Mask**, with **Inputs** last. Thin, long sliders sit beside each numeric field with a five-stop graduation strip underneath, alongside four-decimal drag values, colour pickers and combo boxes. Every image node also has a **Strength** control; shader-backed color/layer nodes add **Accelerate Preview** under **Performance**. Tracker nodes add Track Backward / Forward / Both buttons. The `Script`, `Project` and `Info` tabs live here too. |
 | Timeline + status bar (bottom, full width) | From the window edge upward: a slim empty margin, the status line ("Noda — a nodal float compositor in Rust…", pixel probe and render info), then the playback transport, current frame, frame ruler and render progress. The `F` / `TC` toggle swaps the current-frame field and ruler between absolute frames and SMPTE timecode; in `TC` mode the field is editable (`00:01:02:12`). The timeline shows a read-only summary of resolution/FPS/range; press `B` with no node selected to edit them in Project Settings. A green start marker and a red end marker on the ruler can be dragged to set an in/out sub-range inside the project range: playback loops in that range, `|<` and `>|` jump to its ends, `F` while over the timeline zooms the ruler to it, and **Reset** restores the full range. Thin orange vertical bars on the ruler summarise every key frame of the selected node(s); keys shared by several parameters collapse into one bar, distinct from the Dope Sheet's key tiles. |
 | Node View tabs | **Graph**, **Dope Sheet** and **Curve Editor** share the node panel; animation editors are no longer always visible. Both animation editors have a scrollable **NODES** column on the left listing every node, including FileIn/FileOut — click one to select it and show its channels; animated nodes carry a blue dot. The Dope Sheet adds a draggable blue in/out bar per node; the Curve Editor uses a Fusion-style channel tree and gridded plot. Filter channels by X/Y/Z or R/G/B/A, double-click a track or press `K` to add keys, drag keys, right-click for interpolation, drag Bezier handles, and use the **Time scale** tool to retime keys around the current frame. `A` toggles between Graph and the last animation editor. |
@@ -282,6 +293,16 @@ the main Viewer, and both windows show the same rebuilt picture. Its position,
 size and maximized state are saved per workspace; close it with its **Close**
 button, the menu item or the native window close button.
 
+The **File** menu keeps the ten most recent projects under **Open Recent**.
+Opening or saving a project moves it to the top of the list; the same file
+reached through a different spelling is recognised and moved rather than
+duplicated. Each row shows the file name qualified by its folder, so two
+`project.noda` files in different comps stay distinguishable, and the full path
+is in the tooltip. A project that has been moved or deleted stays in the list
+but is greyed out until **Clear Menu** removes it, or until it is picked once
+and dropped with a status-line note. The list lives in the shared preference
+file, so it survives restarts and is not per-project.
+
 Keyboard: `Delete`/`Backspace` removes the selected node, `Ctrl+C` / `Ctrl+V`
 copies / pastes graph nodes, `Alt+I` creates an instance of
 the selected node, `Space` toggles
@@ -332,6 +353,11 @@ src/
       camera.rs    focal length + film back, perspective/orthographic projection, frustum
       compile.rs   scene-as-reading-of-the-graph compiler (cards, cameras, parent transforms)
       raster.rs    CPU scanline rasteriser: near clip, z-test, perspective-correct UVs, supersampling
+      volume.rs    OpenVDB frame reader, bounded cache, trilinear sampler and CPU raymarch
+      volume_gpu.rs  NanoVDB conversion and bounded GPU sample-buffer baking
+      radiance.rs  Radiance .hdr (RGBE) decoder for equirectangular environment maps
+      gpu.rs       offscreen wgpu scene renderer with ray shadows, projector and volume raymarch
+      primitives.rs procedural Plane/Cube/Sphere meshes with UVs for 3D Model
   ofx/
     host.rs        minimal CPU OFX host, plugin registry, discovery, render lifecycle
     properties.rs  OFX property sets and property suite ABI
@@ -556,10 +582,11 @@ src/
   points are **linear corners** by default; press `Z` to smooth them. Ellipse
   points stay smooth so the shape remains round. Rectangles and ellipses also
   show a centre-based gizmo: the **blue circle** above the centre rotates the
-  item and the **gold square** at its top-right corner scales it uniformly,
-  both around the shape's centre. Closed Bezier outlines get the same
-  centre-based circle/square gizmo as Rectangles and Ellipses; on first use
-  the item's pivot is moved to that centre without moving the shape. The
+  item, the **gold square** to its right scales it uniformly, and the **green
+  diamond** below it moves the whole shape without editing its points. Closed
+  Bezier outlines get the same centre-based circle/square/diamond gizmo as
+  Rectangles and Ellipses; on first use the item's pivot is moved to that
+  centre without moving the shape. The
   viewer overlay applies the active item's Translate/Rotate/Scale, so parameter
   edits move the on-screen spline as well as the rendered mask. The spline has
   **green on-curve points**, **yellow tangent handles** and a **red opaque
@@ -677,18 +704,34 @@ src/
   Visible, Locked and Use boxes and its operator menu, while its tooltip
   carries the stored item number, layer position, opacity, operator and flags.
   The add/duplicate/remove buttons and the drawer titles have tooltips too.
+  Layer rows are flat containers: there is no longer a layer-to-layer parent
+  menu. Instead, every Bezier, Rectangle or Circle row has a **Parent** menu on
+  its right. Choosing another shape in the same layer indents the child and
+  makes it inherit the ancestor shape chain's transform; the row order still
+  decides blend order, so parenting never changes which item composites over
+  which. Brush, Clone and Reveal strokes are not parent candidates. Self-parenting,
+  unknown references, cross-layer links and cycles are rejected or repaired on
+  load, and renaming a parent updates its children. The layer's **TF** transform
+  still moves everything inside that layer.
 
   A Roto item's **Rotate** now turns in square pixels instead of raw 0–1 image
   coordinates. On a non-square frame the old convention sheared the shape as
   it rotated (a 39° turn on a 16:9 plate changed point-to-point distances by
   about a third); rotation now preserves the matte's proportions and the
   viewer overlay matches the renderer. The centre gizmo follows the same
-  rule: its blue rotate handle sits directly above the pivot and its gold
-  scale handle directly to its right, both at a fixed screen-space radius, so
-  the cross does not stretch or skew as the item turns. Hit-testing uses the
-  same computed geometry as painting, so the first click lands on the handle
-  that was drawn. Existing projects with rotated items are read with the new
+  rule: its blue rotate handle sits directly above the pivot, its gold scale
+  handle directly to its right, and its green translate handle directly below,
+  all at a fixed screen-space radius, so the cross does not stretch or skew as
+  the item turns. Hit-testing uses the same computed geometry as painting, so
+  the first click lands on the handle that was drawn. Dragging the translate
+  handle writes the shape's Translate knobs and therefore moves parented
+  children with the parent shape. Existing projects with rotated items are read with the new
   convention and may need their Rotate value re-trimmed once.
+
+  Rectangle and Ellipse items now rasterise the full transformed point path
+  instead of reconstructing an axis-aligned box from two corners. Rotation and
+  non-uniform scale therefore keep their shape exactly like Beziers; only the
+  legacy two-point rectangle/ellipse form remains analytic.
 
   Older projects containing **DrawMask** nodes are migrated on load: each one
   becomes a Roto with the same shape, softness, inversion, animated points and
@@ -1307,6 +1350,14 @@ sRGB-to-linear and premultiplication path as stills and cached with the other
 file inputs. A frame index of zero is the clip's first frame at the project's
 start frame; scrubbing and rendering both use the same decoder.
 
+**OS drag & drop:** image and movie files can also be dragged straight from
+Explorer/Finder into Noda. Dropping on a `FileIn` under the pointer, or on the
+selected `FileIn`, fills that reader. Dropping elsewhere creates a `FileIn` at
+the drop position. Numbered siblings are detected immediately and loaded as a
+sequence with the project range; movies adopt the clip's format, FPS and range.
+Several unrelated files create one reader each, while several frames from the
+same numbered series collapse into one sequence. Non-media files are ignored.
+
 Movie **playback** no longer restarts FFmpeg for every frame. The renderer
 keeps one sequential decoder per clip and colour-flag combination, seeks once
 to the requested frame, then streams up to 16 consecutive frames from that
@@ -1689,6 +1740,9 @@ The placed 3D objects — 3D Camera, 3D Projector, 3D Card, 3D Text, 3D Light,
 have no Link X/Y. Their Scale/Size drawer carries a **Lock Scale** checkbox
 instead, also available in the 3D viewport toolbar. The lock makes the scale
 slider and gizmo inert while leaving typed values editable.
+**3D Model** alone adds **Unify XYZ** beside **Lock Scale**: when it is checked,
+editing any Scale X/Y/Z field or dragging its matching 3D gizmo writes the same
+value to all three axes. Other 3D nodes keep independent axes.
 The link is a per-node, per-drawer UI preference for the current session and is
 not written into the project file.
 
@@ -2226,21 +2280,82 @@ lands on the normal undo stack and saves into the same `.noda` file.
 
 #### Nodes
 
-All eleven live in the **3D** shelf category.
+All of these live in the **3D** shelf category.
 
 | Node | Inputs | Purpose |
 | --- | --- | --- |
 | **3D Camera** (`Camera3D`, aliases `camera`, `cam`) | **IMG** (optional backdrop) | Placed camera with a lens and clipping range. |
 | **3D Projector** (`Projector3D`, aliases `projector3d`, `projector`, `project`) | **IMG** | Camera-like projector that lays a 2D plate onto every object in the scene. |
-| **3D Light** (`Light3D`, aliases `light`, `pointlight`, `directlight`) | none | Point, direct, ambient, rectangular area or spot light with CPU/GPU shadows and light linking. |
+| **3D Light** (`Light3D`, aliases `light`, `pointlight`, `directlight`) | none | Point, direct, ambient, rectangular area, spot or HDRI environment light with CPU/GPU shadows and light linking. |
 | **3D Card** (`Card3D`, aliases `card`, `plane3d`) | **IMG** | Textured, subdivided plane object with Blender-style Bend. |
 | **3D Scene** (`Scene3D`, aliases `scene`, `merge3d`) | **CAM**, **Object 1…N** | Gathers planes, transforms, cameras and lights into one scene. |
 | **Transform 3D** (`Transform3D`, aliases `axis`, `transform3`) | **Input** | Parent transform applied to the geometry inside it. |
-| **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh with its own materials; FBX, glTF and Alembic keep their transform animation. |
-| **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. Sockets are drawn with `A` on top and `DISP` at the bottom. |
+| **3D Model** (`Model3D`, aliases `model`, `glb`, `gltf`, `fbx`, `abc`, `alembic`) | **Material** | Imported `.glb`/`.gltf`/`.obj`/`.fbx`/`.abc` mesh, or a built-in **Plane**, **Cube** or **Sphere** primitive with UVs; FBX, glTF and Alembic keep their transform animation. |
+| **3D Material** (`Material3D`, aliases `material`, `pbr`) | **A**, **COLOR**, **METAL**, **ROUGH**, **DISP** | Reusable PBR material; one optional image per channel plus displacement. **Reflection** scales the raytraced specular lobe from 1 to 0. Sockets are drawn with `A` on top and `DISP` at the bottom. |
 | **3D Text** (`Text3D`, aliases `text3d`, `text 3d`) | **Material** | Real extruded text mesh built from the glyph outlines, with automatic UVs; **Geometry** switches between `Mesh` and the legacy plate stack. Fonts come from every installed face. |
-| **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic CPU emitter with Fyrox-shaped volumes and sprite shapes. |
+| **3D Particles** (`Particle3D`, aliases `particle3d`, `particle`) | **IMG** (optional sprite) | Deterministic native emitter: Point/Sphere/Box volumes, gravity and curl-noise turbulence, lifetime size/opacity/colour curves, shared CPU/GPU simulation and instanced billboards. |
+| **VDB Volume** (`VdbIn`, aliases `vdb`, `vdbin`) | none | Imports an OpenVDB frame or numbered `.vdb` sequence as a scene volume. |
 | **Scanline Render** (`ScanlineRender`, aliases `scanline`, `render`, `renderer`) | **Scene** | Rasterises a 3D Scene through the hub's CAM camera. |
+| **Raytrace Render** (`RaytraceRender`, aliases `raytrace`, `raytracerender3d`, `pathtrace`) | **Scene** | Progressive WGSL path tracer over compiled Model3D meshes, with Beauty, Albedo, Normal, Depth, Position and ObjectID outputs. Specular lobes use GGX visible-normal sampling and Schlick Fresnel; `Material3D › Reflection` can scale the lobe down to 0 for an artistic, reflection-free floor while diffuse light and shadows remain. |
+
+**VDB Volume** reads sparse OpenVDB frames written by Embergen, Houdini or
+Blender, including the half-float density and flame grids Embergen exports. Add
+it under a `3D Scene` next to the camera and connect the hub to **Scanline
+Render**. **File** accepts either a single `.vdb` path or a numbered pattern
+such as `smoke_%04d.vdb`; **VDB Sequence**, **First/Last File**, **Frame Step**
+and **Timeline Start** map frames the way **File In** maps image sequences.
+Only the frames actually visited are decoded, through a bounded LRU cache
+(**Cached Frames**). The File browse button filters for `.vdb` files and
+detects the numbered series next to the selected frame, including unpadded
+Embergen names such as `explosion_12.vdb`; the **Seq** button rescans a typed
+path. **Grids** filters the grid names; **Density Grid** and
+**Emission Grid** choose the fields, **Density Scale** controls opacity after
+per-frame density normalisation and **Ray Steps** controls integration
+quality. **Coordinate System** selects Z-up or Y-up source data. Z-up grids —
+the usual EmberGen and Blender export — are rotated -90° about X into Noda's
+Y-up scene, so the volume stands upright without a compensating camera tilt;
+Y-up grids keep the node's transform unchanged.
+
+**Scale** and **Translate X/Y/Z** move the volume in scene units. Scale pivots
+around the grid's own bounds centre rather than the world origin, so a large
+imported explosion shrinks in place instead of sliding out of frame, and the
+value reads as a plain size multiplier at any coordinate system. Because a VDB
+carries its own units — an Embergen explosion is routinely a couple of hundred
+units across while a Noda scene is a handful of units wide — a freshly imported
+volume usually dwarfs the camera. **Fit to Volume** reads the density bounds of
+the frame on screen and writes both controls: the volume lands on the origin
+with its longest side 2 units long, which a default 50 mm lens frames from a few
+units away. It skips forward through empty frames, so importing a burst whose
+frame 0 has no voxels yet still fits against real data. The volume is placed at
+the origin afterwards, so aim the scene camera at the origin to see it.
+
+Shading has three modes. **Heat** blends **Smoke Colour** and **Fire Colour**,
+with **Emission Gain** mapping the emission grid to 0–1. **Blackbody** reads a
+temperature grid and derives a Planckian colour from it; **Kelvin Scale**
+converts grid units to kelvin and **Emission Gain** scales the emissive
+intensity. **RGB Grids** takes colour from three named scalar grids and uses
+the gained emission as intensity. **Density Threshold** cuts
+low-density noise in normalised units and **Density Gamma** reshapes the
+opacity ramp. Each frame's density peak is mapped to a fixed reference peak
+before **Density Scale**, so a high-density explosion does not saturate while
+a low-density campfire stays visible; CPU and GPU apply the same multiplier.
+Missing grids fall back to the fixed Heat tint, so older comps keep their
+look. `Comps/VDB Reference.noda` uses the bundled CC0 JangaFX campfire frame;
+`Comps/VDB Test1 Fixed.noda` shows the corrected upright framing for
+`Gasoline_Explosion_01`; `Comps/Gasoline Explosion Cinematic.noda` and its GPU
+variant add dark smoke, blackbody fire and a tighter lens for a look closer to
+the source asset's shaded preview.
+
+Volume rendering is deterministic in both backends. Both paths decode sparse
+grids with OpenVDB-rs, so Embergen's BLOSC-compressed sequences play without
+the large-allocation abort seen with the earlier CPU-only reader. The CPU path
+raymarches the sparse grid with trilinear sampling and front-to-back alpha
+compositing. The opt-in `wgpu` backend converts each grid to NanoVDB, bakes a
+bounded `vec4<f32>` density/emission/colour buffer and raymarches it in WGSL;
+both paths use the same scene-linear premultiplied compositing. Very large grids
+are downsampled by an integer stride before GPU upload. Volumes are currently
+composited over the whole rasterised frame rather than depth-tested against
+geometry, and vector grids such as velocity are listed but not sampled yet.
 
 **3D Camera** carries **Translate X/Y/Z**, **Rotate X/Y/Z**, a uniform **Scale**,
 **Focal Length (mm)**, **Film Back (mm)**, **Projection**
@@ -2359,41 +2474,52 @@ front cap (`1`) — so a vertical stem does not smear the plate into a single
 stripe and a bevel reads as a rounded shoulder. Because `DISP` displaces at the
 vertex UV, displacement works on text too.
 
-**3D Particles** is a deterministic CPU emitter with two models, selected by
-**Model**. New nodes use **Fyrox**, a clean-room implementation of the
-open-source Fyrox engine's particle system; projects written before it was added
-are migrated to **Legacy** so their renders do not change.
+**3D Particles** is Noda's own deterministic 3D emitter. The earlier
+Fyrox/Legacy models were removed from Master and kept on their branches; the
+shipped system shares one memory layout and one set of formulas between CPU
+and GPU. Every particle is an 80-byte `repr(C)` record that can be uploaded
+straight into a wgpu storage or instance buffer, and the compute shader uses
+the same integer hash, value noise and fixed-step integrator as Rust.
 
-In **Fyrox** mode the emitter is a base emitter plus a birth volume. **Emitter
-Shape** picks **Cuboid**, **Sphere**, **Cylinder** or our own **Plane**, a flat
-XY rectangle in the emitter's local space; **Box Width/Height/Depth**, **Radius**
-and **Box/Cyl Height** size the volume. The base emitter controls are independent ranges: **Life**,
-**Size**, **Grow**, **Velocity X/Y/Z**, **Rotation** and **Spin**, with
-**Spawn Rate**, **Max Particles** and **Resurrect** deciding how the pool is
-filled. **Acceleration X/Y/Z** applies to the whole system (Fyrox's default is
-gravity `-9.81` on Y), and **Coordinate System** chooses whether particles ride
-the emitter's transform (**Local**) or detach into world space at birth
-(**World**). **Face Camera** is on by default so each sprite is a billboard;
-turn it off to keep sprites in the emitter's own XY plane, with the per-particle
-rotation spinning them inside that plane — useful for flat sheets, rain
-curtains and shot-specific particle cards. Each particle carries its own size,
-growth, spin, orientation and colour sampled from **Start Colour** → **End
-Colour** over its
-lifetime, and the draw pass sorts particles back-to-front with Fyrox's visible
-distance/fade margin. The seeded hash replay starts from time zero, so scrubbing
-and headless range renders stay reproducible without hidden state.
+The state at frame `N` never depends on which frames were visited first. A
+snapshot is kept every 30 frames; jumping to frame 145 restores frame 120 and
+replays 25 steps at `dt = 1/fps`, so forward play, reverse scrubbing and
+headless range renders agree bit for bit. Birth randomness is seeded by
+`emitter seed + frame index + particle id`, and particles keep stable ids for
+the whole simulation.
 
-In **Legacy** mode the original Effect Craft-style controls remain: **Birth
-Rate**, **Longevity**, **Radius X/Y/Z**, **Velocity**, **Axis**/**Spread**,
-**Gravity X/Y/Z** and **Resistance** with exponential damping.
+**Emitter** selects a **Point**, **Sphere** or **Box** volume and sets the
+seed, pool size, birth rate, volume extents and **Initial State**, the simulation
+frame evaluated at comp frame 0 — set it to 150 to open a shot with an already
+established spray. **Face Camera** is on by default
+so every quad turns towards the active camera and an image wired into **IMG**
+is readable from any angle; turn it off to keep the sprites in the emitter's
+own XY plane. Sprites are vertically aligned when created: **Random Rotation**
+is off by default, so a sprite sheet reads upright and **Spin** has no effect.
+Enable **Random Rotation** when each particle should start at a random angle
+and follow the **Spin** rate. **Blend** is `Add` by default: particles emit
+light, so the translucent edges of a stretched sprite cannot darken a brighter
+particle underneath. Choose `Over` for smoke or flags that should occlude what is behind
+them; alpha-blended particle cards never write depth in either mode. **Physics**
+adds base velocity with variance, gravity, drag and deterministic curl-noise
+turbulence with tunable scale and speed. **Lifetime** drives size and opacity
+from start to end through a power curve, plus a billboard spin rate. **Motion
+Blur** stretches each sprite along its world velocity, so a fast particle reads
+as a streak while the sprite still faces the camera. **Colour** blends the start
+and end RGBA over the same lifetime. The sprite is camera-facing by default;
+wire an image into **IMG** to replace the built-in soft/disc/square coverage.
+Sprites are sorted back-to-front before compositing; `Over` relies on that
+order while `Add` is order-independent. The GPU path uses the same ordering
+with a bitonic depth sort strategy. The emitter inherits
+parent transforms from `Transform 3D` nodes above it and has the same
+Translate/Scale knobs and gizmo as other scene objects.
 
-Both models share the same sprite output. Camera-facing quads use **Soft**,
-**Disc**, **Square** or **Star** coverage, with **Square** as the default so
-each particle is visible as a small square in the 3D viewer. An image wired into
-**IMG** replaces the generated sprite: its RGB colours and alpha drive every
-particle. **Seed** keeps a run reproducible. The emitter inherits parent
-transforms from `Transform 3D` nodes above it and has the same Translate/Scale
-knobs and gizmo as other scene objects.
+Two backends share the `ParticleSimulator` trait. `CpuSimulator` keeps the
+snapshot cache on the host and is the reference for exports.
+`GpuParticleSimulator` runs a wgpu compute dispatch over the pool, uses atomic
+live/dead counters, and renders through instanced camera-facing billboards
+drawn with `draw_indexed`. Both backends have parity tests, including a
+CPU/GPU state comparison.
 
 **3D Scene** is the explicit gather node, modelled on Fusion's 3D merge. Its
 **CAM** socket is slot 0 and holds the camera used by the render; the
@@ -2421,8 +2547,8 @@ three per-axis scale boxes on the arrows. The X axis is pure red, Y pure green
 and Z pure blue, both on the gizmo and on the grid.
 
 **3D Light** is a scene element rather than an image operator. Its **Type**
-selects `Point`, `Direct`, `Ambient`, `Area` or `Spot`; each type has a matching
-icon in `3DIcons/` that the viewport draws at the light's position. It carries
+selects `Point`, `Direct`, `Ambient`, `Area`, `Spot` or `HDRI`; each type has a
+matching icon in `3DIcons/` that the viewport draws at the light's position. It carries
 **Colour**, **Intensity** and **Range**, plus the usual translate, rotate and
 **Icon Size** knobs. Point lights fall off to zero at their range, directional
 lights shine along local `-Z`, and ambient lights contribute uniformly.
@@ -2450,12 +2576,45 @@ existing rotation, shadow, linking and icon controls work unchanged. Both
 renderers use the same cone helpers, and an older project simply gains the fifth
 option without changing the saved indices 0-3.
 
-Every non-ambient light has **Cast Shadow**, **Shadow Softness** (degrees) and
-**Shadow Bias**. Both backends cast deterministic rays against the world-space
-triangles of imported GLB meshes; the receiver skips its own triangles to avoid
-self-shadow artifacts. Softness averages the same four hashed taps per pixel,
-producing a fractional penumbra rather than a dithered edge. Ambient lights
-never cast shadows.
+**HDRI** is a sixth type that lights PBR geometry from a float equirectangular
+environment map. Both float OpenEXR and Radiance `.hdr`/`.pic` are read: the
+Radiance decoder handles the standard `32-bit_rle_rgbe` format with new-style
+RLE scanlines and the uncompressed fallback, and converts RGBE to scene-linear
+radiance. **HDRI File** has a **Load** button beside the path field, opening a dialog
+filtered to `.exr`, `.hdr` and `.pic`; the path can still be typed or pasted.
+**HDRI Rotation**
+shifts the panorama longitude in degrees and **HDRI Samples** (1-256, default
+32) controls the deterministic cosine-weighted hemisphere integration. The
+light's **Colour** tints the environment and **Intensity** scales it. The map
+is cached by canonical path and modification time, so playback does not reread
+a large HDRI on every frame. Both backends use the same preintegrated
+`E / pi` irradiance: the GPU path bakes a 64×32 float texture and applies each
+light's rotation and tint in WGSL. **Specular** (0-4, default 1) adds a
+roughness-filtered reflection: the float map is converted to a mip pyramid, the
+mirror direction selects a filtered level, and metallic/roughness Fresnel tints
+the result. **AO Strength** (0-1, default 0.5), **AO Samples** (1-16, default 8)
+and **AO Radius** (default 5 world units) add deterministic hemisphere occlusion
+against scene geometry; the same factor darkens both the diffuse and specular
+terms. **Shadow Bias** offsets the occlusion rays. HDRI background display is
+still intentionally absent. If several HDRI lights are present, the first one
+with a readable map supplies both GPU textures; the others keep their own
+intensity, tint, rotation and reflection/AO controls.
+`Comps/HDRI Reference.noda` and its GPU variant use the bundled synthetic studio
+map on the sample cubes.
+
+Every non-ambient light has **Cast Shadow**, **Self Shadow**, **Shadow Softness**
+(degrees) and **Shadow Bias**, all in an open **Shadow** drawer so they are
+visible without hunting through collapsed panels. Both backends cast
+deterministic rays against the world-space triangles of every lit mesh —
+imported files, generated primitives and 3D Text alike. **Self Shadow** lets a
+mesh block rays cast from its own surface, so a roof shades its own floor and a
+sphere gets a proper contact terminator; the origin uses a larger bias and a
+smaller sideways jitter than inter-object rays to avoid acne. Turn it off when
+a scene only needs object-to-object shadows, since it tests more triangles per
+ray. Softness averages the same four hashed taps per pixel, producing a
+fractional penumbra rather than a dithered edge. Ambient lights and HDRI lights
+never cast punctual shadows; HDRI uses its own ambient-occlusion rays against
+the same occluder list instead.
 
 **Light Linking** restricts which lit meshes receive a light. **All** keeps the
 old behaviour, **Include** lights only listed objects, and **Exclude** lights
@@ -2534,9 +2693,14 @@ without editing the asset.
 
 **3D Material** is a reusable data node with a **Material Type** control
 (`PBR`, `Unlit`, `Emission`) so other material families can be added later. Its
-PBR controls are **Base Colour**, **Metallic**, **Roughness**, **Alpha Cutoff**,
-**Emissive** and **Double Sided**. `Comps/3D Material.noda` wires a blue PBR
-material into `Comps/SampleCube.glb` and is the reference for that path.
+PBR controls are **Base Colour**, **Metallic**, **Roughness**, **Reflection**,
+**Alpha Cutoff**, **Emissive** and **Double Sided**. **Reflection** defaults to
+1 (physically correct GGX). Lower values scale the specular selection
+probability in Raytrace Render and give the unused probability to the diffuse
+branch: 0 removes the reflected image without darkening the surface, and
+diffuse illumination, shadows and AOVs remain. It does not alter scanline
+renders. `Comps/3D Material.noda` wires a blue PBR material into
+`Comps/SampleCube.glb` and is the reference for that path.
 
 Each PBR channel has its own image socket, drawn in the drawer of the control it
 drives:
@@ -2571,6 +2735,15 @@ alpha cutoff, and DISP is sampled at each vertex UV to move the mesh before
 projection. Sampling is nearest-texel with repeat wrapping; there is no UV
 transform, tiling control or alternate UV-set selector yet. A mesh without UVs
 falls back to `(0, 0)`, so a plate reads as one constant texel.
+
+**3D Model** can also generate its geometry instead of loading a file. Set
+**Geometry** to `Plane`, `Cube` or `Sphere` and the node builds a real indexed
+triangle mesh at render time: **Size** is the longest dimension in world units
+and **Detail** is subdivisions per side for the plane or equator segments for
+the sphere. Generated meshes carry full 0..1 UVs and outward normals, so they
+accept a wired 3D Material image, displacement and a 3D Projector plate exactly
+like an imported GLB, and they participate in shadows on both backends. Leaving
+**Geometry** on `File` keeps the saved `Model` path and its material unchanged.
 
 The **DISP** socket starts the displacement prototype. Connect a black
 or white image — a `Background`, `File In`, `Noise`, or any other 2D image source

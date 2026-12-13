@@ -14,6 +14,7 @@ pub mod ocio;
 pub mod ops;
 pub mod procedural_depth;
 pub mod relight;
+pub mod renderer_rt;
 pub mod output;
 pub mod channels_manager;
 pub mod fspy;
@@ -36,7 +37,7 @@ pub mod uv_warp;
 pub mod video;
 pub mod warp;
 
-pub use roto::RotoShapeData;
+pub use roto::{RotoLayerData, RotoShapeData};
 pub use tracking::TrackDirection;
 
 /// Which way a track export should be applied to an input.
@@ -68,7 +69,10 @@ pub struct TrackTransform {
     pub pivot: [f32; 2],
 }
 
+use bytemuck::Zeroable;
 use rayon::prelude::*;
+use renderer_rt::{AovKind, BvhOptions, CancellationToken, RtCameraGpu, RtHdriGpu, RtSceneCpu};
+use scene::particle_system::ParticleSimulator;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1314,6 +1318,12 @@ pub struct Renderer {
     /// without a `wgpu` adapter; the CPU rasteriser stays the reference.
     gpu_scene: Option<scene::GpuRenderer>,
     gpu_scene_tried: bool,
+    /// Bounded, frame-addressed cache of decoded OpenVDB volumes.
+    volumes: scene::VolumeCache,
+    /// Snapshot cache for the clean-room CPU particle backend. Cleared when
+    /// the emitter config changes so a slider edit cannot reuse old state.
+    particle_cpu: scene::particle_system::CpuSimulator,
+    particle_config: Option<scene::particle_system::EmitterConfig>,
     pub log: Vec<String>,
     /// Most recent expression failure, surfaced in the status bar once per
     /// rebuild. The full history stays in `log` for headless diagnostics.
@@ -1410,6 +1420,9 @@ impl Renderer {
             ocio_cache: HashMap::new(),
             gpu_scene: None,
             gpu_scene_tried: false,
+            volumes: scene::VolumeCache::new(3),
+            particle_cpu: scene::particle_system::CpuSimulator::new(),
+            particle_config: None,
             log: Vec::new(),
             last_expression_error: None,
         }
@@ -2161,6 +2174,46 @@ impl Renderer {
         std::mem::take(&mut self.track_held)
     }
 
+    /// Load the VDB frames referenced by a compiled scene into the bounded
+    /// cache. This pass only acquires data; no volume shading is done yet.
+    fn load_volumes(&mut self, volumes: &[scene::CompiledVolume], frame: i32) {
+        if volumes.is_empty() {
+            return;
+        }
+        let limit = volumes.iter().map(|v| v.cache_frames).max().unwrap_or(3);
+        self.volumes.configure(limit);
+        let mut notes = Vec::new();
+        for volume in volumes {
+            let path = volume_path(volume, frame);
+            if path.trim().is_empty() {
+                notes.push(format!("VdbIn {}: no VDB file set", volume.name));
+                continue;
+            }
+            match self.volumes.load(Path::new(&path), frame) {
+                Ok(loaded) => {
+                    for grid in &loaded.grids {
+                        if !scene::wants_grid(&volume.grids, &grid.name) {
+                            continue;
+                        }
+                        if !grid.sampled {
+                            notes.push(format!(
+                                "VdbIn {}: grid {} is a vector grid and is not sampled yet",
+                                volume.name, grid.name
+                            ));
+                        }
+                    }
+                }
+                Err(error) => notes.push(format!(
+                    "VdbIn {}: cannot read {} ({error})",
+                    volume.name, path
+                )),
+            }
+        }
+        for note in notes {
+            self.note(note);
+        }
+    }
+
     pub fn note(&mut self, msg: impl Into<String>) {
         self.log.push(msg.into());
         if self.log.len() > 200 {
@@ -2786,6 +2839,7 @@ impl Renderer {
                 for warning in &plan.warnings {
                     self.note(format!("ScanlineRender {}: {}", n.name, warning));
                 }
+                self.load_volumes(&plan.volumes, frame);
                 let background = n.c("background");
                 let Some(camera) = plan.active_camera(camera_root) else {
                     return Arc::new(Image::filled(pw, ph, background));
@@ -2825,6 +2879,8 @@ impl Renderer {
                         opacity: card.opacity,
                         tint: card.tint,
                         double_sided: card.double_sided,
+                        additive: false,
+                        depth_write: true,
                         subdiv_x: card.subdiv_x,
                         subdiv_y: card.subdiv_y,
                         bend: card.bend,
@@ -2900,97 +2956,114 @@ impl Renderer {
                         name: text.name.clone(),
                     });
                 }
-                // Particles are replayed from time zero with a fixed 60 Hz
-                // step, then billboarded to the active camera. They arrive as
-                // ordinary card instances, so they share clipping, depth and
-                // premultiplied compositing with every other 3D object.
-                let (right, up, _) = camera.camera.basis();
+                // Deterministic particles replay from the nearest snapshot
+                // with a fixed 1/fps step. They are emitted as ordinary card
+                // instances so they share clipping, depth and premultiplied
+                // compositing with every other object in the scene.
+                let (right, up, forward) = camera.camera.basis();
                 let particle_frame = frame - fmt.start;
                 for emitter in &plan.emitters {
                     let sprite = if let Some(src) = emitter.texture_source {
                         self.render(g, src, frame, fmt)
-                            .unwrap_or_else(|| Arc::new(scene::sprite_image(emitter.shape)))
+                            .unwrap_or_else(|| Arc::new(scene::sprite_image(emitter.config.shape() as usize)))
                     } else {
-                        Arc::new(scene::sprite_image(emitter.shape))
+                        Arc::new(scene::sprite_image(emitter.config.shape() as usize))
                     };
-                    let fyrox = emitter.params.fx.as_ref();
-                    let mut sorted = Vec::new();
-                    for q in scene::simulate_particles(
-                        &emitter.params,
-                        particle_frame,
-                        fmt.fps,
-                        emitter.parent,
-                    ) {
-                        // Fyrox World coordinates are already in world space;
-                        // Local coordinates ride the emitter's parent matrix.
-                        let position = if emitter.params.world_space() {
-                            q.p
-                        } else {
-                            emitter.parent.transform_point(q.p)
-                        };
-                        let distance = (position - camera.camera.translate).length();
-                        if let Some(fx) = fyrox {
-                            let limit = fx.visible_distance + fx.fadeout_margin;
-                            if distance > limit {
-                                continue;
-                            }
-                        }
-                        sorted.push((distance, q, position));
+                    if self.particle_config != Some(emitter.config) {
+                        self.particle_cpu.clear();
+                        self.particle_config = Some(emitter.config);
                     }
-                    // Back-to-front, like Fyrox's particle draw pass.
+                    let mut pool = vec![
+                        scene::particle_system::Particle::zeroed();
+                        emitter.config.max().min(scene::particle_system::MAX_PARTICLES)
+                    ];
+                    self.particle_cpu.simulate_into(
+                        &emitter.config,
+                        particle_frame.saturating_add(emitter.simulation_start),
+                        fmt.fps,
+                        &mut pool,
+                    );
+                    let mut sorted: Vec<(f32, scene::particle_system::Particle)> = pool
+                        .into_iter()
+                        .filter(|p| p.alive())
+                        .map(|p| {
+                            let position = emitter
+                                .parent
+                                .transform_point(scene::particle_system::scene_vec3(p.position()));
+                            let distance = (position - camera.camera.translate).length();
+                            (distance, p)
+                        })
+                        .collect();
                     sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
-                    for (distance, q, position) in sorted {
-                        let (size, rotation, color) = if let Some(fx) = fyrox {
-                            let fade = if distance <= fx.visible_distance {
-                                1.0
-                            } else if fx.fadeout_margin > 0.0 {
-                                1.0 - (distance - fx.visible_distance) / fx.fadeout_margin
+                    for (_, p) in sorted {
+                        let position = emitter
+                            .parent
+                            .transform_point(scene::particle_system::scene_vec3(p.position()));
+                        let size = p.size() * emitter.scale;
+                        let tint = p.tint();
+                        let world = if emitter.motion_blur > 0.0 {
+                            let velocity = scene::Vec3::new(
+                                p.velocity_life[0],
+                                p.velocity_life[1],
+                                p.velocity_life[2],
+                            );
+                            let world_velocity = emitter.parent.transform_vector(velocity);
+                            if emitter.face_camera {
+                                scene::motion_blur_world(
+                                    right,
+                                    up,
+                                    forward,
+                                    position,
+                                    size,
+                                    p.shape[2],
+                                    world_velocity,
+                                    emitter.motion_blur,
+                                )
                             } else {
-                                0.0
-                            };
-                            let mut c = q.colour;
-                            c[3] *= fade;
-                            (
-                                q.size * emitter.params.scale,
-                                q.rotation,
-                                c,
-                            )
-                        } else {
-                            let t = (q.age / q.life).clamp(0.0, 1.0);
-                            let mut c = [0.0; 4];
-                            for channel in 0..4 {
-                                c[channel] = emitter.start_colour[channel]
-                                    + (emitter.end_colour[channel] - emitter.start_colour[channel])
-                                        * t;
+                                let plane_right = emitter
+                                    .parent
+                                    .transform_vector(scene::Vec3::X)
+                                    .normalized();
+                                let plane_up = emitter
+                                    .parent
+                                    .transform_vector(scene::Vec3::Y)
+                                    .normalized();
+                                let plane_forward = plane_right.cross(plane_up) * -1.0;
+                                scene::motion_blur_world(
+                                    plane_right,
+                                    plane_up,
+                                    plane_forward,
+                                    position,
+                                    size,
+                                    p.shape[2],
+                                    world_velocity,
+                                    emitter.motion_blur,
+                                )
                             }
-                            (
-                                emitter.size * emitter.params.scale,
-                                0.0,
-                                c,
-                            )
-                        };
-                        let world = if emitter.params.face_camera() {
+                        } else if emitter.face_camera {
                             scene::billboard_world_rotated(
                                 right,
                                 up,
                                 position,
                                 size,
-                                rotation,
+                                p.shape[2],
                             )
                         } else {
                             scene::sprite_world_emitter(
                                 emitter.parent,
                                 position,
                                 size,
-                                rotation,
+                                p.shape[2],
                             )
                         };
                         cards.push(scene::CardInstance {
                             world,
                             texture: Some(sprite.clone()),
-                            opacity: color[3].clamp(0.0, 1.0),
-                            tint: [color[0], color[1], color[2]],
+                            opacity: tint[3].clamp(0.0, 1.0),
+                            tint: [tint[0], tint[1], tint[2]],
                             double_sided: true,
+                            additive: emitter.blend_additive,
+                            depth_write: false,
                             subdiv_x: 1,
                             subdiv_y: 1,
                             bend: scene::Bend::OFF,
@@ -3016,13 +3089,76 @@ impl Renderer {
                     }
                 }
                 if n.i("backend") == 1 {
+                    // NanoVDB conversion is cheap, but only prepare the GPU
+                    // volume buffers when a device actually exists.
+                    let mut prepared: Vec<(
+                        scene::GpuVolumeBuffer,
+                        scene::VolumeShading,
+                        bool,
+                        scene::Mat4,
+                    )> = Vec::new();
+                    if self.gpu_scene.is_some() {
+                        for volume in &plan.volumes {
+                            let path = volume_path(volume, frame);
+                            let emission = if volume.emission_grid.trim().is_empty() {
+                                None
+                            } else {
+                                Some(volume.emission_grid.as_str())
+                            };
+                            let shading = volume_shading(volume);
+                            match scene::build_gpu_volume(
+                                Path::new(&path),
+                                &volume.density_grid,
+                                emission,
+                                &shading,
+                            ) {
+                                Ok(data) => {
+                                    let max = [
+                                        data.min[0] + (data.dims[0] * data.stride) as i32 - 1,
+                                        data.min[1] + (data.dims[1] * data.stride) as i32 - 1,
+                                        data.min[2] + (data.dims[2] * data.stride) as i32 - 1,
+                                    ];
+                                    let center = scene::volume::grid_center(
+                                        &data.transform,
+                                        data.min,
+                                        max,
+                                    );
+                                    let parent = scene::volume::parent_about_center(
+                                        &volume.parent,
+                                        volume.scale,
+                                        center,
+                                    );
+                                    prepared.push((
+                                        data,
+                                        shading,
+                                        emission.is_some(),
+                                        parent,
+                                    ));
+                                }
+                                Err(error) => self.note(format!(
+                                    "ScanlineRender {}: GPU volume {} skipped ({error}); using CPU",
+                                    n.name, volume.name
+                                )),
+                            }
+                        }
+                    }
+                    let draws: Vec<scene::GpuVolumeDraw<'_>> = prepared
+                        .iter()
+                        .map(|(buffer, shading, has_emission, parent)| scene::GpuVolumeDraw {
+                            buffer,
+                            shading,
+                            has_emission: *has_emission,
+                            parent: *parent,
+                        })
+                        .collect();
                     let attempt = self.gpu_scene.as_ref().map(|gpu| {
-                        gpu.render_projected(
+                        gpu.render_projected_with_volumes(
                             &camera.camera,
                             &cards,
                             &meshes,
                             &plan.lights,
                             &projectors,
+                            &draws,
                             &settings,
                         )
                     });
@@ -3036,14 +3172,191 @@ impl Renderer {
                         }
                     }
                 }
-                Arc::new(scene::rasterise_projected(
+                let mut image = scene::rasterise_projected(
                     &camera.camera,
                     &cards,
                     &meshes,
                     &plan.lights,
                     &projectors,
                     &settings,
-                ))
+                );
+                // Volumes are raymarched in scene-linear space and composited
+                // over the CPU pass. Per-pixel depth compositing with geometry
+                // is a later step; this first reference is deliberately simple
+                // and deterministic.
+                for volume in &plan.volumes {
+                    let path = volume_path(volume, frame);
+                    let Some(data) = self.volumes.get(Path::new(&path), frame) else {
+                        continue;
+                    };
+                    let shading = volume_shading(volume);
+                    let emission = if volume.emission_grid.trim().is_empty() {
+                        None
+                    } else {
+                        Some(volume.emission_grid.as_str())
+                    };
+                    let parent = data
+                        .grid(&volume.density_grid)
+                        .map(|density| {
+                            let center = scene::volume::grid_center(
+                                &density.transform,
+                                density.bbox_min,
+                                density.bbox_max,
+                            );
+                            scene::volume::parent_about_center(
+                                &volume.parent,
+                                volume.scale,
+                                center,
+                            )
+                        })
+                        .unwrap_or(volume.parent);
+                    let volume_image = scene::raymarch(
+                        &camera.camera,
+                        &data,
+                        &volume.density_grid,
+                        emission,
+                        &parent,
+                        pw,
+                        ph,
+                        &shading,
+                    );
+                    for (dst, src) in image.px.iter_mut().zip(volume_image.px.iter()) {
+                        let keep = 1.0 - src[3];
+                        for channel in 0..3 {
+                            dst[channel] = src[channel] + dst[channel] * keep;
+                        }
+                        dst[3] = src[3] + dst[3] * keep;
+                    }
+                }
+                Arc::new(image)
+            }
+            RaytraceRender => {
+                // Path tracing reads the same 3D subgraph as ScanlineRender,
+                // but only compiled Model3D meshes participate: cards,
+                // particles and volumes stay on the scanline path.
+                let scene_root = n.inputs.first().copied().flatten();
+                let scene_graph = crate::script::eval_graph(g, fmt, frame as f32);
+                let camera_root = scene::scene_camera(&scene_graph, scene_root);
+                let scene_aspect = fmt.width as f32 / fmt.height.max(1) as f32;
+                let plan = scene::compile_with_aspect(
+                    &scene_graph,
+                    scene_root,
+                    None,
+                    Some(scene_aspect),
+                );
+                for warning in &plan.warnings {
+                    self.note(format!("RaytraceRender {}: {}", n.name, warning));
+                }
+                if plan.models.is_empty() {
+                    self.note(format!(
+                        "RaytraceRender {}: no Model3D meshes in the scene; path tracing geometry is empty",
+                        n.name
+                    ));
+                }
+                let Some(camera) = plan.active_camera(camera_root) else {
+                    self.note(format!(
+                        "RaytraceRender {}: no active camera in the scene",
+                        n.name
+                    ));
+                    return Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]));
+                };
+
+                if !self.gpu_scene_tried {
+                    self.gpu_scene_tried = true;
+                    match scene::GpuRenderer::new() {
+                        Ok(gpu) => self.gpu_scene = Some(gpu),
+                        Err(error) => self.note(format!(
+                            "RaytraceRender {}: GPU device unavailable ({error})",
+                            n.name
+                        )),
+                    }
+                }
+                let Some(gpu) = self.gpu_scene.as_ref() else {
+                    return Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]));
+                };
+                // Clone the handles so error notes can borrow `self` mutably.
+                let device = gpu.device().clone();
+                let queue = gpu.queue().clone();
+
+                let rt_scene = RtSceneCpu::from_scene_plan(&plan);
+                let prepared = rt_scene.prepare(BvhOptions::default());
+                let environment = plan
+                    .lights
+                    .iter()
+                    .find(|light| {
+                        light.kind == scene::LightKind::Hdri && light.hdri_map.is_some()
+                    })
+                    .map(|light| {
+                        RtHdriGpu::from_hdri(
+                            light.hdri_map.as_ref().expect("checked above"),
+                            light.intensity,
+                            light.hdri_rotation,
+                        )
+                    });
+                let gpu_camera =
+                    RtCameraGpu::from_camera(&camera.camera, fmt.width, fmt.height, frame);
+                let sequence = match n.e("sequence") {
+                    0 => renderer_rt::SampleSequence::Pcg,
+                    1 => renderer_rt::SampleSequence::Halton,
+                    _ => renderer_rt::SampleSequence::Sobol,
+                };
+                let options = renderer_rt::RenderOptions {
+                    max_spp: n.i("samples").clamp(1, 256) as u32,
+                    samples_per_dispatch: 4,
+                    tile_size: n.i("tile").clamp(16, 1024) as u32,
+                    sample_sequence: sequence,
+                };
+
+                let mut tracer = match renderer_rt::PathTracer::new(
+                    &device,
+                    &queue,
+                    &prepared,
+                    environment.as_ref(),
+                    fmt.width,
+                    fmt.height,
+                ) {
+                    Ok(tracer) => tracer,
+                    Err(error) => {
+                        self.note(format!(
+                            "RaytraceRender {}: path tracer setup failed ({error})",
+                            n.name
+                        ));
+                        return Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]));
+                    }
+                };
+                if let Err(error) = tracer.begin(&gpu_camera, options, CancellationToken::default()) {
+                    self.note(format!(
+                        "RaytraceRender {}: render could not start ({error})",
+                        n.name
+                    ));
+                    return Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]));
+                }
+                loop {
+                    match tracer.step() {
+                        Ok(progress) if progress.finished() => break,
+                        Ok(_) => {}
+                        Err(error) => {
+                            self.note(format!(
+                                "RaytraceRender {}: path tracing stopped ({error})",
+                                n.name
+                            ));
+                            return Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]));
+                        }
+                    }
+                }
+                match tracer.result() {
+                    Ok(outputs) => {
+                        let aov = AovKind::from_index(n.e("aov"));
+                        Arc::new(outputs.image(aov).clone())
+                    }
+                    Err(error) => {
+                        self.note(format!(
+                            "RaytraceRender {}: AOV readback failed ({error})",
+                            n.name
+                        ));
+                        Arc::new(Image::filled(pw, ph, [0.0, 0.0, 0.0, 1.0]))
+                    }
+                }
             }
             FileOut | NodeKind::Null | Viewer => {
                 self.slot(g, n, 0, frame, fmt).unwrap_or_else(|| self.blank(fmt))
@@ -4236,7 +4549,29 @@ fn load_image_scaled(
 }
 
 /// Expand `####` or `%04d` style frame placeholders.
+/// Normalise a user-typed path.
+///
+/// Path parameters are free text. Pasting a Windows "Copy as path" result puts
+/// the whole thing inside double quotes, and copying from a shell often brings
+/// trailing whitespace along; both make `std::fs` fail with a bare OS error
+/// ("The filename, directory name, or volume label syntax is incorrect") that
+/// says nothing about the real cause. Every path read goes through this.
+pub fn clean_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 {
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return trimmed[1..trimmed.len() - 1].trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn expand_path(path: &str, frame: i32) -> String {
+    let path = clean_path(path);
+    let path = path.as_str();
     let mut out = String::new();
     let bytes: Vec<char> = path.chars().collect();
     let mut i = 0;
@@ -4288,6 +4623,38 @@ pub fn file_in_path(n: &Node, frame: i32) -> String {
     let start = n.i("seq_start");
     let number = (first + frame.saturating_sub(start).saturating_mul(step)).clamp(first, last);
     expand_path(&raw, number)
+}
+
+/// Resolve the VDB file a compiled volume reads at `frame`.
+pub fn volume_path(volume: &scene::CompiledVolume, frame: i32) -> String {
+    scene::vdb_frame_path(
+        &volume.path,
+        volume.sequence,
+        volume.seq_first,
+        volume.seq_last,
+        volume.seq_step,
+        volume.seq_start,
+        frame,
+    )
+}
+
+/// Build the shared shading state for one compiled volume. Both the CPU
+/// raymarch and the NanoVDB/wgpu pass read the same values, so a comp renders
+/// the same look whichever backend is selected.
+pub fn volume_shading(volume: &scene::CompiledVolume) -> scene::VolumeShading {
+    scene::VolumeShading {
+        density_scale: volume.density_scale,
+        density_threshold: volume.density_threshold,
+        density_gamma: volume.density_gamma,
+        steps: volume.steps,
+        smoke: volume.smoke,
+        fire: volume.fire,
+        emission_mode: scene::EmissionMode::from_index(volume.emission_mode),
+        emission_gain: volume.emission_gain,
+        temperature_grid: volume.temperature_grid.clone(),
+        temperature_scale: volume.temperature_scale,
+        rgb_grids: volume.rgb_grids.clone(),
+    }
 }
 
 /// Find the nearest upstream FileIn path feeding `id`, starting from `slot`
@@ -4370,6 +4737,21 @@ mod tests {
             height: 4,
             ..Format::default()
         }
+    }
+
+    #[test]
+    fn clean_path_strips_the_quotes_windows_copy_as_path_adds() {
+        assert_eq!(
+            clean_path("\"C:\\Users\\me\\sky.hdr\""),
+            "C:\\Users\\me\\sky.hdr"
+        );
+        assert_eq!(clean_path("  /maps/sky.exr \n"), "/maps/sky.exr");
+        assert_eq!(clean_path("'./plate.####.exr'"), "./plate.####.exr");
+        // A lone quote is part of the name, not a wrapper to strip.
+        assert_eq!(clean_path("\"half"), "\"half");
+        assert_eq!(clean_path(""), "");
+        // Expansion still sees the cleaned text, so a quoted sequence works.
+        assert_eq!(expand_path("\"shot_##.exr\"", 7), "shot_07.exr");
     }
 
     #[test]
@@ -4485,6 +4867,16 @@ mod tests {
     }
 
     #[test]
+    fn raytrace_render_without_a_camera_returns_an_opaque_frame() {
+        let fmt = Format { width: 32, height: 32, ..Format::default() };
+        let mut g = Graph::new();
+        let render = g.add_node(NodeKind::RaytraceRender, [0.0, 0.0]);
+        let img = Renderer::new().render(&g, render, 1, &fmt).unwrap();
+        assert_eq!((img.w, img.h), (32, 32));
+        assert!(img.px.iter().all(|p| p[3] == 1.0));
+    }
+
+    #[test]
     fn scanline_render_uses_keyed_3d_transforms() {
         use crate::model::{Interp, Value};
 
@@ -4539,15 +4931,20 @@ mod tests {
 
     #[test]
     fn scanline_render_draws_a_particle3d_emitter() {
+        if !NodeKind::Particle3D.is_creatable() { return; } // gated in Master
         let fmt = Format { width: 160, height: 90, ..Format::default() };
         let mut g = Graph::new();
         let emitter = g.add_node(NodeKind::Particle3D, [200.0, 0.0]);
         {
             let n = g.node_mut(emitter).unwrap();
             n.set_f("birth_rate", 120.0);
-            n.set_f("longevity", 4.0);
-            n.set_f("velocity", 0.0);
-            n.set_f("size", 0.8);
+            n.set_f("shape", 0.0);
+            n.set_f("velocity_y", 0.0);
+            n.set_f("gravity_y", 0.0);
+            n.set_f("size_start", 0.8);
+            n.set_f("size_end", 0.8);
+            n.set_f("life_min", 4.0);
+            n.set_f("life_max", 4.0);
         }
         let camera = g.add_node(NodeKind::Camera3D, [200.0, 150.0]);
         g.node_mut(camera).unwrap().set_f("translate_z", 5.0);
@@ -4557,6 +4954,94 @@ mod tests {
         assert_eq!((img.w, img.h), (160, 90));
         let opaque = img.px.iter().filter(|p| p[3] > 0.01).count();
         assert!(opaque > 0, "the 3D Particles node must rasterise visible sprites");
+    }
+
+    #[test]
+    fn particle_motion_blur_stretches_the_sprite() {
+        if !NodeKind::Particle3D.is_creatable() { return; }
+        let fmt = Format { width: 128, height: 72, ..Format::default() };
+        let mut g = Graph::new();
+        let emitter = g.add_node(NodeKind::Particle3D, [200.0, 0.0]);
+        {
+            let n = g.node_mut(emitter).unwrap();
+            n.set_f("birth_rate", 30.0);
+            n.set_f("shape", 0.0);
+            n.set_f("velocity_y", 2.5);
+            n.set_f("velocity_variance", 0.0);
+            n.set_f("gravity_y", 0.0);
+            n.set_f("turbulence", 0.0);
+            n.set_f("drag", 0.0);
+            n.set_f("simulation_start", 8.0);
+            n.set_f("life_min", 3.0);
+            n.set_f("life_max", 3.0);
+            n.set_f("size_start", 0.25);
+            n.set_f("size_end", 0.25);
+        }
+        let camera = g.add_node(NodeKind::Camera3D, [200.0, 150.0]);
+        g.node_mut(camera).unwrap().set_f("translate_z", 6.0);
+        let render = scanline_rig(&mut g, emitter, camera);
+        let count = |img: &crate::engine::Image| -> usize {
+            img.px.iter().filter(|p| p[3] > 0.01).count()
+        };
+        let sharp = Renderer::new().render(&g, render, 0, &fmt).unwrap();
+        let sharp_count = count(&sharp);
+        g.node_mut(emitter).unwrap().set_f("motion_blur", 1.0);
+        let blurred = Renderer::new().render(&g, render, 0, &fmt).unwrap();
+        assert!(
+            count(&blurred) > sharp_count,
+            "stretched sprites should cover more pixels ({sharp_count} -> {})",
+            count(&blurred)
+        );
+    }
+
+    #[test]
+    fn particle_simulation_start_preloads_a_later_state() {
+        if !NodeKind::Particle3D.is_creatable() { return; }
+        let fmt = Format { width: 128, height: 72, ..Format::default() };
+        let mut g = Graph::new();
+        let emitter = g.add_node(NodeKind::Particle3D, [200.0, 0.0]);
+        g.node_mut(emitter).unwrap().set_f("birth_rate", 90.0);
+        let camera = g.add_node(NodeKind::Camera3D, [200.0, 150.0]);
+        g.node_mut(camera).unwrap().set_f("translate_z", 6.0);
+        let render = scanline_rig(&mut g, emitter, camera);
+        let count = |img: &crate::engine::Image| -> usize {
+            img.px.iter().filter(|p| p[3] > 0.01).count()
+        };
+        let head = Renderer::new().render(&g, render, 0, &fmt).unwrap();
+        let head_count = count(&head);
+        g.node_mut(emitter).unwrap().set_f("simulation_start", 150.0);
+        let preloaded = Renderer::new().render(&g, render, 0, &fmt).unwrap();
+        let preloaded_count = count(&preloaded);
+        assert!(
+            preloaded_count > head_count * 3,
+            "frame 0 with Initial State 150 should show an established spray ({head_count} -> {preloaded_count})"
+        );
+        // Visiting other frames first must not change the preloaded state.
+        let mut renderer = Renderer::new();
+        let expected = renderer.render(&g, render, 0, &fmt).unwrap();
+        for frame in [12, 90, 3] {
+            let _ = renderer.render(&g, render, frame, &fmt);
+        }
+        assert_eq!(expected.px, renderer.render(&g, render, 0, &fmt).unwrap().px);
+    }
+
+    #[test]
+    fn particle_scrubbing_is_independent_of_frame_visit_order() {
+        if !NodeKind::Particle3D.is_creatable() { return; }
+        let fmt = Format { width: 96, height: 54, ..Format::default() };
+        let mut g = Graph::new();
+        let emitter = g.add_node(NodeKind::Particle3D, [200.0, 0.0]);
+        g.node_mut(emitter).unwrap().set_f("birth_rate", 90.0);
+        let camera = g.add_node(NodeKind::Camera3D, [200.0, 150.0]);
+        g.node_mut(camera).unwrap().set_f("translate_z", 6.0);
+        let render = scanline_rig(&mut g, emitter, camera);
+        let mut renderer = Renderer::new();
+        let expected = renderer.render(&g, render, 47, &fmt).unwrap();
+        for frame in [0, 30, 12, 44, 3] {
+            let _ = renderer.render(&g, render, frame, &fmt);
+        }
+        let actual = renderer.render(&g, render, 47, &fmt).unwrap();
+        assert_eq!(expected.px, actual.px, "scrubbing must never change frame 47");
     }
 
     #[test]
@@ -4755,6 +5240,207 @@ mod tests {
         assert!(warm[0] > warm[2] && warm[3] > 0.9, "front card missing: {warm:?}");
         assert!(img.pixel_at(20, 20)[3] < 0.05, "top-left should be empty");
         assert!(r.log.iter().all(|m| !m.contains("no Camera3D")));
+    }
+
+    /// The VDB reference comp must load, resolve its numbered frame and decode
+    /// the CC0 volume into the renderer's bounded cache. No volume shading is
+    /// expected yet, so the image itself stays at the render's background.
+    #[test]
+    fn vdb_reference_comp_loads_and_decodes_volume() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let path = std::path::Path::new("Comps/VDB Reference.noda");
+        if !path.exists() {
+            return;
+        }
+        let project = crate::model::Project::load(path).expect("VDB comp must load");
+        let render = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::ScanlineRender)
+            .map(|n| n.id)
+            .expect("VDB comp must contain a ScanlineRender");
+        let mut r = Renderer::new();
+        let img = r
+            .render(&project.graph, render, 0, &project.format)
+            .expect("must render");
+        assert_eq!((img.w, img.h), (1280, 720));
+        let visible = img
+            .px
+            .iter()
+            .filter(|p| (p[0] - 0.02).abs() > 0.01 || (p[1] - 0.03).abs() > 0.01)
+            .count();
+        assert!(visible > 100, "the volume must change pixels: {visible}");
+        assert_eq!(r.volumes.len(), 1, "the CC0 frame must be cached");
+        assert!(
+            r.log.iter().all(|m| !m.contains("cannot read") && !m.contains("no VDB file set")),
+            "unexpected volume load error: {:?}",
+            r.log
+        );
+    }
+
+    /// The HDRI reference comp must light the sample cubes on both backends
+    /// with the same baked irradiance data.
+    #[test]
+    fn hdri_reference_comp_lights_both_backends() {
+        let _gpu_guard = scene::gpu::DEVICE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let path = std::path::Path::new("Comps/HDRI Reference.noda");
+        if !path.exists() {
+            return;
+        }
+        let mut project = crate::model::Project::load(path).expect("HDRI comp must load");
+        project.format.width = 160;
+        project.format.height = 90;
+        let render = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::ScanlineRender)
+            .map(|n| n.id)
+            .expect("HDRI comp must contain a ScanlineRender");
+        let cpu = Renderer::new()
+            .render(&project.graph, render, 0, &project.format)
+            .expect("CPU HDRI render must succeed");
+        let lit = cpu
+            .px
+            .iter()
+            .filter(|p| p[0] > 0.05 || p[1] > 0.05 || p[2] > 0.05)
+            .count();
+        assert!(lit > 100, "HDRI must light visible geometry: {lit}");
+
+        if let Some(node) = project.graph.nodes.iter_mut().find(|n| n.id == render) {
+            let param = node
+                .params
+                .iter_mut()
+                .find(|p| p.key == "backend")
+                .expect("migrated backend parameter");
+            param.value = crate::model::param::Value::Enum(1);
+        }
+        let gpu = Renderer::new()
+            .render(&project.graph, render, 0, &project.format)
+            .expect("GPU HDRI render must succeed");
+        let mut total = 0.0f64;
+        for (a, b) in cpu.px.iter().zip(gpu.px.iter()) {
+            for channel in 0..4 {
+                total += (a[channel] - b[channel]).abs() as f64;
+            }
+        }
+        let mean = total / (160.0 * 90.0 * 4.0);
+        // The environment diffuse path already has a small raster/wgpu normal
+        // interpolation difference. Approximate IBL reflections amplify it a
+        // little, but both backends must still agree on the same lit scene.
+        assert!(mean < 0.11, "GPU HDRI comp drifted from CPU by {mean}");
+    }
+
+    /// The same VDB comp must render through the NanoVDB/wgpu path when the
+    /// GPU backend is selected, staying close to the deterministic CPU frame.
+    #[test]
+    fn vdb_reference_comp_renders_on_the_gpu_backend() {
+        let _gpu_guard = scene::gpu::DEVICE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let path = std::path::Path::new("Comps/VDB Reference.noda");
+        if !path.exists() {
+            return;
+        }
+        let mut project = crate::model::Project::load(path).expect("VDB comp must load");
+        project.format.width = 160;
+        project.format.height = 90;
+        let render = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::ScanlineRender)
+            .map(|n| n.id)
+            .expect("VDB comp must contain a ScanlineRender");
+        let cpu = Renderer::new()
+            .render(&project.graph, render, 0, &project.format)
+            .expect("CPU VDB render must succeed");
+        if let Some(node) = project.graph.nodes.iter_mut().find(|n| n.id == render) {
+            if let Some(param) = node.params.iter_mut().find(|p| p.key == "backend") {
+                param.value = crate::model::param::Value::Int(1);
+            }
+        }
+        let gpu = Renderer::new()
+            .render(&project.graph, render, 0, &project.format)
+            .expect("GPU VDB render must succeed");
+        assert_eq!((gpu.w, gpu.h), (160, 90));
+        let mut total = 0.0f64;
+        for (a, b) in cpu.px.iter().zip(gpu.px.iter()) {
+            for channel in 0..4 {
+                total += (a[channel] - b[channel]).abs() as f64;
+            }
+        }
+        let mean = total / (160.0 * 90.0 * 4.0);
+        assert!(mean < 0.05, "GPU VDB comp drifted from CPU by {mean}");
+    }
+
+    /// Optional playback regression for a user-supplied VDB sequence. Set
+    /// `NODA_TEST_VDB_SEQUENCE` to a `#` pattern such as `shot_#.vdb`; the test
+    /// renders consecutive frames on both backends. `NODA_TEST_VDB_FRAMES`
+    /// defaults to 13. Without the sequence env var it is a no-op.
+    #[test]
+    fn external_vdb_sequence_plays_without_panicking() {
+        let _gpu_guard = scene::gpu::DEVICE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Ok(pattern) = std::env::var("NODA_TEST_VDB_SEQUENCE") else {
+            return;
+        };
+        let path = std::path::Path::new("Comps/VDB Reference.noda");
+        if !path.exists() {
+            return;
+        }
+        let frames = std::env::var("NODA_TEST_VDB_FRAMES")
+            .ok()
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(13)
+            .max(1);
+        let mut project = crate::model::Project::load(path).expect("VDB comp must load");
+        project.format.width = 160;
+        project.format.height = 90;
+        let render = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::ScanlineRender)
+            .map(|n| n.id)
+            .expect("VDB comp must contain a ScanlineRender");
+        for node in &mut project.graph.nodes {
+            if node.kind != NodeKind::VdbIn {
+                continue;
+            }
+            for (key, value) in [
+                ("path", crate::model::Value::Text(pattern.clone())),
+                ("sequence", crate::model::Value::Bool(true)),
+                ("seq_first", crate::model::Value::Int(0)),
+                ("seq_last", crate::model::Value::Int(130)),
+                ("seq_step", crate::model::Value::Int(1)),
+                ("seq_start", crate::model::Value::Int(0)),
+            ] {
+                if let Some(param) = node.param_mut(key) {
+                    param.value = value;
+                }
+            }
+        }
+
+        for backend in [0, 1] {
+            if let Some(node) = project.graph.nodes.iter_mut().find(|n| n.id == render) {
+                if let Some(param) = node.param_mut("backend") {
+                    param.value = crate::model::Value::Int(backend);
+                }
+            }
+            let mut renderer = Renderer::new();
+            for frame in 0..frames {
+                println!("rendering backend {backend} frame {frame}");
+                let image = renderer
+                    .render(&project.graph, render, frame, &project.format)
+                    .unwrap_or_else(|| panic!("backend {backend} frame {frame} returned no image"));
+                assert_eq!((image.w, image.h), (160, 90));
+            }
+        }
     }
 
     /// The 3D Projector comp must survive a round trip and visibly replace the
@@ -5310,6 +5996,41 @@ mod tests {
         assert_eq!(file_in_path(&node, 7), "shot.0030.png");
         assert_eq!(file_in_path(&node, 8), "shot.0030.png");
         assert_eq!(file_in_path(&node, 4), "shot.0010.png");
+    }
+
+    #[test]
+    fn volume_path_maps_a_vdb_sequence_like_filein() {
+        let volume = scene::CompiledVolume {
+            node: 1,
+            name: "Smoke".into(),
+            path: "smoke_####.vdb".into(),
+            sequence: true,
+            seq_first: 10,
+            seq_last: 30,
+            seq_step: 10,
+            seq_start: 5,
+            grids: "*".into(),
+            density_grid: "density".into(),
+            emission_grid: "flames".into(),
+            emission_mode: 0,
+            emission_gain: 2.0,
+            smoke: [0.18, 0.20, 0.24],
+            fire: [1.0, 0.42, 0.09],
+            temperature_grid: "temperature".into(),
+            temperature_scale: 1.0,
+            rgb_grids: [String::new(), String::new(), String::new()],
+            density_threshold: 0.0,
+            density_gamma: 1.0,
+            density_scale: 55.0,
+            steps: 96,
+            coordinate_system: 0,
+            cache_frames: 3,
+            scale: 1.0,
+            parent: scene::Mat4::IDENTITY,
+        };
+        assert_eq!(volume_path(&volume, 5), "smoke_0010.vdb");
+        assert_eq!(volume_path(&volume, 6), "smoke_0020.vdb");
+        assert_eq!(volume_path(&volume, 8), "smoke_0030.vdb");
     }
 
     #[test]

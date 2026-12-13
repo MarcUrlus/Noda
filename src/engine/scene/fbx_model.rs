@@ -202,6 +202,7 @@ fn material_from(map: &HashMap<String, Vec<Prop>>, name: String) -> PbrMaterial 
         // guessing from the specular colour.
         metallic: 0.0,
         roughness: 1.0 - (shininess / 1000.0).sqrt(),
+        reflection: 1.0,
         emissive: [
             emissive[0] * emissive_factor,
             emissive[1] * emissive_factor,

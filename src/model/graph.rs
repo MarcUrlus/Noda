@@ -197,6 +197,10 @@ impl Node {
     pub fn f(&self, key: &str) -> f32 {
         self.param(key).map(|p| p.value.as_f32()).unwrap_or(0.0)
     }
+    /// Float accessor for parameters added after existing comps were saved.
+    pub fn f_or(&self, key: &str, default: f32) -> f32 {
+        self.param(key).map(|p| p.value.as_f32()).unwrap_or(default)
+    }
     pub fn i(&self, key: &str) -> i32 {
         self.param(key).map(|p| p.value.as_i32()).unwrap_or(0)
     }

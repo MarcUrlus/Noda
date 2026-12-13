@@ -26,6 +26,7 @@
 //! * [`obj`] — a Wavefront OBJ/MTL reader.
 //! * [`fbx_model`] — an FBX mesh, material and transform-animation reader.
 //! * [`material`] — the metallic/roughness material and its BRDF.
+//! * [`hdri`] — float equirectangular environment maps and diffuse irradiance.
 //! * [`gpu`] — the opt-in offscreen `wgpu` backend.
 //!
 //! The CPU rasteriser remains the default and the reference: it keeps results
@@ -43,6 +44,7 @@ pub mod compile;
 pub mod fbx_model;
 pub mod gltf;
 pub mod gpu;
+pub mod hdri;
 pub mod icons;
 pub mod import;
 pub mod material;
@@ -50,8 +52,15 @@ pub mod math;
 pub mod mesh;
 pub mod model;
 pub mod obj;
+pub mod particle_gpu;
+pub mod particle_render;
+pub mod particle_system;
 pub mod particles;
+pub mod primitives;
+pub mod radiance;
 pub mod raster;
+pub mod volume;
+pub mod volume_gpu;
 pub mod text_mesh;
 
 pub use alembic::{load_abc, parse_abc};
@@ -61,15 +70,17 @@ pub use compile::{
     camera_from_node, card_world, card_world_with_aspect, compile, compile_with_aspect,
     light_world, material_from_node, scene_camera, text_image, text_world, transform_world,
     CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledProjector,
-    CompiledText, CompiledTransform, LightKind, LightLinkMode, ScenePlan, TextStyle,
+    CompiledText, CompiledTransform, CompiledVolume, LightKind, LightLinkMode, ScenePlan, TextStyle,
 };
 pub use fbx_model::{load_fbx, parse_fbx_model};
 pub use gltf::{load_glb, load_gltf, parse_glb, parse_gltf};
-pub use gpu::{GpuRenderer, GpuSceneError};
+pub use gpu::{GpuRenderer, GpuSceneError, GpuVolumeDraw};
+pub use hdri::HdriMap;
 pub use icons::{icon_mesh, IconKind, LIGHT_TYPE_OPTIONS};
 pub use import::{load_model, EXTENSIONS as MODEL_EXTENSIONS, FORMAT_SUMMARY as MODEL_FORMATS};
 pub use material::{
-    shade as shade_pbr, Displacement, DisplacementDirection, PbrMaterial,
+    environment_diffuse, environment_specular, shade as shade_pbr, Displacement,
+    DisplacementDirection, PbrMaterial,
 };
 pub use math::{Mat4, Vec3, Vec4};
 pub use mesh::{parse_obj, Mesh, MeshVertex};
@@ -78,9 +89,20 @@ pub use model::{
 };
 pub use obj::{load_obj, parse_mtl, parse_obj_model, MtlLibrary};
 pub use particles::{
-    billboard_world, billboard_world_rotated, simulate_particles, sprite_image,
-    sprite_world_emitter, EmitterParams, EmitterShape, FxEmitter, Particle, ParticleSprite,
+    billboard_world, billboard_world_rotated, motion_blur_world, sprite_image,
+    sprite_world_emitter,
 };
+pub use particle_system::{
+    CpuSimulator, EmitterConfig, ParticleSimulator, SNAPSHOT_INTERVAL, SHAPE_BOX, SHAPE_OPTIONS,
+    SHAPE_POINT, SHAPE_SPHERE,
+};
+pub use primitives::{generate as generate_primitive, Primitive, PRIMITIVE_OPTIONS};
+pub use volume::{
+    density_unit, frame_path as vdb_frame_path, load_frame as load_vdb_frame, raymarch, wants_grid,
+    VolumeCache, VolumeError, VolumeFrame, VolumeGrid, VolumeShading, VolumeTransform, VolumeVoxel,
+    EmissionMode, REFERENCE_DENSITY_PEAK,
+};
+pub use volume_gpu::{build_from_file as build_gpu_volume, GpuVolumeBuffer, GpuVolumeError};
 pub use raster::{
     rasterise, rasterise_projected, rasterise_scene, CardInstance, MeshInstance, ProjectorInstance,
     RasterSettings,

@@ -3,6 +3,167 @@
 Noda is a node-based float compositor written in Rust. This is the portable
 Windows distribution for the 0.22 line.
 
+## VDB test build (local, not published)
+
+Asset: `Noda-Portable-0.22-vdb.zip`
+
+SHA-256:
+
+```text
+0c5497cb248231846d02004260d756bbdaf45d0db77b1234514f6edd32a7765f
+```
+
+The packaged executable is `noda.exe` beside `Noda.cmd`. Its SHA-256 is:
+
+```text
+9179a7504368457a0901bac1bfefc12fa1f38ebda54cb33830f769f71b6ab0a9
+```
+
+This build closes the VDB workstream on `master`. It adds **VDB Volume**
+(`VdbIn`) with native OpenVDB reading, numbered frame sequences, a bounded
+frame cache, deterministic CPU raymarching and an experimental NanoVDB/wgpu
+raymarch. Shading supports **Heat**, **Blackbody** and **RGB Grids**, plus
+density threshold and gamma.
+
+The ZIP contains `Comps/VDB Reference.noda` for the CPU path and
+`Comps/VDB Reference GPU.noda` for the GPU path, together with the CC0
+JangaFX campfire frame at `tests/fixtures/vdb/smallCampfire_0000.vdb` and
+`docs/VDB-TEST-BUILD.md`. 220 files are checksummed and the archive has 221
+entries. `noda.exe --selftest` and all packaged checksums passed.
+
+This is a test distribution, not a replacement for the published 0.22 asset
+below. The GitHub draft was not refreshed with this ZIP.
+
+## VDB picker-fix addendum (local, not published)
+
+Asset: `Noda-Portable-0.22-vdb-picker.zip`
+
+SHA-256:
+
+```text
+b4d78252fd3dbc921d0d3314c908de90183c917d23f0aa4713fa1e2f8565e30b
+```
+
+`noda.exe` SHA-256:
+
+```text
+ddcf7c0f84abced1f713ddfc166d1b4ce9f6348067e2acb6cbb3d23797ceecff
+```
+
+The **File** browser on `VdbIn` now filters for `.vdb` files and detects the
+numbered sequence beside the selected frame. It sets the path pattern,
+First/Last File, Frame Step and Timeline Start automatically; a **Seq** button
+rescans typed paths. Unpadded Embergen sequences such as
+`embergen_gasoline_explosion_a_#.vdb` are supported.
+
+With `NODA_TEST_VDB_FILE` pointing at a frame of
+`VDB/Gasoline_Explosion_01`, validation confirmed 131 frames (`0–130`, step
+`1`) and grids `density`, `flames`, `temperature`. Full release suite: 1208
+library tests, 2 binary tests, 1 NanoVDB integration test and 3 VDB golden
+tests passed. Packaged selftest and checksums passed. The public 0.22 asset
+and GitHub draft remain unchanged.
+
+## VDB playback-fix addendum (local, not published)
+
+Asset: `Noda-Portable-0.22-vdb-playback-fix.zip`
+
+SHA-256:
+
+```text
+3b96a3f7f41013f6e6e65d50ee829a2bfa2459c4eb311b337bc58e3414a2c58b
+```
+
+`noda.exe` SHA-256:
+
+```text
+6c3985f4b209a5adf20f1919d76223b16bc48183f3386bb6e358483fb2fcee6e
+```
+
+Playing an EmberGen VDB sequence aborted Noda after the first frames. The
+cause was the CPU-only `vdb-rs` tree decoder: a BLOSC-compressed Embergen grid
+descriptor made it request an allocation of over one terabyte. CPU frame
+loading now uses the same OpenVDB-rs decoder as the GPU path, and empty or
+inverted grid bounding boxes are treated as empty samplers instead of dense
+allocations.
+
+The optional `external_vdb_sequence_plays_without_panicking` regression played
+all 131 frames of `Gasoline_Explosion_01` on both CPU and GPU without a crash.
+The final release suite passed 1211 library tests, 2 binary tests, 1 NanoVDB
+integration test and 3 VDB golden tests. The packaged `noda.exe --selftest`,
+all 220 checksums and all 221 ZIP entries passed. The public 0.22 asset and
+GitHub draft remain unchanged.
+
+## VDB axis/density fix addendum (local, not published)
+
+Asset: `Noda-Portable-0.22-vdb-axis-density-fix.zip`
+
+SHA-256:
+
+```text
+931703528cbc20a1f4004fb157b05e5dadfe2a347d7b84defe0c573ef241aab5
+```
+
+`noda.exe` SHA-256:
+
+```text
+575c2756596bacb3a7074472c07234b7c837696a858771b31aac840b89840f95
+```
+
+Marc reported that the Gasoline Embergen volume loaded on its side and that
+the render was unusable. The two causes were independent: `VdbIn`'s
+`Coordinate System` was compiled but not applied, and a fixed density scale
+designed around the low-density campfire fixture saturated high-density
+Embergen grids. `Z-up (Blender)` now rotates the volume -90° about X into
+Noda's Y-up scene; `Y-up (Maya)` remains unchanged. Each frame's density peak
+is normalised to a common reference before `Density Scale`, on both CPU and
+GPU, and `Density Threshold` is applied in the normalised units.
+
+The build adds `Comps/VDB Test1 Fixed.noda` and its GPU variant. They keep the
+user's original comp untouched and use a centred 35 mm camera at
+`(0, -70, 650)`, Heat emission gain 0.8, Density Scale 55, Density Gamma 1
+and 96 ray steps. Frames 27 and 70 render upright and readable; CPU and GPU
+frame 27 match within quantisation.
+
+Full release suite: 1212 library tests, 2 binary tests, 1 NanoVDB integration
+test and 3 VDB golden tests passed; 0 failed. The optional 131-frame playback
+regression passed on both backends. Packaged selftest and all 223 checksums
+passed. The public 0.22 asset and GitHub draft remain unchanged.
+
+## VDB cinematic shading addendum (local, not published)
+
+Asset: `Noda-Portable-0.22-vdb-cinematic.zip`
+
+SHA-256:
+
+```text
+dbd99c78a778a9cd8ae9d56936c2bc49600b408ef529d779cc77a59ba276ce8b
+```
+
+`noda.exe` SHA-256:
+
+```text
+98b664cb0e781782738d24035868d8d2afb83abda4b65241ea7d6a47ccf0851f
+```
+
+Marc compared Noda with the shaded `Gasoline Explosion` preview from the source
+asset. The preview contains Embergen render setup that is not stored in the
+VDB: the sequence only has `density`, `flames` and `temperature`, with no colour
+grid, lighting, floor or shadow. Noda can only reproduce the look by shading
+those fields.
+
+`VdbIn` now has **Smoke Colour** and **Fire Colour** parameters. **Emission
+Gain** also scales emissive intensity in Blackbody and RGB Grids, not just Heat.
+`Comps/Gasoline Explosion Cinematic.noda` and its GPU variant use dark smoke
+`(0.018, 0.018, 0.021)`, fire `(1.0, 0.34, 0.035)`, Blackbody with Kelvin Scale
+1500, Emission Gain 2, Density Scale 55, Density Gamma 1 and a 42 mm camera at
+`(0, -70, 560)` on black. CPU and GPU frame 27 match within quantisation.
+
+Full release suite: 1213 library tests, 2 binary tests, 1 NanoVDB integration
+test and 3 VDB golden tests passed; 0 failed. The optional 131-frame playback
+regression passed on both backends. Packaged selftest and all 225 checksums
+passed. The ground grid and volumetric floor shadow from the preview are still
+render setup, not VDB data, and are not part of this build.
+
 ## Download
 
 Asset: `Noda-Portable-0.22.zip`

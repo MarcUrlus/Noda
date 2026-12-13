@@ -22,6 +22,10 @@ for exact resolved versions.
 * eframe, egui, egui_glow, glow, image, pyo3 — MIT OR Apache-2.0.
 * wgpu, wgpu-core, wgpu-hal, wgpu-types, naga, pollster — MIT OR Apache-2.0.
 * exr, openfx — BSD-3-Clause.
+* vdb-rs and OpenVDB-rs — MIT. vdb-rs vendors the C codecs
+  blosc-src/lz4-sys; OpenVDB-rs uses flate2, lz4_flex and half. Their
+  notices remain in the dependency distribution. Neither crate links
+  against the C++ OpenVDB library.
 * serde, serde_json, rayon, rfd, libloading, fontdue — MIT and/or
   Apache-2.0 according to each crate's metadata.
 * ort and ort-sys — MIT OR Apache-2.0. They are built with dynamic
@@ -110,9 +114,9 @@ compiler and the CPU scanline rasteriser were all written for this project.
   The metallic/roughness material model and the GGX/Smith/Schlick BRDF are
   standard glTF-style physically based shading, implemented here from the
   published equations; no Fyrox code was used.
-* The OBJ icon meshes in `3DIcons/` (camera, point, direct, ambient and planar
-  light) were supplied for this project and are embedded in the binary at
-  build time. They are not third-party assets.
+* The icon meshes in `3DIcons/` (camera, projector, VDB volume, point, direct,
+  ambient and planar light) were supplied for this project and are embedded in
+  the binary at build time. They are not third-party assets.
 * `Comps/SampleCube.glb` is generated from vertices and a material written by
   `tools/make_3d_samples.py`. It contains no downloaded or third-party model.
 * Blender's OpenColorIO setup was consulted as a usage reference only, as

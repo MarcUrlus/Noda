@@ -16,5 +16,3 @@
 
 # WorkBuddy session data is project-local, not publication material.
 /.workbuddy-ai/
-
-*.log

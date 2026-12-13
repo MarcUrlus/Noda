@@ -3,8 +3,9 @@
 //! The supplied source files ship in `3DIcons/` next to the compositor. They
 //! are embedded at compile time so the portable build needs no extra files: a
 //! light, camera or projector placed in a graph always has its icon. The older
-//! lights use the OBJ meshes, Spot uses a generated cone, and the camera and
-//! projector use the supplied `Camera.glb` and `3DProjector.glb`. The viewport
+//! lights use the OBJ meshes, Spot uses a generated cone, and the camera,
+//! projector and VDB volume use the supplied `Camera.glb`, `3DProjector.glb`
+//! and `VDBIcon.glb`. The viewport
 //! joins paired triangles back into quad outlines so no false diagonal appears
 //! in the wireframe. Meshes are parsed once, lazily, on first use.
 
@@ -16,6 +17,7 @@ use super::mesh::{parse_obj, Mesh, MeshVertex};
 
 const CAMERA_GLB: &[u8] = include_bytes!("../../../3DIcons/Camera.glb");
 const PROJECTOR_GLB: &[u8] = include_bytes!("../../../3DIcons/3DProjector.glb");
+const VDB_GLB: &[u8] = include_bytes!("../../../3DIcons/VDBIcon.glb");
 const POINT_LIGHT_OBJ: &str = include_str!("../../../3DIcons/PointLight.obj");
 const DIRECT_LIGHT_OBJ: &str = include_str!("../../../3DIcons/DirectLight.obj");
 const AMBIENT_LIGHT_OBJ: &str = include_str!("../../../3DIcons/AmblightLight.obj");
@@ -23,13 +25,15 @@ const PLANAR_LIGHT_OBJ: &str = include_str!("../../../3DIcons/PlanarLight.obj");
 
 /// The five light types share one node; the enum parameter picks the icon and
 /// the light's shading behaviour.
-pub const LIGHT_TYPE_OPTIONS: &[&str] = &["Point", "Direct", "Ambient", "Area", "Spot"];
+pub const LIGHT_TYPE_OPTIONS: &[&str] = &["Point", "Direct", "Ambient", "Area", "Spot", "HDRI"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconKind {
     Camera,
     /// Camera-like projector drawn from the supplied `3DProjector.glb`.
     Projector,
+    /// Sparse volume marker drawn from the supplied `VDBIcon.glb`.
+    Vdb,
     PointLight,
     DirectLight,
     AmbientLight,
@@ -152,11 +156,16 @@ fn projector_icon_mesh() -> Mesh {
     glb_icon_mesh(PROJECTOR_GLB, "Projector")
 }
 
+fn vdb_icon_mesh() -> Mesh {
+    glb_icon_mesh(VDB_GLB, "Vdb")
+}
+
 /// A parsed, immutable icon mesh. Blending modes and colours are applied by
 /// the viewport at draw time, so one shared mesh serves every instance.
 pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
     static CAMERA: OnceLock<Mesh> = OnceLock::new();
     static PROJECTOR: OnceLock<Mesh> = OnceLock::new();
+    static VDB: OnceLock<Mesh> = OnceLock::new();
     static POINT: OnceLock<Mesh> = OnceLock::new();
     static DIRECT: OnceLock<Mesh> = OnceLock::new();
     static AMBIENT: OnceLock<Mesh> = OnceLock::new();
@@ -166,6 +175,7 @@ pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
     let (cell, obj) = match kind {
         IconKind::Camera => (&CAMERA, None),
         IconKind::Projector => (&PROJECTOR, None),
+        IconKind::Vdb => (&VDB, None),
         IconKind::PointLight => (&POINT, Some(POINT_LIGHT_OBJ)),
         IconKind::DirectLight => (&DIRECT, Some(DIRECT_LIGHT_OBJ)),
         IconKind::AmbientLight => (&AMBIENT, Some(AMBIENT_LIGHT_OBJ)),
@@ -178,6 +188,8 @@ pub fn icon_mesh(kind: IconKind) -> &'static Mesh {
             camera_icon_mesh()
         } else if kind == IconKind::Projector {
             projector_icon_mesh()
+        } else if kind == IconKind::Vdb {
+            vdb_icon_mesh()
         } else if kind == IconKind::SpotLight {
             spot_icon_mesh()
         } else if kind == IconKind::Emitter {
@@ -242,10 +254,22 @@ mod tests {
     }
 
     #[test]
+    fn vdb_icon_uses_the_supplied_glb() {
+        let model = parse_glb(VDB_GLB).expect("VDBIcon.glb must parse");
+        let expected_triangles: usize = model.parts.iter().map(|p| p.mesh.triangle_count()).sum();
+        let icon = icon_mesh(IconKind::Vdb);
+        assert_eq!(icon.name, "Vdb");
+        assert_eq!(icon.triangle_count(), expected_triangles);
+        assert!(icon.triangle_count() >= 10, "VDB GLB should carry real geometry");
+    }
+
+    #[test]
     fn every_embedded_icon_parses_to_real_geometry() {
         for kind in [
             IconKind::Camera,
             IconKind::Projector,
+            IconKind::Vdb,
+            IconKind::Emitter,
             IconKind::PointLight,
             IconKind::DirectLight,
             IconKind::AmbientLight,

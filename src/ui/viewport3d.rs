@@ -22,14 +22,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bytemuck::Zeroable;
 use egui::{Color32, PointerButton, Pos2, Rect, Sense, Stroke};
 
 use crate::engine::scene::compile::{spot_cosines, spot_weight};
+use crate::engine::scene::particle_system::{
+    scene_vec3, CpuSimulator, EmitterConfig, Particle as SimParticle, ParticleSimulator,
+    SNAPSHOT_INTERVAL,
+};
 use crate::engine::scene::{
-    billboard_world_rotated, icon_mesh, light_world, simulate_particles, sprite_world_emitter,
-    transform_world, Camera, CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight,
-    CompiledModel, CompiledText,
-    CompiledTransform, Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
+    billboard_world_rotated, icon_mesh, light_world, motion_blur_world, sprite_world_emitter,
+    transform_world, Camera, CompiledCamera,
+    CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledText, CompiledTransform,
+    Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
 use crate::engine::{DisplayEncode, Image};
 use crate::model::{Graph, Node, NodeId, NodeKind, Value};
@@ -246,6 +251,9 @@ pub struct Viewport3D {
     /// Camera backdrop plates, keyed by (camera node, path). `None` records a
     /// failed decode so a missing file does not retry on every repaint.
     bg_textures: HashMap<(NodeId, String), Option<egui::TextureHandle>>,
+    /// Snapshot cache shared by the viewport particle preview and picker.
+    particle_cpu: CpuSimulator,
+    particle_config: Option<EmitterConfig>,
 }
 
 impl Viewport3D {
@@ -397,6 +405,8 @@ impl Default for Viewport3D {
             drag_view: None,
             textures: HashMap::new(),
             bg_textures: HashMap::new(),
+            particle_cpu: CpuSimulator::with_interval(SNAPSHOT_INTERVAL),
+            particle_config: None,
         }
     }
 }
@@ -961,7 +971,7 @@ fn draw_subview(
                 .map_or(false, |f| hit_gizmo_frame(&view, rect, f, p, state.transform_space).is_some());
             if !over_gizmo {
                 let hit = pick_card(scene.plan, &view, rect, p)
-                    .or_else(|| pick_particles(scene.plan, &view, rect, p, scene.frame, scene.fps))
+                    .or_else(|| pick_particles(state, scene.plan, &view, rect, p, scene.frame, scene.fps))
                     .or_else(|| {
                         pick_model(scene.plan, &view, rect, p, scene.textures, scene.frame, scene.fps)
                     })
@@ -1464,7 +1474,7 @@ fn viewport_light_rgb(
     let mut rgb = [0.18, 0.18, 0.18];
     for light in lights {
         let (direction, weight) = match light.kind {
-            LightKind::Ambient => (normal, 0.35),
+            LightKind::Ambient | LightKind::Hdri => (normal, 0.35),
             LightKind::Direct => {
                 let l = light.world.transform_vector(Vec3::Z);
                 (if l.length() > 1.0e-5 { l.normalized() } else { normal }, 1.0)
@@ -1722,6 +1732,18 @@ fn draw_icons(
             &emitter.parent,
             IconKind::Emitter,
             Color32::from_rgb(200, 150, 240),
+            1.0,
+            filled,
+        );
+    }
+    for volume in &plan.volumes {
+        draw_icon_mesh(
+            painter,
+            view,
+            rect,
+            &volume.parent,
+            IconKind::Vdb,
+            Color32::from_rgb(255, 170, 90),
             1.0,
             filled,
         );
@@ -2068,12 +2090,29 @@ fn view_axes(view: &View) -> (Vec3, Vec3) {
     )
 }
 
-fn particle_colour(emitter: &CompiledEmitter, t: f32) -> [f32; 4] {
-    let mut c = [0.0; 4];
-    for i in 0..4 {
-        c[i] = emitter.start_colour[i] + (emitter.end_colour[i] - emitter.start_colour[i]) * t;
+/// Replay one emitter with the viewport's snapshot cache. Swapping emitter or
+/// settings clears the cache so a slider edit is reflected immediately.
+fn simulate_emitter(
+    state: &mut Viewport3D,
+    emitter: &CompiledEmitter,
+    frame: i32,
+    fps: f32,
+) -> Vec<SimParticle> {
+    if state.particle_config != Some(emitter.config) {
+        state.particle_cpu.clear();
+        state.particle_config = Some(emitter.config);
     }
-    c
+    let mut pool = vec![
+        SimParticle::zeroed();
+        emitter.config.max().min(crate::engine::scene::particle_system::MAX_PARTICLES)
+    ];
+    state.particle_cpu.simulate_into(
+        &emitter.config,
+        frame.saturating_add(emitter.simulation_start),
+        fps,
+        &mut pool,
+    );
+    pool.into_iter().filter(|p| p.alive()).collect()
 }
 
 fn draw_particles(
@@ -2088,41 +2127,62 @@ fn draw_particles(
         return;
     }
     let (right, up) = view_axes(view);
-    for emitter in &scene.plan.emitters {
-        if !scene.textures.contains_key(&emitter.node) {
+    let forward = right.cross(up) * -1.0;
+    // Collect first so the mutable snapshot cache is not borrowed while the
+    // painter consumes the texture handle.
+    let frames: Vec<(NodeId, Vec<SimParticle>)> = scene
+        .plan
+        .emitters
+        .iter()
+        .filter(|e| scene.textures.contains_key(&e.node))
+        .map(|e| (e.node, simulate_emitter(state, e, scene.frame, scene.fps)))
+        .collect();
+    for (node_id, particles) in frames {
+        let Some(emitter) = scene.plan.emitters.iter().find(|e| e.node == node_id) else {
             continue;
-        }
+        };
         let tex = texture_for(state, ctx, scene, emitter.node, scene.frame);
         let corners = unit_quad_corners();
-        let fyrox = emitter.params.fx.as_ref();
-        for q in simulate_particles(&emitter.params, scene.frame, scene.fps, emitter.parent) {
-            let position = if emitter.params.world_space() {
-                q.p
-            } else {
-                emitter.parent.transform_point(q.p)
-            };
-            let (size, rotation, colour) = if let Some(fx) = fyrox {
-                let fade = if fx.fadeout_margin > 0.0 {
-                    1.0 - ((position - view.eye).length() - fx.visible_distance)
-                        / fx.fadeout_margin
+        for p in particles {
+            let position = emitter.parent.transform_point(scene_vec3(p.position()));
+            let size = p.size() * emitter.scale;
+            let colour = p.tint();
+            let velocity = Vec3::new(
+                p.velocity_life[0],
+                p.velocity_life[1],
+                p.velocity_life[2],
+            );
+            let world_velocity = emitter.parent.transform_vector(velocity);
+            let world = if emitter.motion_blur > 0.0 {
+                if emitter.face_camera {
+                    motion_blur_world(
+                        right,
+                        up,
+                        forward,
+                        position,
+                        size,
+                        p.shape[2],
+                        world_velocity,
+                        emitter.motion_blur,
+                    )
                 } else {
-                    1.0
-                };
-                let mut c = q.colour;
-                c[3] *= fade.clamp(0.0, 1.0);
-                (q.size * emitter.params.scale, q.rotation, c)
+                    let plane_right = emitter.parent.transform_vector(Vec3::X).normalized();
+                    let plane_up = emitter.parent.transform_vector(Vec3::Y).normalized();
+                    motion_blur_world(
+                        plane_right,
+                        plane_up,
+                        plane_right.cross(plane_up) * -1.0,
+                        position,
+                        size,
+                        p.shape[2],
+                        world_velocity,
+                        emitter.motion_blur,
+                    )
+                }
+            } else if emitter.face_camera {
+                billboard_world_rotated(right, up, position, size, p.shape[2])
             } else {
-                let t = (q.age / q.life).clamp(0.0, 1.0);
-                (
-                    emitter.size * emitter.params.scale,
-                    0.0,
-                    particle_colour(emitter, t),
-                )
-            };
-            let world = if emitter.params.face_camera() {
-                billboard_world_rotated(right, up, position, size, rotation)
-            } else {
-                sprite_world_emitter(emitter.parent, position, size, rotation)
+                sprite_world_emitter(emitter.parent, position, size, p.shape[2])
             };
             let screen: Vec<Option<Pos2>> = corners
                 .iter()
@@ -2132,18 +2192,33 @@ fn draw_particles(
                 continue;
             }
             let pts: Vec<Pos2> = screen.iter().filter_map(|s| *s).collect();
-            if state.show_filled {
-                let tint = Color32::from_rgba_unmultiplied(
-                    (colour[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (colour[1].clamp(0.0, 1.0) * 255.0) as u8,
-                    (colour[2].clamp(0.0, 1.0) * 255.0) as u8,
-                    (colour[3].clamp(0.0, 1.0) * 255.0) as u8,
-                );
+            if state.show_filled || state.show_card_textures {
+                let tint = if emitter.blend_additive {
+                    // egui blends premultiplied vertex colours with
+                    // `src + dst * (1 - src.a)`. A zero-alpha vertex colour
+                    // carrying the particle's premultiplied light therefore
+                    // adds it to the viewport instead of dimming brighter
+                    // sprites underneath.
+                    let a = colour[3].clamp(0.0, 1.0);
+                    Color32::from_rgba_premultiplied(
+                        (colour[0].clamp(0.0, 1.0) * a * 255.0) as u8,
+                        (colour[1].clamp(0.0, 1.0) * a * 255.0) as u8,
+                        (colour[2].clamp(0.0, 1.0) * a * 255.0) as u8,
+                        0,
+                    )
+                } else {
+                    Color32::from_rgba_unmultiplied(
+                        (colour[0].clamp(0.0, 1.0) * 255.0) as u8,
+                        (colour[1].clamp(0.0, 1.0) * 255.0) as u8,
+                        (colour[2].clamp(0.0, 1.0) * 255.0) as u8,
+                        (colour[3].clamp(0.0, 1.0) * 255.0) as u8,
+                    )
+                };
                 let mut mesh = egui::Mesh::default();
                 mesh.texture_id = tex.id();
-                for (k, p) in pts.iter().enumerate() {
+                for (k, p2) in pts.iter().enumerate() {
                     mesh.vertices.push(egui::epaint::Vertex {
-                        pos: *p,
+                        pos: *p2,
                         uv: egui::pos2(QUAD_UVS[k][0], QUAD_UVS[k][1]),
                         color: tint,
                     });
@@ -2174,6 +2249,7 @@ fn draw_particles(
 }
 
 fn pick_particles(
+    state: &mut Viewport3D,
     plan: &ScenePlan,
     view: &View,
     rect: Rect,
@@ -2185,19 +2261,11 @@ fn pick_particles(
         return None;
     }
     for emitter in &plan.emitters {
-        for q in simulate_particles(&emitter.params, frame, fps, emitter.parent) {
-            let position = if emitter.params.world_space() {
-                q.p
-            } else {
-                emitter.parent.transform_point(q.p)
-            };
+        for p in simulate_emitter(state, emitter, frame, fps) {
+            let position = emitter.parent.transform_point(scene_vec3(p.position()));
             let Some(screen) = view.screen(position, rect) else { continue };
             let depth = (-view.view.transform_point(position).z).max(view.near);
-            let size = if emitter.params.is_fyrox() {
-                q.size * emitter.params.scale
-            } else {
-                emitter.size * emitter.params.scale
-            };
+            let size = p.size() * emitter.scale;
             let radius = (view.pixel_at(depth, rect) * size * 0.5).max(3.0);
             if (pointer - screen).length() <= radius {
                 return Some(emitter.node);
@@ -3240,13 +3308,26 @@ fn apply_drag_frame_keyed(
             if parent[axis].abs() < 1e-6 {
                 return changed;
             }
-            changed |= set_f_if_changed(
-                node,
-                &format!("scale_{}", axis_name(axis)),
-                drag.start_scale[axis] * factor,
-                frame,
-                auto_key,
-            );
+            let value = drag.start_scale[axis] * factor;
+            if node.kind == NodeKind::Model3D && node.b("uniform_scale") {
+                for i in 0..3 {
+                    changed |= set_f_if_changed(
+                        node,
+                        &format!("scale_{}", axis_name(i)),
+                        value,
+                        frame,
+                        auto_key,
+                    );
+                }
+            } else {
+                changed |= set_f_if_changed(
+                    node,
+                    &format!("scale_{}", axis_name(axis)),
+                    value,
+                    frame,
+                    auto_key,
+                );
+            }
         }
     }
     changed
@@ -4052,9 +4133,18 @@ mod tests {
             area_samples: 1,
             spot_angle: 30.0,
             spot_penumbra: 0.0,
+            hdri_path: String::new(),
+            hdri_rotation: 0.0,
+            hdri_samples: 32,
+            hdri_specular: 1.0,
+            hdri_ao_strength: 0.5,
+            hdri_ao_samples: 8,
+            hdri_ao_radius: 5.0,
+            hdri_map: None,
             cast_shadow: false,
             shadow_softness: 0.0,
             shadow_bias: 0.0,
+            self_shadow: true,
             link_mode: crate::engine::scene::LightLinkMode::All,
             link_targets: Vec::new(),
         };

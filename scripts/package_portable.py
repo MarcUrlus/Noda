@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import sys
 import zipfile
@@ -23,11 +24,14 @@ from pathlib import Path
 from check_shortcuts import verify_shortcuts
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "dist" / "Noda-Portable"
+PACKAGE = Path(
+    os.environ.get("NODA_PACKAGE_DIR", ROOT / "dist" / "Noda-Portable")
+)
 DOCS = (
     ROOT / "docs" / "manuel-utilisateur-fr.md",
     ROOT / "docs" / "user-manual-en.md",
     ROOT / "docs" / "KEYBOARD-SHORTCUTS.md",
+    ROOT / "docs" / "VDB-TEST-BUILD.md",
 )
 
 
@@ -51,6 +55,29 @@ def prepare_package() -> None:
         if not doc.is_file():
             raise SystemExit(f"missing shipped document: {doc}")
         shutil.copy2(doc, docs_dir / doc.name)
+
+    # The HDRI reference comp uses a project-relative EXR, so ship the fixture
+    # and its provenance note with the same layout as the source tree.
+    hdri_src = ROOT / "tests" / "fixtures" / "hdri"
+    hdri_dst = PACKAGE / "tests" / "fixtures" / "hdri"
+    hdri_dst.mkdir(parents=True, exist_ok=True)
+    for name in ("studio_blue_warm.exr", "SOURCE.txt"):
+        source = hdri_src / name
+        if not source.is_file():
+            raise SystemExit(f"missing shipped HDRI fixture: {source}")
+        shutil.copy2(source, hdri_dst / name)
+
+    for name in (
+        "HDRI Reference.noda",
+        "HDRI Reference GPU.noda",
+        "3D Particles Native.noda",
+        "3D Particles Sprite.noda",
+        "ParticleSprite.png",
+    ):
+        source = ROOT / "Comps" / name
+        if not source.is_file():
+            raise SystemExit(f"missing shipped reference comp: {source}")
+        shutil.copy2(source, PACKAGE / "Comps" / name)
 
     files = sorted(
         p for p in PACKAGE.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"

@@ -159,6 +159,29 @@ fn sequence_timeline_range(sequence: &Sequence) -> (i32, i32) {
     (0, sequence.timeline_span().max(0))
 }
 
+/// Resolve which FileIn an OS drop belongs to. The node painted under the
+/// pointer wins, then the inspector selection, then a marquee selection. A
+/// non-FileIn target is ignored so the drop creates a new node instead of
+/// changing an unrelated operator's parameters.
+fn file_in_drop_target(
+    graph: &Graph,
+    view: &graphview::GraphViewState,
+    pointer: Option<Pos2>,
+    selected: Option<NodeId>,
+    selection: &[NodeId],
+) -> Option<NodeId> {
+    let is_file_in = |id: &NodeId| {
+        graph
+            .node(*id)
+            .is_some_and(|node| node.kind == NodeKind::FileIn)
+    };
+    pointer
+        .and_then(|p| view.node_at_screen(graph, p))
+        .filter(is_file_in)
+        .or_else(|| selected.filter(is_file_in))
+        .or_else(|| selection.iter().copied().find(is_file_in))
+}
+
 enum RenderEvent {
     Frame {
         frame: i32,
@@ -1455,6 +1478,57 @@ const CHANNEL_MANAGER_STEP: f32 = 44.0;
 /// minimum, while the height grows with the number of EXR passes.
 const AOV_CONTACT_COLUMNS: usize = 3;
 const AOV_CONTACT_TILE_PX: f32 = 640.0;
+
+/// What the user picked from File › Open Recent.
+enum RecentChoice {
+    None,
+    Open(PathBuf),
+    Clear,
+}
+
+/// Body of the File › Open Recent submenu.
+///
+/// Split out of `menu()` so it can be driven by a headless egui context in
+/// tests: the menubar itself needs a full `SlateApp`, which needs a window.
+fn recent_menu_items(ui: &mut egui::Ui, recents: &[PathBuf]) -> RecentChoice {
+    if recents.is_empty() {
+        ui.add_enabled(
+            false,
+            egui::Button::new(RichText::new("No recent projects").color(theme::TEXT_FAINT)),
+        );
+        return RecentChoice::None;
+    }
+    let mut choice = RecentChoice::None;
+    for path in recents {
+        // A file moved or deleted since it was opened stays in the list but is
+        // disabled, so the menu explains itself instead of quietly losing rows.
+        let label = RichText::new(recent_label(path)).color(theme::TEXT);
+        let response = ui
+            .add_enabled(path.is_file(), egui::Button::new(label))
+            .on_hover_text(path.display().to_string());
+        if response.clicked() {
+            choice = RecentChoice::Open(path.clone());
+        }
+    }
+    ui.separator();
+    if ui.button("Clear Menu").clicked() {
+        choice = RecentChoice::Clear;
+    }
+    choice
+}
+
+/// Menu label for one Open Recent entry: the file name, qualified by its parent
+/// folder so two `project.noda` files in different comps stay distinguishable.
+fn recent_label(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    match path.parent().and_then(|p| p.file_name()) {
+        Some(folder) => format!("{}  —  {}", name, folder.to_string_lossy()),
+        None => name,
+    }
+}
 
 /// One undoable project state. Viewer zoom, playhead and text focus are
 /// deliberately outside history: they are navigation, not edits.
@@ -4397,6 +4471,29 @@ impl SlateApp {
                     }
                     self.open();
                 }
+                Action::OpenRecentProject(path) => {
+                    if let Some(job) = self.camera_solve.take() {
+                        job.cancel.store(true, Ordering::Relaxed);
+                    }
+                    if path.is_file() {
+                        self.load_project(&path);
+                    } else {
+                        // Drop the entry the moment it is known to be dead;
+                        // the menu had already greyed it out.
+                        self.preferences.forget_recent(&path);
+                        let _ = self.preferences.save();
+                        self.status = format!("recent project is gone: {}", path.display());
+                    }
+                }
+                Action::ClearRecentProjects => {
+                    self.preferences.recent_projects.clear();
+                    match self.preferences.save() {
+                        Ok(()) => self.status = "recent projects cleared".into(),
+                        Err(error) => {
+                            self.status = format!("could not save preferences: {error}")
+                        }
+                    }
+                }
                 Action::ImportMedia => self.import_media(),
                 Action::DetectSequence(id, path, manual) => {
                     if !self.offer_sequence(id, &path) && manual {
@@ -4521,6 +4618,20 @@ impl SlateApp {
                             actions.push(Action::OpenProject);
                             ui.close_menu();
                         }
+                        ui.menu_button(RichText::new("Open Recent").color(theme::TEXT), |ui| {
+                            let recents = self.preferences.recent_projects.clone();
+                            match recent_menu_items(ui, &recents) {
+                                RecentChoice::Open(path) => {
+                                    actions.push(Action::OpenRecentProject(path));
+                                    ui.close_menu();
+                                }
+                                RecentChoice::Clear => {
+                                    actions.push(Action::ClearRecentProjects);
+                                    ui.close_menu();
+                                }
+                                RecentChoice::None => {}
+                            }
+                        });
                         if ui.button("Import Media…").clicked() {
                             actions.push(Action::ImportMedia);
                             ui.close_menu();
@@ -5918,7 +6029,9 @@ impl SlateApp {
                 .and_then(|src| self.renderer.render(&self.project.graph, src, frame, &fmt));
             textures.insert(
                 emitter.node,
-                plate.unwrap_or_else(|| Arc::new(engine::scene::sprite_image(emitter.shape))),
+                plate.unwrap_or_else(|| {
+                    Arc::new(engine::scene::sprite_image(emitter.config.shape() as usize))
+                }),
             );
         }
 
@@ -7465,14 +7578,14 @@ impl SlateApp {
         }
     }
 
-    /// Fill a FileIn with a chosen path and adopt movie timing or offer to
-    /// load a numbered still as a sequence.
-    fn apply_file_in_path(&mut self, id: NodeId, path: &Path) {
+    /// Write a media path into a FileIn and adopt movie timing. This is the
+    /// non-interactive part shared by the browser and OS file drops.
+    fn set_file_in_path(&mut self, id: NodeId, path: &Path) {
         let text = path.to_string_lossy().to_string();
         crash::trace(format!("FileIn {} -> {}", id, text));
         if let Some(node) = self.project.graph.node_mut(id) {
             if let Some(param) = node.param_mut("path") {
-                param.value = Value::Text(text.clone());
+                param.value = Value::Text(text);
             }
         }
         self.renderer.clear_files();
@@ -7501,8 +7614,140 @@ impl SlateApp {
                     self.status = format!("imported {} (movie probe failed: {})", path.display(), e);
                 }
             }
-        } else if !self.offer_sequence(id, &text) {
+        }
+    }
+
+    /// Fill a FileIn with a chosen path and adopt movie timing or offer to
+    /// load a numbered still as a sequence.
+    fn apply_file_in_path(&mut self, id: NodeId, path: &Path) {
+        self.set_file_in_path(id, path);
+        if engine::video::is_video(path) {
+            return;
+        }
+        let text = path.to_string_lossy().to_string();
+        if !self.offer_sequence(id, &text) {
             self.status = format!("imported {}", path.display());
+        }
+    }
+
+    /// Still formats accepted by the media browser and by OS file drops.
+    const STILL_EXTENSIONS: &'static [&'static str] = &[
+        "exr", "png", "jpg", "jpeg", "tif", "tiff", "dpx", "bmp", "tga", "hdr", "webp",
+    ];
+
+    fn is_media_path(path: &Path) -> bool {
+        let Some(extension) = path.extension().and_then(|e| e.to_str()) else {
+            return false;
+        };
+        let extension = extension.to_ascii_lowercase();
+        Self::STILL_EXTENSIONS.contains(&extension.as_str())
+            || engine::video::VIDEO_EXTENSIONS.contains(&extension.as_str())
+    }
+
+    /// Only local paths can populate a FileIn. The web backend may supply
+    /// bytes without a path, which this native build cannot resolve.
+    fn dropped_media_paths(files: &[egui::DroppedFile]) -> Vec<PathBuf> {
+        files
+            .iter()
+            .filter_map(|file| file.path.clone())
+            .filter(|path| Self::is_media_path(path) && path.is_file())
+            .collect()
+    }
+
+    /// A drop targets the FileIn under the pointer first, then the inspector
+    /// selection, then the graph marquee selection. Other node kinds are not
+    /// silently repurposed: a drop on them creates a new FileIn instead.
+    fn drop_target_file_in(&self, pointer: Option<Pos2>) -> Option<NodeId> {
+        file_in_drop_target(
+            &self.project.graph,
+            &self.graph,
+            pointer,
+            self.project.selected,
+            &self.graph.selection,
+        )
+    }
+
+    /// Create a FileIn from an OS drop. Numbered siblings are loaded as a
+    /// sequence immediately: the drop itself is the confirmation, so no extra
+    /// modal prompt is needed.
+    fn add_file_in_from_drop(&mut self, path: &Path, pos: [f32; 2]) {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Media")
+            .to_string();
+        let first_node = self.project.graph.nodes.is_empty();
+        let id = self
+            .project
+            .graph
+            .add_node_named(NodeKind::FileIn, &stem, pos);
+        self.project.selected = Some(id);
+        self.graph.selection.clear();
+        if first_node {
+            self.graph.needs_fit = true;
+        }
+        self.set_file_in_path(id, path);
+        if engine::video::is_video(path) {
+            return;
+        }
+        match Sequence::detect(path) {
+            Some(sequence) => self.apply_sequence(SequencePrompt { node: id, sequence }),
+            None => self.status = format!("dropped {}", path.display()),
+        }
+    }
+
+    /// Route files dragged in from Explorer/Finder into FileIn nodes. A drop
+    /// over an existing FileIn fills that node; anywhere else creates one at
+    /// the drop point. Duplicate frame paths collapse to one sequence.
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let (files, pointer) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.latest_pos()));
+        if files.is_empty() {
+            return;
+        }
+        let mut paths = Self::dropped_media_paths(&files);
+        if paths.is_empty() {
+            self.status = "drop an image or movie file to create a File In".into();
+            return;
+        }
+        let mut seen = HashSet::new();
+        paths.retain(|path| seen.insert(path.clone()));
+
+        if let Some(id) = self.drop_target_file_in(pointer) {
+            self.apply_file_in_path(id, &paths[0]);
+            if paths.len() > 1 {
+                let name = self.project.node_name(Some(id));
+                self.status = format!(
+                    "dropped {} files into {} · first file loaded; numbered siblings were detected from its folder",
+                    paths.len(),
+                    name
+                );
+            }
+            return;
+        }
+
+        let mut pos = pointer
+            .filter(|p| self.graph.canvas.contains(*p))
+            .map(|p| self.graph.world_at_screen(p))
+            .unwrap_or_else(|| self.graph.creation_world());
+        let mut groups = HashSet::new();
+        let mut created = 0usize;
+        for path in &paths {
+            let group = if engine::video::is_video(path) {
+                path.to_string_lossy().to_string()
+            } else {
+                Sequence::detect(path)
+                    .map(|sequence| sequence.pattern)
+                    .unwrap_or_else(|| path.to_string_lossy().to_string())
+            };
+            if !groups.insert(group) {
+                continue;
+            }
+            self.add_file_in_from_drop(path, pos);
+            pos[1] += 150.0;
+            created += 1;
+        }
+        if created > 1 {
+            self.status = format!("dropped {} media file(s) as File In nodes", created);
         }
     }
 
@@ -7574,6 +7819,7 @@ impl SlateApp {
                 } else {
                     self.path = Some(p.to_path_buf());
                     self.status = format!("opened {}", p.display());
+                    self.remember_recent(p);
                 }
                 if !media_notes.is_empty() {
                     self.status = format!("{} | {}", self.status, media_notes.join(" | "));
@@ -7635,6 +7881,20 @@ impl SlateApp {
         }
     }
 
+    /// Record a project in the File › Open Recent list and persist it.
+    ///
+    /// The preference file is small and written atomically, so saving it here
+    /// costs nothing measurable compared with loading the project itself. A
+    /// failure is reported on the status line rather than swallowed: a recent
+    /// list that silently stops growing is confusing.
+    fn remember_recent(&mut self, path: &Path) {
+        self.preferences.push_recent(path);
+        if let Err(error) = self.preferences.save() {
+            self.status
+                .push_str(&format!(" · could not save recent list: {error}"));
+        }
+    }
+
     fn save(&mut self, force_dialog: bool) {
         self.save_internal(force_dialog, false);
     }
@@ -7657,7 +7917,7 @@ impl SlateApp {
         let display = p.display().to_string();
         match backup::save_project(&self.project, &p, &self.preferences, allow_backup) {
             Ok(outcome) => {
-                self.path = Some(p);
+                self.path = Some(p.clone());
                 // Keep the crash reporter pointed at the file that now holds
                 // the work, including after a Save As.
                 crash::set_project(self.path.as_deref());
@@ -7683,6 +7943,10 @@ impl SlateApp {
                 if let Some(e) = outcome.prune_error {
                     self.status.push_str(&format!(" · prune failed: {}", e));
                 }
+                // Save As introduces a new path; Save refreshes its position.
+                // Autosave goes through the same path, which is harmless
+                // because the entry is de-duplicated and moved to the front.
+                self.remember_recent(&p);
             }
             Err(e) => self.status = format!("save failed: {}", e),
         }
@@ -7713,6 +7977,7 @@ impl eframe::App for SlateApp {
         if interactive && self.history.open.is_none() {
             self.history.begin_frame(self.snapshot());
         }
+        self.handle_dropped_files(ctx);
         if self.color_picker.is_some() || self.crypto_picker.is_some() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.color_picker = None;
@@ -8438,6 +8703,55 @@ fn frame_change_needs_rebuild(before: i32, after: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_menu_renders_every_branch_without_a_click() {
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_fonts(&ctx);
+        crate::ui::theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 240.0));
+        let run = |recents: &[PathBuf]| -> bool {
+            let mut cleared = false;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        cleared = matches!(
+                            recent_menu_items(ui, recents),
+                            RecentChoice::Clear
+                        );
+                    });
+                },
+            );
+            cleared
+        };
+        // Empty list, a live file and a missing one all lay out cleanly.
+        assert!(!run(&[]));
+        assert!(!run(&[PathBuf::from("C:/definitely/not/here.noda")]));
+        let dir = std::env::temp_dir().join(format!("noda-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("Live.noda");
+        std::fs::write(&live, b"{}").unwrap();
+        assert!(!run(&[live.clone(), PathBuf::from("C:/gone.noda")]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_menu_labels_name_the_file_and_its_folder() {
+        assert_eq!(
+            recent_label(Path::new("C:/work/Comps/VDB_Test2.noda")),
+            "VDB_Test2.noda  —  Comps"
+        );
+        // A bare file name has no folder to qualify it with.
+        assert_eq!(recent_label(Path::new("project.noda")), "project.noda");
+        // A path with no file name (a drive root) falls back to its display
+        // form rather than producing an empty menu row.
+        assert_eq!(recent_label(Path::new("C:/")), "C:/");
+    }
 
     #[test]
     fn only_a_direct_contact_sheet_gets_an_incremental_build() {
@@ -10070,6 +10384,63 @@ mod tests {
         assert_eq!(
             tracker_view_for(&graph, tracker, Some(tracker)),
             viewer::TrackerView::Output
+        );
+    }
+
+    #[test]
+    fn dropped_media_paths_accept_local_media_only() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let exr = root.join("tests/fixtures/hdri/studio_blue_warm.exr");
+        assert!(exr.is_file(), "fixture must exist for this test");
+        let files = vec![
+            egui::DroppedFile {
+                path: Some(exr.clone()),
+                ..Default::default()
+            },
+            egui::DroppedFile {
+                path: Some(root.join("Cargo.toml")),
+                ..Default::default()
+            },
+            egui::DroppedFile {
+                path: Some(root.join("tests/fixtures/does-not-exist.png")),
+                ..Default::default()
+            },
+            egui::DroppedFile::default(),
+        ];
+        assert_eq!(SlateApp::dropped_media_paths(&files), vec![exr]);
+    }
+
+    #[test]
+    fn os_drop_targets_the_hovered_file_in_before_the_selection() {
+        let mut graph = Graph::new();
+        let file = graph.add_node(NodeKind::FileIn, [40.0, 20.0]);
+        let blur = graph.add_node(NodeKind::Blur, [260.0, 20.0]);
+        let mut view = graphview::GraphViewState::default();
+        view.canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 400.0));
+        view.pan = egui::Vec2::ZERO;
+        view.zoom = 1.0;
+
+        let over_file = Pos2::new(60.0, 30.0);
+        assert_eq!(
+            file_in_drop_target(&graph, &view, Some(over_file), Some(blur), &[]),
+            Some(file),
+            "the node under the pointer must win over an inspector selection"
+        );
+        assert_eq!(
+            file_in_drop_target(&graph, &view, None, Some(blur), &[file]),
+            Some(file),
+            "the marquee selection is the fallback when no pointer position exists"
+        );
+        let over_blur = Pos2::new(280.0, 30.0);
+        assert_eq!(
+            file_in_drop_target(&graph, &view, Some(over_blur), Some(file), &[]),
+            Some(file),
+            "a selected FileIn still wins when the drop lands on another node"
+        );
+        assert_eq!(
+            file_in_drop_target(&graph, &view, Some(over_blur), None, &[]),
+            None,
+            "without any FileIn target the drop must create a new reader"
         );
     }
 }

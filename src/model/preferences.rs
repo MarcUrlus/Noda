@@ -271,10 +271,25 @@ pub struct Preferences {
     /// Show explanatory hover text on parameter titles in the inspector.
     #[serde(default = "default_param_tooltips")]
     pub param_tooltips: bool,
+    /// Recently opened or saved projects, newest first. Paths are stored as the
+    /// user last saw them; a missing file is skipped when the menu is built
+    /// rather than silently rewriting the list behind their back.
+    #[serde(default)]
+    pub recent_projects: Vec<PathBuf>,
 }
+
+/// How many entries the Open Recent submenu keeps. Enough to cover a day's
+/// work without turning the submenu into a scrollable wall.
+pub const RECENT_PROJECT_LIMIT: usize = 10;
 
 fn default_param_tooltips() -> bool {
     true
+}
+
+/// Canonical path when the file still exists, otherwise the path as typed.
+/// Used only for comparison, never for display.
+fn canonical_or_self(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn default_tool_icon_scale() -> f32 {
@@ -293,6 +308,7 @@ impl Default for Preferences {
             tool_icon_scale: default_tool_icon_scale(),
             panes: PaneLayouts::default(),
             param_tooltips: default_param_tooltips(),
+            recent_projects: Vec::new(),
         }
     }
 }
@@ -395,6 +411,37 @@ impl Preferences {
             let excess = self.node_presets.len() - 500;
             self.node_presets.drain(..excess);
         }
+        self.normalise_recent();
+    }
+
+    /// Remember a project as the most recent one.
+    ///
+    /// Comparison is canonical so the same file reached through a different
+    /// spelling (a relative path, a different drive letter case) does not
+    /// appear twice. The path is stored exactly as the caller supplied it,
+    /// because a Windows canonical path carries a `\\?\` prefix that would
+    /// look broken in the menu.
+    pub fn push_recent(&mut self, path: &Path) {
+        let target = canonical_or_self(path);
+        self.recent_projects
+            .retain(|existing| canonical_or_self(existing) != target);
+        self.recent_projects.insert(0, path.to_path_buf());
+        self.recent_projects.truncate(RECENT_PROJECT_LIMIT);
+    }
+
+    /// Drop one entry, used when a remembered file has disappeared.
+    pub fn forget_recent(&mut self, path: &Path) {
+        let target = canonical_or_self(path);
+        self.recent_projects
+            .retain(|existing| canonical_or_self(existing) != target);
+    }
+
+    /// De-duplicate and clamp a hand-edited list, keeping the newest entries.
+    fn normalise_recent(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.recent_projects
+            .retain(|path| !path.as_os_str().is_empty() && seen.insert(canonical_or_self(path)));
+        self.recent_projects.truncate(RECENT_PROJECT_LIMIT);
     }
 
     /// Presets available to one node class, in save order.
@@ -546,11 +593,65 @@ mod tests {
             tool_icon_scale: 2.0,
             panes: PaneLayouts::default(),
             param_tooltips: false,
+            recent_projects: vec![PathBuf::from("Comps/One.noda")],
         };
         prefs.write_to(&path).unwrap();
         let loaded = Preferences::from_text(&fs::read_to_string(&path).unwrap());
         assert_eq!(loaded, prefs);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_projects_are_newest_first_deduplicated_and_capped() {
+        let mut prefs = Preferences::default();
+        assert!(prefs.recent_projects.is_empty());
+
+        prefs.push_recent(Path::new("C:/comps/one.noda"));
+        prefs.push_recent(Path::new("C:/comps/two.noda"));
+        assert_eq!(
+            prefs.recent_projects,
+            vec![
+                PathBuf::from("C:/comps/two.noda"),
+                PathBuf::from("C:/comps/one.noda")
+            ]
+        );
+
+        // Re-opening the older file moves it back to the top without duplicating.
+        prefs.push_recent(Path::new("C:/comps/one.noda"));
+        assert_eq!(
+            prefs.recent_projects,
+            vec![
+                PathBuf::from("C:/comps/one.noda"),
+                PathBuf::from("C:/comps/two.noda")
+            ]
+        );
+
+        for index in 0..RECENT_PROJECT_LIMIT + 5 {
+            prefs.push_recent(Path::new(&format!("C:/comps/fill{index}.noda")));
+        }
+        assert_eq!(prefs.recent_projects.len(), RECENT_PROJECT_LIMIT);
+        assert_eq!(
+            prefs.recent_projects[0],
+            PathBuf::from(format!("C:/comps/fill{}.noda", RECENT_PROJECT_LIMIT + 4))
+        );
+
+        prefs.forget_recent(&prefs.recent_projects[0].clone());
+        assert_eq!(prefs.recent_projects.len(), RECENT_PROJECT_LIMIT - 1);
+    }
+
+    #[test]
+    fn a_hand_edited_recent_list_is_deduplicated_on_load() {
+        let prefs = Preferences::from_text(
+            r#"{"recent_projects": ["a.noda", "a.noda", "", "b.noda"]}"#,
+        );
+        assert_eq!(
+            prefs.recent_projects,
+            vec![PathBuf::from("a.noda"), PathBuf::from("b.noda")]
+        );
+
+        // A file that predates the field still loads.
+        let old = Preferences::from_text(r#"{"backup_count": 3}"#);
+        assert!(old.recent_projects.is_empty());
     }
 
     #[test]

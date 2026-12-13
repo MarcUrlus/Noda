@@ -1219,6 +1219,54 @@ struct MaskEdge {
     t0: f32,
 }
 
+/// Tessellate a point set into pixel-space edges for the signed-distance
+/// raster. Roto has already applied its transform to every point, so this is
+/// the single source of truth for splines, rotated rectangles and ellipses.
+fn sampled_mask_edges(
+    points: &[MaskPoint],
+    steps_per_segment: usize,
+    full_w: usize,
+    full_h: usize,
+    soft: f32,
+    base: f32,
+) -> Vec<MaskEdge> {
+    let path = mask_path(points, steps_per_segment);
+    path.windows(2)
+        .enumerate()
+        .map(|(i, seg)| {
+            let pi = (i / steps_per_segment) % points.len();
+            let qi = (pi + 1) % points.len();
+            MaskEdge {
+                a: (seg[0][0] * full_w as f32, seg[0][1] * full_h as f32),
+                b: (seg[1][0] * full_w as f32, seg[1][1] * full_h as f32),
+                soft_a: soft + points[pi].falloff.max(0.0) * base,
+                soft_b: soft + points[qi].falloff.max(0.0) * base,
+                t0: (i % steps_per_segment) as f32 / steps_per_segment as f32,
+            }
+        })
+        .collect()
+}
+
+/// Alpha from the sampled outline: opaque inside, feathered outward from the
+/// boundary, with per-point falloff blended along each segment.
+fn polygon_mask_alpha(px: f32, py: f32, edges: &[MaskEdge], steps_per_segment: usize, soft: f32) -> f32 {
+    let inside = point_in_poly(px, py, edges);
+    let (dist, local_soft) = edges.iter().fold(
+        (f32::INFINITY, soft),
+        |(best, best_soft), e| {
+            let (d, t) = point_segment_distance(px, py, e.a.0, e.a.1, e.b.0, e.b.1);
+            if d < best {
+                let u = e.t0 + t / steps_per_segment as f32;
+                (d, e.soft_a + (e.soft_b - e.soft_a) * u)
+            } else {
+                (best, best_soft)
+            }
+        },
+    );
+    let sd = if inside { dist } else { -dist };
+    soft_ramp(sd, local_soft)
+}
+
 /// Full-quality Bezier tessellation, matching the original rasteriser.
 pub const MASK_FULL_STEPS: usize = 12;
 /// Proxy tessellation. Six samples per span keep the silhouette readable
@@ -1289,7 +1337,13 @@ pub fn mask_shape_bounds_with_steps(
     // then cover tessellation and point-in-polygon tie decisions.
     let margin = softness.max(0.0) + max_falloff + 4.0;
 
-    let (min_x, max_x, min_y, max_y) = if shape == 0 {
+    // Shapes with a full point set are sampled through the same path as the
+    // rasteriser. A rotated rectangle or ellipse no longer has axis-aligned
+    // extrema at its on-curve points, so using raw points here would clip the
+    // feather near the rotated tips. The legacy two-point rectangle/ellipse
+    // form is still analytic and keeps its original bounds.
+    let sampled = shape == 0 || points.len() >= 3;
+    let (min_x, max_x, min_y, max_y) = if sampled {
         let path = mask_path(points, steps_per_segment);
         if path.is_empty() {
             return None;
@@ -1334,10 +1388,12 @@ pub fn mask_shape_bounds_with_steps(
 }
 
 /// Rasterise a drawable mask. Shape 0 is a closed Bezier spline, 1 a rectangle
-/// and 2 an ellipse. Positions and handle offsets are normalised; `softness`
-/// is in output pixels and `falloff` adds local feather relative to the smaller
-/// image dimension. Alpha is premultiplied white, ready for the universal Mask
-/// input.
+/// and 2 an ellipse. With three or more points all shapes use the sampled
+/// outline, so a Roto transform rotates and scales them exactly like a spline;
+/// the legacy two-point rectangle/ellipse form keeps its analytic primitive.
+/// Positions and handle offsets are normalised; `softness` is in output pixels
+/// and `falloff` adds local feather relative to the smaller image dimension.
+/// Alpha is premultiplied white, ready for the universal Mask input.
 pub fn mask_shape(
     w: usize,
     h: usize,
@@ -1425,22 +1481,13 @@ fn raster_mask_shape(
     let base = full_w.min(full_h) as f32;
     let soft = softness.max(0.0);
 
-    let edges: Vec<MaskEdge> = if shape == 0 {
-        let path = mask_path(points, steps_per_segment);
-        path.windows(2)
-            .enumerate()
-            .map(|(i, seg)| {
-                let pi = (i / steps_per_segment) % points.len();
-                let qi = (pi + 1) % points.len();
-                MaskEdge {
-                    a: (seg[0][0] * full_w as f32, seg[0][1] * full_h as f32),
-                    b: (seg[1][0] * full_w as f32, seg[1][1] * full_h as f32),
-                    soft_a: soft + points[pi].falloff.max(0.0) * base,
-                    soft_b: soft + points[qi].falloff.max(0.0) * base,
-                    t0: (i % steps_per_segment) as f32 / steps_per_segment as f32,
-                }
-            })
-            .collect()
+    // A full point set is rasterised through the sampled path. This is what
+    // lets Rectangle and Ellipse follow Roto's aspect-correct translate,
+    // rotate and scale instead of being rebuilt as an axis-aligned primitive
+    // from two corners. Only the legacy two-point form stays analytic.
+    let sampled = shape == 0 || points.len() >= 3;
+    let edges: Vec<MaskEdge> = if sampled {
+        sampled_mask_edges(points, steps_per_segment, full_w, full_h, soft, base)
     } else {
         Vec::new()
     };
@@ -1466,22 +1513,8 @@ fn raster_mask_shape(
             let py = (origin_y + y) as f32 + 0.5;
             for (x, pixel) in row.iter_mut().enumerate() {
                 let px = (origin_x + x) as f32 + 0.5;
-                let mut alpha = if shape == 0 {
-                    let inside = point_in_poly(px, py, &edges);
-                    let (dist, local_soft) = edges.iter().fold(
-                        (f32::INFINITY, soft),
-                        |(best, best_soft), e| {
-                            let (d, t) = point_segment_distance(px, py, e.a.0, e.a.1, e.b.0, e.b.1);
-                            if d < best {
-                                let u = e.t0 + t / steps_per_segment as f32;
-                                (d, e.soft_a + (e.soft_b - e.soft_a) * u)
-                            } else {
-                                (best, best_soft)
-                            }
-                        },
-                    );
-                    let sd = if inside { dist } else { -dist };
-                    soft_ramp(sd, local_soft)
+                let mut alpha = if sampled {
+                    polygon_mask_alpha(px, py, &edges, steps_per_segment, soft)
                 } else if shape == 1 {
                     let qx = (px - cx).abs() - rx;
                     let qy = (py - cy).abs() - ry;
@@ -2571,6 +2604,56 @@ mod tests {
         let edge = img.pixel_at(12, 32)[3];
         assert!(edge > 0.2 && edge < 0.8, "outer feather should be partial, got {}", edge);
         assert!(img.pixel_at(8, 32)[3] < 0.1);
+    }
+
+    #[test]
+    fn mask_shape_rectangle_follows_rotated_points() {
+        // A 45-degree square becomes a diamond. Rebuilding an axis-aligned box
+        // from the top and bottom tips used to fill the corners of that box.
+        let (sin, cos) = 45.0_f32.to_radians().sin_cos();
+        let rotate = |p: [f32; 2]| {
+            let dx = p[0] - 0.5;
+            let dy = p[1] - 0.5;
+            [0.5 + dx * cos - dy * sin, 0.5 + dx * sin + dy * cos]
+        };
+        let rect: Vec<MaskPoint> = [
+            [0.25, 0.25],
+            [0.75, 0.25],
+            [0.75, 0.75],
+            [0.25, 0.75],
+        ]
+        .iter()
+        .map(|p| MaskPoint::linear(rotate(*p), 0.0))
+        .collect();
+
+        let img = mask_shape(64, 64, 1, 0.0, false, &rect);
+        assert!(img.pixel_at(32, 13)[3] > 0.9, "the rotated top tip stays opaque");
+        assert!(img.pixel_at(44, 19)[3] < 0.1, "the old axis-aligned box filled this corner");
+        assert!(img.pixel_at(32, 32)[3] > 0.9);
+    }
+
+    #[test]
+    fn mask_shape_ellipse_follows_rotated_scaled_points() {
+        // Scale x by 1.8 and y by 0.6, then rotate 45 degrees. The long axis
+        // must stay along the rotation; the old two-point reconstruction made
+        // an unrelated axis-aligned ellipse centred between two tips.
+        let (sin, cos) = 45.0_f32.to_radians().sin_cos();
+        let transform = |p: [f32; 2]| {
+            let x = (p[0] - 0.5) * 1.8;
+            let y = (p[1] - 0.5) * 0.6;
+            [0.5 + x * cos - y * sin, 0.5 + x * sin + y * cos]
+        };
+        let ellipse: Vec<MaskPoint> = (0..8)
+            .map(|i| {
+                let a = (i as f32 / 8.0) * std::f32::consts::TAU;
+                MaskPoint::new(transform([0.5 + a.cos() * 0.25, 0.5 + a.sin() * 0.25]), 0.0)
+            })
+            .collect();
+
+        let img = mask_shape(64, 64, 2, 0.0, false, &ellipse);
+        assert!(img.pixel_at(32, 32)[3] > 0.9);
+        assert!(img.pixel_at(49, 49)[3] > 0.9, "the long rotated axis must stay covered");
+        assert!(img.pixel_at(11, 52)[3] < 0.1, "the short axis must not stretch to the long radius");
     }
 
     #[test]

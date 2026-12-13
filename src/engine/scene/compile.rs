@@ -30,12 +30,14 @@ use std::sync::Arc;
 
 use super::bend::{Bend, BendAxis};
 use super::camera::{Camera, Projection};
+use super::hdri::HdriMap;
 use super::import::load_model;
 use super::model::Model;
 use super::icons::{IconKind, LIGHT_TYPE_OPTIONS};
 use super::material::{Displacement, DisplacementDirection, PbrMaterial};
 use super::mesh::Mesh;
-use super::particles::EmitterParams;
+use super::particle_system::EmitterConfig;
+use super::primitives::Primitive;
 use super::text_mesh::{self, TextMeshStyle};
 use super::math::{Mat4, Vec3};
 use crate::engine::Image;
@@ -165,6 +167,7 @@ pub enum LightKind {
     Ambient,
     Planar,
     Spot,
+    Hdri,
 }
 
 impl LightKind {
@@ -174,6 +177,7 @@ impl LightKind {
             2 => LightKind::Ambient,
             3 => LightKind::Planar,
             4 => LightKind::Spot,
+            5 => LightKind::Hdri,
             _ => LightKind::Point,
         }
     }
@@ -185,6 +189,8 @@ impl LightKind {
             LightKind::Ambient => IconKind::AmbientLight,
             LightKind::Planar => IconKind::PlanarLight,
             LightKind::Spot => IconKind::SpotLight,
+            // No dedicated mesh yet; an HDRI is still an environment fill.
+            LightKind::Hdri => IconKind::AmbientLight,
         }
     }
 
@@ -255,8 +261,27 @@ pub struct CompiledLight {
     /// Outer cone half-angle in degrees and soft-edge fraction for `Spot`.
     pub spot_angle: f32,
     pub spot_penumbra: f32,
+    /// Equirectangular EXR used by the `HDRI` environment light.
+    pub hdri_path: String,
+    /// Panorama rotation in degrees, applied before hemisphere integration.
+    pub hdri_rotation: f32,
+    /// Deterministic cosine-hemisphere sample count for diffuse irradiance.
+    pub hdri_samples: usize,
+    /// Strength of the roughness-filtered environment reflection.
+    pub hdri_specular: f32,
+    /// How strongly scene geometry darkens environment diffuse and specular.
+    pub hdri_ao_strength: f32,
+    /// Deterministic occlusion rays per pixel, using `shadow_bias` as offset.
+    pub hdri_ao_samples: usize,
+    /// Maximum world-space reach of an occlusion ray.
+    pub hdri_ao_radius: f32,
+    /// Decoded float map. `None` means the path is missing or failed to load.
+    pub hdri_map: Option<Arc<HdriMap>>,
     /// Deterministic ray shadows, off by default so existing comps are unchanged.
     pub cast_shadow: bool,
+    /// Let a mesh block rays cast from its own surface, producing creases and
+    /// contact darkening on the object itself as well as on its neighbours.
+    pub self_shadow: bool,
     pub shadow_softness: f32,
     pub shadow_bias: f32,
     /// Object inclusion/exclusion for this light.
@@ -355,14 +380,63 @@ pub struct CompiledTransform {
 pub struct CompiledEmitter {
     pub node: NodeId,
     pub name: String,
-    pub params: EmitterParams,
-    pub shape: usize,
-    pub start_colour: [f32; 4],
-    pub end_colour: [f32; 4],
-    pub size: f32,
+    pub config: EmitterConfig,
+    /// Node scale multiplies each billboard's size without moving its origin.
+    pub scale: f32,
+    /// True: quads turn towards the active camera. False: they stay in the
+    /// emitter's parent XY plane, useful for flat sheets of sprites.
+    pub face_camera: bool,
+    /// `Add` emits light, `Over` treats sprites as opaque smoke/flags. Add is
+    /// the default because translucent sprite edges must not darken brighter
+    /// particles underneath when Motion Blur stretches them.
+    pub blend_additive: bool,
+    /// Simulation frame evaluated when the comp sits at frame 0. Lets a shot
+    /// start from an already established particle state without pre-rolling
+    /// the timeline.
+    pub simulation_start: i32,
+    /// Shutter fraction used to stretch each sprite along its velocity.
+    pub motion_blur: f32,
     /// Optional IMG plate supplying particle colour and alpha.
     pub texture_source: Option<NodeId>,
     /// Parent transform above the emitter, applied to every particle position.
+    pub parent: Mat4,
+}
+
+/// A sparse volume discovered in the subgraph. The file is resolved at render
+/// time because the frame number is not known while compiling.
+#[derive(Clone, Debug)]
+pub struct CompiledVolume {
+    pub node: NodeId,
+    pub name: String,
+    /// Raw path template; `#` and `%04d` placeholders are expanded per frame.
+    pub path: String,
+    pub sequence: bool,
+    pub seq_first: i32,
+    pub seq_last: i32,
+    pub seq_step: i32,
+    pub seq_start: i32,
+    /// Comma-separated grid names, or `*` for every scalar grid.
+    pub grids: String,
+    pub density_grid: String,
+    pub emission_grid: String,
+    /// 0 = Heat, 1 = Blackbody, 2 = RGB grids.
+    pub emission_mode: usize,
+    pub emission_gain: f32,
+    pub smoke: [f32; 3],
+    pub fire: [f32; 3],
+    pub temperature_grid: String,
+    pub temperature_scale: f32,
+    pub rgb_grids: [String; 3],
+    pub density_threshold: f32,
+    pub density_gamma: f32,
+    pub density_scale: f32,
+    pub steps: usize,
+    pub coordinate_system: usize,
+    pub cache_frames: usize,
+    /// Uniform node scale. Rendering re-pivots it around the loaded bounds so
+    /// resizing a large import does not slide it out of frame.
+    pub scale: f32,
+    /// Parent transform above the volume, applied when sampling in world space.
     pub parent: Mat4,
 }
 
@@ -376,6 +450,7 @@ pub struct ScenePlan {
     pub models: Vec<CompiledModel>,
     pub texts: Vec<CompiledText>,
     pub emitters: Vec<CompiledEmitter>,
+    pub volumes: Vec<CompiledVolume>,
     pub transforms: Vec<CompiledTransform>,
     /// Problems worth surfacing in the renderer log: cycles, a missing camera,
     /// a degenerate transform.
@@ -646,6 +721,7 @@ pub fn material_from_node(n: &Node) -> PbrMaterial {
         base_color,
         metallic,
         roughness,
+        reflection: n.f_or("reflection", 1.0).clamp(0.0, 1.0),
         emissive: [
             emissive[0].max(0.0),
             emissive[1].max(0.0),
@@ -672,6 +748,15 @@ pub fn transform_world(n: &Node) -> Mat4 {
         if scale.z.abs() > 1e-6 { scale.z } else { 1.0 },
     );
     Mat4::from_trs(translate, rotate, scale)
+}
+
+/// VdbIn exposes one uniform Scale control rather than the three-axis scale
+/// used by mesh nodes. Keeping it separate avoids silently reading missing
+/// `scale_x/y/z` parameters and leaving the volume at its imported size.
+fn volume_world(n: &Node) -> Mat4 {
+    let translate = vec3_param(n, "translate");
+    let scale = n.f("scale").max(1.0e-3);
+    Mat4::from_trs(translate, Vec3::ZERO, Vec3::new(scale, scale, scale))
 }
 
 /// The camera a `Camera3D` describes.
@@ -756,6 +841,7 @@ pub fn compile_with_aspect(
         && plan.models.is_empty()
         && plan.texts.is_empty()
         && plan.emitters.is_empty()
+        && plan.volumes.is_empty()
         && plan.warnings.is_empty()
     {
         plan.warnings.push("scene contains no plane objects or models".into());
@@ -824,6 +910,16 @@ fn walk(
         return;
     }
     let Some(n) = g.node(id) else { return };
+    if !n.kind.is_creatable() {
+        // A gated workstream stays in the graph model so old projects load,
+        // but Master does not simulate or draw it. Skipping the subtree is
+        // safe here: all three gated kinds are leaves.
+        plan.warnings.push(format!(
+            "{} is disabled in this build",
+            n.kind.display_name()
+        ));
+        return;
+    }
 
     let mut child_parent = parent;
     match n.kind {
@@ -931,13 +1027,61 @@ fn walk(
             plan.emitters.push(CompiledEmitter {
                 node: n.id,
                 name: n.name.clone(),
-                params: EmitterParams::from_node(n),
-                shape: n.e("shape").min(3),
-                start_colour: n.c("color"),
-                end_colour: n.c("end_color"),
-                size: n.f("size").max(1e-3),
+                config: EmitterConfig::from_node(n),
+                scale: n.f("scale").max(1e-3),
+                face_camera: n
+                    .param("face_camera")
+                    .map_or(true, |p| p.value.as_bool()),
+                blend_additive: n.i("blend") == 0,
+                simulation_start: n.i("simulation_start").max(0),
+                motion_blur: n.f("motion_blur").max(0.0),
                 texture_source: n.inputs.first().copied().flatten(),
                 parent,
+            });
+        }
+        NodeKind::VdbIn => {
+            // Volumes are scene data, resolved one frame at a time by the
+            // renderer's bounded cache. No pixels or files are touched here.
+            let smoke = n.c("smoke_color");
+            let fire = n.c("fire_color");
+            plan.volumes.push(CompiledVolume {
+                node: n.id,
+                name: n.name.clone(),
+                path: n.t("path"),
+                sequence: n.b("sequence"),
+                seq_first: n.i("seq_first"),
+                seq_last: n.i("seq_last"),
+                seq_step: n.i("seq_step"),
+                seq_start: n.i("seq_start"),
+                grids: n.t("grids"),
+                density_grid: n.t("density_grid"),
+                emission_grid: n.t("emission_grid"),
+                emission_mode: n.e("emission_mode"),
+                emission_gain: n.f("emission_gain").max(0.0),
+                smoke: [smoke[0], smoke[1], smoke[2]],
+                fire: [fire[0], fire[1], fire[2]],
+                temperature_grid: n.t("temperature_grid"),
+                temperature_scale: n.f("temperature_scale").max(0.01),
+                rgb_grids: [n.t("red_grid"), n.t("green_grid"), n.t("blue_grid")],
+                density_threshold: n.f("density_threshold").max(0.0),
+                density_gamma: n.f("density_gamma").max(0.01),
+                density_scale: n.f("density_scale").max(0.0),
+                steps: n.i("volume_steps").clamp(1, 256) as usize,
+                coordinate_system: n.e("coordinate_system"),
+                cache_frames: n.i("cache_frames").max(1) as usize,
+                scale: n.f("scale").max(1.0e-3),
+                // Embergen and Blender store VDBs Z-up; Noda's 3D scene uses
+                // Y-up. Apply the node's own translate/scale first, then the
+                // axis conversion in local space. This is what makes the
+                // VdbIn Scale control usable on large imported explosions.
+                parent: {
+                    let world = parent * volume_world(n);
+                    if n.e("coordinate_system") == 0 {
+                        world * Mat4::rotation_x(-90.0)
+                    } else {
+                        world
+                    }
+                },
             });
         }
         NodeKind::Scene3D => {
@@ -999,31 +1143,77 @@ fn walk(
                     .map(MaterialSources::from_material)
                     .unwrap_or_default();
                 let material = material_node.map(material_from_node);
-                let path = n.t("model_path");
-                if path.is_empty() {
-                    plan.warnings.push(format!("{} has no model file", n.name));
-                } else {
-                    match load_model(std::path::Path::new(&path)) {
-                        Ok(model) if !model.is_empty() => plan.models.push(CompiledModel {
-                            node: n.id,
-                            name: n.name.clone(),
-                            model,
-                            world: parent * transform_world(n),
-                            material,
-                            sources,
-                        }),
-                        Ok(_) => plan.warnings.push(format!("{}: model has no triangles", n.name)),
-                        Err(e) => plan.warnings.push(format!("{}: {e}", n.name)),
+                let primitive = Primitive::from_index(n.e("primitive"));
+                let loaded = if primitive.is_file() {
+                    let path = n.t("model_path");
+                    if path.is_empty() {
+                        plan.warnings.push(format!("{} has no model file", n.name));
+                        None
+                    } else {
+                        match load_model(std::path::Path::new(&path)) {
+                            Ok(model) if !model.is_empty() => Some(model),
+                            Ok(_) => {
+                                plan.warnings
+                                    .push(format!("{}: model has no triangles", n.name));
+                                None
+                            }
+                            Err(e) => {
+                                plan.warnings.push(format!("{}: {e}", n.name));
+                                None
+                            }
+                        }
                     }
+                } else {
+                    super::primitives::model(
+                        primitive,
+                        n.f("primitive_size"),
+                        n.i("primitive_detail").max(1) as u32,
+                        &n.name,
+                    )
+                    .map(Arc::new)
+                };
+                if let Some(model) = loaded {
+                    plan.models.push(CompiledModel {
+                        node: n.id,
+                        name: n.name.clone(),
+                        model,
+                        world: parent * transform_world(n),
+                        material,
+                        sources,
+                    });
                 }
             }
         }
         NodeKind::Light3D => {
             let colour = n.c("color");
+            let kind = LightKind::from_index(n.e("light_type"));
+            let hdri_path = crate::engine::clean_path(&n.t("hdri_path"));
+            let hdri_rotation = n.f("hdri_rotation");
+            let hdri_samples = n.i("hdri_samples").clamp(1, 256) as usize;
+            let hdri_specular = n.f("hdri_specular").max(0.0);
+            let hdri_ao_strength = n.f("hdri_ao_strength").clamp(0.0, 1.0);
+            let hdri_ao_samples = n.i("hdri_ao_samples").clamp(1, 16) as usize;
+            let hdri_ao_radius = n.f("hdri_ao_radius").max(0.01);
+            let hdri_map = if kind == LightKind::Hdri {
+                if hdri_path.trim().is_empty() {
+                    plan.warnings.push(format!("{} has no HDRI file", n.name));
+                    None
+                } else {
+                    match HdriMap::cached_load(&hdri_path) {
+                        Ok(map) => Some(map),
+                        Err(e) => {
+                            plan.warnings.push(format!("{}: {e}", n.name));
+                            None
+                        }
+                    }
+                }
+            } else {
+                None
+            };
             plan.lights.push(CompiledLight {
                 node: n.id,
                 name: n.name.clone(),
-                kind: LightKind::from_index(n.e("light_type")),
+                kind,
                 colour: [colour[0].max(0.0), colour[1].max(0.0), colour[2].max(0.0)],
                 intensity: n.f("intensity").max(0.0),
                 range: n.f("range").max(1e-3),
@@ -1033,7 +1223,16 @@ fn walk(
                 area_samples: n.i("area_samples").clamp(1, 16) as usize,
                 spot_angle: n.f("spot_angle").clamp(1.0, 89.0),
                 spot_penumbra: n.f("spot_penumbra").clamp(0.0, 0.95),
+                hdri_path,
+                hdri_rotation,
+                hdri_samples,
+                hdri_specular,
+                hdri_ao_strength,
+                hdri_ao_samples,
+                hdri_ao_radius,
+                hdri_map,
                 cast_shadow: n.b("cast_shadow"),
+                self_shadow: n.b("self_shadow"),
                 shadow_softness: n.f("shadow_softness").max(0.0),
                 shadow_bias: n.f("shadow_bias").max(0.0),
                 link_mode: LightLinkMode::from_index(n.e("link_mode")),
@@ -1077,6 +1276,22 @@ mod tests {
         if let Some(n) = g.node_mut(id) {
             if let Some(p) = n.params.iter_mut().find(|p| p.key == key) {
                 p.value = Value::Bool(value);
+            }
+        }
+    }
+
+    fn set_text(g: &mut Graph, id: NodeId, key: &str, value: &str) {
+        if let Some(n) = g.node_mut(id) {
+            if let Some(p) = n.params.iter_mut().find(|p| p.key == key) {
+                p.value = Value::Text(value.to_string());
+            }
+        }
+    }
+
+    fn set_int(g: &mut Graph, id: NodeId, key: &str, value: i32) {
+        if let Some(n) = g.node_mut(id) {
+            if let Some(p) = n.params.iter_mut().find(|p| p.key == key) {
+                p.value = Value::Int(value);
             }
         }
     }
@@ -1490,6 +1705,7 @@ mod tests {
         set_bool(&mut g, light, "cast_shadow", true);
         set(&mut g, light, "shadow_softness", 2.5);
         set(&mut g, light, "shadow_bias", 0.05);
+        set_bool(&mut g, light, "self_shadow", false);
         set(&mut g, light, "link_mode", 1.0);
         g.node_mut(light).unwrap().param_mut("link_objects").unwrap().value =
             Value::Text("Cube, 42".into());
@@ -1503,6 +1719,7 @@ mod tests {
         assert!((compiled.area_height - 2.0).abs() < 1e-4);
         assert_eq!(compiled.area_samples, 8);
         assert!(compiled.cast_shadow);
+        assert!(!compiled.self_shadow);
         assert!((compiled.shadow_softness - 2.5).abs() < 1e-4);
         assert!((compiled.shadow_bias - 0.05).abs() < 1e-4);
         assert_eq!(compiled.link_mode, LightLinkMode::Include);
@@ -1607,6 +1824,7 @@ mod tests {
                     "base_color" => p.value = Value::Color([0.1, 0.3, 0.8, 1.0]),
                     "metallic" => p.value = Value::Float(0.9),
                     "roughness" => p.value = Value::Float(0.2),
+                    "reflection" => p.value = Value::Float(0.25),
                     _ => {}
                 }
             }
@@ -1631,12 +1849,57 @@ mod tests {
         assert!((override_mat.base_color[2] - 0.8).abs() < 1e-5);
         assert!((override_mat.metallic - 0.9).abs() < 1e-5);
         assert!((override_mat.roughness - 0.2).abs() < 1e-5);
+        assert!((override_mat.reflection - 0.25).abs() < 1e-5);
         assert_eq!(override_mat.name, "Blue Metal");
         let disp = override_mat.displacement.as_ref().expect("displacement settings");
         assert!((disp.scale - 0.35).abs() < 1e-5);
         assert!((disp.midlevel - 0.4).abs() < 1e-5);
         assert_eq!(disp.direction, DisplacementDirection::Z);
         assert!(disp.height_texture.is_none(), "image resolution belongs to the renderer");
+    }
+
+    #[test]
+    fn model3d_primitives_compile_without_a_model_file() {
+        for (index, triangles) in [(1, 2), (2, 12), (3, 16 * 8 * 2)] {
+            let mut g = Graph::new();
+            let node = add(&mut g, NodeKind::Model3D, "Primitive");
+            set_int(&mut g, node, "primitive", index);
+            set_int(&mut g, node, "primitive_detail", if index == 3 { 16 } else { 1 });
+            set(&mut g, node, "primitive_size", 3.0);
+            let plan = compile(&g, Some(node), None);
+            assert_eq!(plan.models.len(), 1, "primitive index {index}");
+            assert!(
+                plan.warnings.iter().all(|w| !w.contains("no model file")),
+                "a primitive should not ask for a file: {:?}",
+                plan.warnings
+            );
+            let model = &plan.models[0].model;
+            assert_eq!(model.parts.len(), 1);
+            let mesh = &model.parts[0].mesh;
+            assert_eq!(mesh.triangle_count(), triangles);
+            let (min, max) = mesh.bounds().unwrap();
+            assert!((max.x - min.x - 3.0).abs() < 1.0e-3, "{index}: {min:?} {max:?}");
+        }
+    }
+
+    #[test]
+    fn model3d_still_requires_a_file_in_file_mode() {
+        let mut g = Graph::new();
+        let node = add(&mut g, NodeKind::Model3D, "Empty");
+        let plan = compile(&g, Some(node), None);
+        assert!(plan.models.is_empty());
+        assert!(plan.warnings.iter().any(|w| w.contains("no model file")));
+    }
+
+    #[test]
+    fn legacy_material_without_reflection_param_keeps_full_reflection() {
+        let mut g = Graph::new();
+        let material = add(&mut g, NodeKind::Material3D, "Legacy");
+        if let Some(n) = g.node_mut(material) {
+            n.params.retain(|param| param.key != "reflection");
+        }
+        let mat = material_from_node(g.node(material).unwrap());
+        assert_eq!(mat.reflection, 1.0);
     }
 
     #[test]
@@ -1707,14 +1970,111 @@ mod tests {
 
     #[test]
     fn particle3d_compiles_as_an_emitter() {
+        if !NodeKind::Particle3D.is_creatable() { return; } // gated in Master
         let mut g = Graph::new();
         let emitter = add(&mut g, NodeKind::Particle3D, "Spray");
         set(&mut g, emitter, "birth_rate", 90.0);
         let plan = compile(&g, Some(emitter), None);
         assert_eq!(plan.emitters.len(), 1);
-        assert_eq!(plan.emitters[0].params.rate, 90.0);
-        assert_eq!(plan.emitters[0].shape, 2, "particles default to square sprites");
+        assert_eq!(plan.emitters[0].config.spawn_rate(), 90.0);
+        assert_eq!(plan.emitters[0].config.shape(), 1, "particles default to a sphere emitter");
+        assert!(plan.emitters[0].face_camera, "sprites face the camera by default");
+        assert!(
+            !plan.emitters[0].config.random_rotation(),
+            "sprites start upright unless Random Rotation is enabled"
+        );
+        assert!(plan.emitters[0].blend_additive, "particles add light by default");
+        assert_eq!(plan.emitters[0].simulation_start, 0);
+        assert_eq!(plan.emitters[0].motion_blur, 0.0);
         assert!(plan.cards.is_empty());
+
+        let mut flat = Graph::new();
+        let flat_emitter = add(&mut flat, NodeKind::Particle3D, "Sheet");
+        flat.node_mut(flat_emitter).unwrap().set_f("face_camera", 0.0);
+        flat.node_mut(flat_emitter).unwrap().set_f("random_rotation", 1.0);
+        flat.node_mut(flat_emitter).unwrap().set_f("simulation_start", 150.0);
+        let flat_plan = compile(&flat, Some(flat_emitter), None);
+        assert!(!flat_plan.emitters[0].face_camera);
+        assert!(flat_plan.emitters[0].config.random_rotation());
+        assert_eq!(flat_plan.emitters[0].simulation_start, 150);
+        flat.node_mut(flat_emitter).unwrap().set_f("motion_blur", 0.35);
+        flat.node_mut(flat_emitter).unwrap().set_f("blend", 1.0);
+        let flat_plan = compile(&flat, Some(flat_emitter), None);
+        assert_eq!(flat_plan.emitters[0].motion_blur, 0.35);
+        assert!(!flat_plan.emitters[0].blend_additive, "Over must remain selectable");
+    }
+
+    #[test]
+    fn vdbin_compiles_as_a_scene_volume() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let mut g = Graph::new();
+        let volume = add(&mut g, NodeKind::VdbIn, "Smoke");
+        g.node_mut(volume).unwrap().param_mut("path").unwrap().value =
+            Value::Text("smoke_####.vdb".into());
+        g.node_mut(volume).unwrap().param_mut("grids").unwrap().value =
+            Value::Text("density, temperature".into());
+        let plan = compile(&g, Some(volume), None);
+        assert_eq!(plan.volumes.len(), 1);
+        let compiled = &plan.volumes[0];
+        assert_eq!(compiled.node, volume);
+        assert_eq!(compiled.name, "Smoke");
+        assert_eq!(compiled.path, "smoke_####.vdb");
+        assert!(compiled.sequence);
+        assert_eq!(compiled.grids, "density, temperature");
+        assert_eq!(compiled.density_grid, "density");
+        assert_eq!(compiled.emission_grid, "flames");
+        assert_eq!(compiled.steps, 96);
+        assert_eq!(compiled.cache_frames, 3);
+        assert_eq!(compiled.coordinate_system, 0);
+        assert_eq!(compiled.parent, Mat4::rotation_x(-90.0));
+        assert!(plan.cards.is_empty());
+    }
+
+    #[test]
+    fn vdbin_y_up_keeps_the_parent_unrotated() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let mut g = Graph::new();
+        let volume = add(&mut g, NodeKind::VdbIn, "Smoke");
+        g.node_mut(volume).unwrap().param_mut("coordinate_system").unwrap().value =
+            Value::Int(1);
+        let plan = compile(&g, Some(volume), None);
+        assert_eq!(plan.volumes[0].parent, Mat4::IDENTITY);
+    }
+
+    #[test]
+    fn vdbin_scale_and_translation_reach_the_compiled_parent() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let mut g = Graph::new();
+        let volume = add(&mut g, NodeKind::VdbIn, "Smoke");
+        set(&mut g, volume, "translate_x", 10.0);
+        set(&mut g, volume, "translate_y", -2.0);
+        set(&mut g, volume, "translate_z", 3.0);
+        set(&mut g, volume, "scale", 0.1);
+
+        let plan = compile(&g, Some(volume), None);
+        let expected = Mat4::translation(Vec3::new(10.0, -2.0, 3.0))
+            * Mat4::scaling(Vec3::new(0.1, 0.1, 0.1))
+            * Mat4::rotation_x(-90.0);
+        assert_eq!(plan.volumes[0].parent, expected);
+
+        // A local Z-up point must shrink, rotate to Y-up, then translate.
+        let point = plan.volumes[0].parent.transform_point(Vec3::new(0.0, 0.0, 1.0));
+        assert!((point.x - 10.0).abs() < 1e-5, "x={}", point.x);
+        assert!((point.y + 1.9).abs() < 1e-5, "y={}", point.y);
+        assert!((point.z - 3.0).abs() < 1e-5, "z={}", point.z);
+    }
+
+    #[test]
+    fn vdbin_colours_drive_the_volume_shading() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let mut g = Graph::new();
+        let volume = add(&mut g, NodeKind::VdbIn, "Smoke");
+        let node = g.node_mut(volume).unwrap();
+        node.param_mut("smoke_color").unwrap().value = Value::Color([0.02, 0.03, 0.04, 1.0]);
+        node.param_mut("fire_color").unwrap().value = Value::Color([1.0, 0.25, 0.05, 1.0]);
+        let plan = compile(&g, Some(volume), None);
+        assert_eq!(plan.volumes[0].smoke, [0.02, 0.03, 0.04]);
+        assert_eq!(plan.volumes[0].fire, [1.0, 0.25, 0.05]);
     }
 
     #[test]
@@ -1856,5 +2216,51 @@ mod tests {
         assert!(inner >= outer);
         assert_eq!(spot_weight(1.0, outer, inner), 1.0);
         assert_eq!(spot_weight(0.0, outer, inner), 0.0);
+    }
+
+    #[test]
+    fn hdri_knobs_reach_the_compiled_plan() {
+        let mut g = Graph::new();
+        let light = add(&mut g, NodeKind::Light3D, "Environment");
+        set(&mut g, light, "light_type", 5.0);
+        set(&mut g, light, "intensity", 2.5);
+        set(&mut g, light, "hdri_rotation", 90.0);
+        set_int(&mut g, light, "hdri_samples", 16);
+        set(&mut g, light, "hdri_specular", 1.8);
+        set(&mut g, light, "hdri_ao_strength", 0.75);
+        set_int(&mut g, light, "hdri_ao_samples", 6);
+        set(&mut g, light, "hdri_ao_radius", 4.0);
+        let path = format!(
+            "{}/tests/fixtures/hdri/studio_blue_warm.exr",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        set_text(&mut g, light, "hdri_path", &path);
+
+        let plan = compile(&g, Some(light), None);
+        let compiled = &plan.lights[0];
+        assert_eq!(compiled.kind, LightKind::Hdri);
+        assert_eq!(compiled.kind.name(), "HDRI");
+        assert_eq!(compiled.kind.icon(), IconKind::AmbientLight);
+        assert_eq!(compiled.hdri_path, path);
+        assert!((compiled.hdri_rotation - 90.0).abs() < 1e-4);
+        assert_eq!(compiled.hdri_samples, 16);
+        assert!((compiled.hdri_specular - 1.8).abs() < 1e-4);
+        assert!((compiled.hdri_ao_strength - 0.75).abs() < 1e-4);
+        assert_eq!(compiled.hdri_ao_samples, 6);
+        assert!((compiled.hdri_ao_radius - 4.0).abs() < 1e-4);
+        assert!((compiled.intensity - 2.5).abs() < 1e-4);
+        let map = compiled.hdri_map.as_ref().expect("fixture must load");
+        assert_eq!((map.width(), map.height()), (128, 64));
+    }
+
+    #[test]
+    fn hdri_without_a_file_warns_instead_of_panicking() {
+        let mut g = Graph::new();
+        let light = add(&mut g, NodeKind::Light3D, "Empty Environment");
+        set(&mut g, light, "light_type", 5.0);
+        let plan = compile(&g, Some(light), None);
+        assert_eq!(plan.lights[0].kind, LightKind::Hdri);
+        assert!(plan.lights[0].hdri_map.is_none());
+        assert!(plan.warnings.iter().any(|w| w.contains("no HDRI file")));
     }
 }

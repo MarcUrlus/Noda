@@ -74,6 +74,27 @@ fn drawer_group<'a>(kind: NodeKind, key: &str, raw: &'a str) -> &'a str {
     }
 }
 
+/// Text parameters that are file paths and therefore get a browse button.
+fn param_is_path(kind: NodeKind, key: &str) -> bool {
+    key == "path"
+        || key == "lut_file"
+        || key == "model_path"
+        || key == "custools_file"
+        || (kind == NodeKind::Light3D && key == "hdri_path")
+        || (kind == NodeKind::Camera3D && key == "bg_path")
+        || (kind == NodeKind::DepthMap && matches!(key, "model" | "runtime"))
+}
+
+/// HDRI files are picked rarely but typed never, so their button says what it
+/// does instead of hiding behind the generic ellipsis.
+fn browse_button_label(kind: NodeKind, key: &str) -> &'static str {
+    if kind == NodeKind::Light3D && key == "hdri_path" {
+        "Load"
+    } else {
+        "…"
+    }
+}
+
 /// Secondary groups start folded. Primary transforms and the first group of
 /// each node stay open so a node never opens as a column of closed headings.
 fn drawer_default_open(group: &str) -> bool {
@@ -97,7 +118,6 @@ fn drawer_default_open(group: &str) -> bool {
             | "Physics"
             | "Area"
             | "Spot"
-            | "Shadow"
             | "Light Linking"
             | "Mesh"
             | "Bend"
@@ -1487,6 +1507,70 @@ fn set_node_text(node: &mut Node, key: &str, value: String, frame: i32, auto_key
     }
 }
 
+/// Apply a detected numbered VDB series to a `VdbIn` node. Unlike FileIn, a
+/// VDB volume is a scene node, so there is no image-sequence prompt here: the
+/// file browser fills the sequence controls directly.
+fn apply_vdb_sequence(node: &mut Node, sequence: &crate::engine::sequence::Sequence) {
+    for (key, value) in [
+        ("sequence", Value::Bool(true)),
+        ("seq_first", Value::Int(sequence.first)),
+        ("seq_last", Value::Int(sequence.last)),
+        ("seq_step", Value::Int(sequence.step)),
+        ("seq_start", Value::Int(0)),
+    ] {
+        if let Some(param) = node.param_mut(key) {
+            param.value = value;
+        }
+    }
+}
+
+/// Read the density bounds of a `VdbIn` frame and return the `Scale` and
+/// `Translate` that drop the volume on the origin at a scene-sized scale.
+///
+/// A VDB carries its own units: an Embergen explosion is a couple of hundred
+/// units across, which arrives far bigger than a default camera expects. The
+/// frame the user is looking at may legitimately be empty (frame 0 of a burst
+/// has no voxels yet), so this probes a few frames forward before giving up.
+fn fit_vdb_node(node: &Node, frame: i32) -> Option<(f32, crate::engine::scene::Vec3)> {
+    let sequence = node.b("sequence");
+    let step = node.i("seq_step").max(1);
+    for attempt in 0..8 {
+        let candidate = frame + attempt * step;
+        if sequence && candidate > node.i("seq_last") {
+            break;
+        }
+        let path = crate::engine::scene::vdb_frame_path(
+            &node.t("path"),
+            sequence,
+            node.i("seq_first"),
+            node.i("seq_last"),
+            step,
+            node.i("seq_start"),
+            candidate,
+        );
+        let Ok(data) =
+            crate::engine::scene::volume::load_frame(Path::new(&path), candidate)
+        else {
+            continue;
+        };
+        let Some(density) = data.grid(&node.t("density_grid")) else {
+            continue;
+        };
+        // An empty frame reports a collapsed box; keep looking.
+        let empty = (0..3).any(|axis| density.bbox_max[axis] < density.bbox_min[axis]);
+        if empty {
+            continue;
+        }
+        return Some(crate::engine::scene::volume::import_fit(
+            &density.transform,
+            density.bbox_min,
+            density.bbox_max,
+            node.e("coordinate_system"),
+        ));
+    }
+    None
+}
+
 fn set_node_float(node: &mut Node, key: &str, value: f32, frame: i32, auto_key: bool) -> bool {
     if let Some(p) = node.param_mut(key) {
         let value = value.clamp(p.min.max(f32::NEG_INFINITY), p.max.min(f32::INFINITY));
@@ -1500,6 +1584,16 @@ fn set_node_float(node: &mut Node, key: &str, value: f32, frame: i32, auto_key: 
     } else {
         false
     }
+}
+
+/// Model3D's Unify XYZ switch writes the same value to all three scale axes.
+/// `set_node_float` keeps each axis' own range and animation behaviour.
+fn set_uniform_scale(node: &mut Node, value: f32, frame: i32, auto_key: bool) -> bool {
+    let mut changed = false;
+    for key in ["scale_x", "scale_y", "scale_z"] {
+        changed |= set_node_float(node, key, value, frame, auto_key);
+    }
+    changed
 }
 
 /// Write an edit as a key. AutoKey starts a new animation; a parameter that
@@ -3589,11 +3683,19 @@ pub fn show(
             // The Scale lock lives in its drawer header, so its new state is
             // applied once the grid borrow ends, like the intensity lock.
             let mut scale_lock: Option<bool> = None;
+            // Model3D only: the Unify XYZ switch and a deferred scale value so
+            // all three axis parameters can be written after the grid borrow.
+            let mut uniform_scale_toggle: Option<bool> = None;
+            let mut uniform_scale_value: Option<f32> = None;
             let defaults = if node.kind == NodeKind::Ofx {
                 crate::ofx::default_params_for(&node.t("plugin"))
             } else {
                 node.kind.default_params()
             };
+            // VdbIn sequence detection cannot mutate the node while `p` is
+            // borrowed for the parameter row, so defer it past the grid.
+            let mut vdb_sequence_to_apply: Option<crate::engine::sequence::Sequence> = None;
+            let mut vdb_single_file = false;
             egui::Grid::new(("params", node.id))
                 .num_columns(2)
                 .spacing([8.0, 4.0])
@@ -3643,7 +3745,20 @@ pub fn show(
                             node.kind == NodeKind::DepthMap && !node.b("postprocessing");
                         let scale_lock_present = node.param("lock_scale").is_some();
                         let scale_lock_value = node.b("lock_scale");
+                        let uniform_scale_present = node.kind == NodeKind::Model3D
+                            && node.param("uniform_scale").is_some();
+                        let uniform_scale_on = node.b("uniform_scale");
+                        let primitive_is_file = node.kind != NodeKind::Model3D
+                            || crate::engine::scene::Primitive::from_index(node.e("primitive"))
+                                .is_file();
                         let p = &mut node.params[i];
+                        if node.kind == NodeKind::Model3D
+                            && ((primitive_is_file
+                                && matches!(p.key.as_str(), "primitive_size" | "primitive_detail"))
+                                || (!primitive_is_file && p.key == "model_path"))
+                        {
+                            continue;
+                        }
                         if node.kind == NodeKind::DepthMap
                             && ((depth_provider == crate::engine::depth_map::DEPTH_PROVIDER_PROCEDURAL
                                 && matches!(p.key.as_str(), "model" | "runtime" | "size"))
@@ -3708,17 +3823,13 @@ pub fn show(
                                     | "intensity_lock"
                                     // Drawn in the Scale/Size drawer header.
                                     | "lock_scale"
+                                    // Model3D-only companion to Lock Scale.
+                                    | "uniform_scale"
                             )
                         {
                             continue;
                         }
-                        let is_path = p.key == "path"
-                            || p.key == "lut_file"
-                            || p.key == "model_path"
-                            || p.key == "custools_file"
-                            || (node.kind == NodeKind::Camera3D && p.key == "bg_path")
-                            || (node.kind == NodeKind::DepthMap
-                                && matches!(p.key.as_str(), "model" | "runtime"));
+                        let is_path = param_is_path(node.kind, &p.key);
                         let is_exr_layer = p.key == "exr_layer";
                         let drawers = node_has_drawers(node.kind);
                         let display_group = drawer_group(node.kind, &p.key, &p.group);
@@ -3801,6 +3912,18 @@ pub fn show(
                                         .changed()
                                     {
                                         scale_lock = Some(locked);
+                                    }
+                                }
+                                if uniform_scale_present && display_group == "Scale" {
+                                    let mut unified = uniform_scale_on;
+                                    if ui
+                                        .checkbox(&mut unified, "Unify XYZ")
+                                        .on_hover_text(
+                                            "Link scale X, Y and Z. Changing one axis changes all three.",
+                                        )
+                                        .changed()
+                                    {
+                                        uniform_scale_toggle = Some(unified);
                                     }
                                 }
                                 if toggled {
@@ -4438,7 +4561,25 @@ pub fn show(
                                         if r.changed() {
                                             changed = true;
                                         }
-                                        if is_path && ui.small_button("…").clicked() {
+                                        // The HDRI row gets a labelled button:
+                                        // its file is rarely in the project
+                                        // folder and a bare ellipsis reads as
+                                        // "more options" rather than "browse".
+                                        if is_path
+                                            && ui
+                                                .small_button(browse_button_label(
+                                                    node.kind,
+                                                    &p.key,
+                                                ))
+                                                .on_hover_text(if node.kind == NodeKind::Light3D
+                                                    && p.key == "hdri_path"
+                                                {
+                                                    "Load an OpenEXR or Radiance HDR image"
+                                                } else {
+                                                    "Browse for a file"
+                                                })
+                                                .clicked()
+                                        {
                                             let dialog = if node.kind == NodeKind::Custools
                                                 && p.key == "custools_file"
                                             {
@@ -4484,6 +4625,23 @@ pub fn show(
                                                         &["dll", "so", "dylib"],
                                                     )
                                                     .pick_file()
+                                            } else if node.kind == NodeKind::VdbIn
+                                                && p.key == "path"
+                                            {
+                                                rfd::FileDialog::new()
+                                                    .add_filter("OpenVDB", &["vdb"])
+                                                    .add_filter("All files", &["*"])
+                                                    .pick_file()
+                                            } else if node.kind == NodeKind::Light3D
+                                                && p.key == "hdri_path"
+                                            {
+                                                rfd::FileDialog::new()
+                                                    .add_filter(
+                                                        "HDRI (OpenEXR, Radiance)",
+                                                        &["exr", "hdr", "pic"],
+                                                    )
+                                                    .add_filter("All files", &["*"])
+                                                    .pick_file()
                                             } else if node.kind == NodeKind::Camera3D
                                                 && p.key == "bg_path"
                                             {
@@ -4517,6 +4675,14 @@ pub fn show(
                                                     .pick_file()
                                             };
                                             if let Some(path) = dialog {
+                                                let vdb_sequence =
+                                                    if node.kind == NodeKind::VdbIn
+                                                        && p.key == "path"
+                                                    {
+                                                        crate::engine::sequence::Sequence::detect(&path)
+                                                    } else {
+                                                        None
+                                                    };
                                                 let text = path.to_string_lossy().to_string();
                                                 *t = text.clone();
                                                 changed = true;
@@ -4527,6 +4693,14 @@ pub fn show(
                                                     && !crate::engine::video::is_video(&path)
                                                 {
                                                     actions.push(Action::DetectSequence(node.id, text, false));
+                                                }
+                                                if node.kind == NodeKind::VdbIn && p.key == "path" {
+                                                    if let Some(sequence) = vdb_sequence {
+                                                        *t = sequence.pattern.clone();
+                                                        vdb_sequence_to_apply = Some(sequence);
+                                                    } else {
+                                                        vdb_single_file = true;
+                                                    }
                                                 }
                                             }
                                         }
@@ -4539,6 +4713,23 @@ pub fn show(
                                                 .clicked()
                                         {
                                             actions.push(Action::DetectSequence(node.id, t.clone(), true));
+                                        }
+                                        if node.kind == NodeKind::VdbIn
+                                            && p.key == "path"
+                                            && ui
+                                                .small_button("Seq")
+                                                .on_hover_text(
+                                                    "Re-scan the path in File for a numbered VDB series",
+                                                )
+                                                .clicked()
+                                        {
+                                            if let Some(sequence) =
+                                                crate::engine::sequence::Sequence::detect(Path::new(t.as_str()))
+                                            {
+                                                *t = sequence.pattern.clone();
+                                                vdb_sequence_to_apply = Some(sequence);
+                                                changed = true;
+                                            }
                                         }
                                         if node.kind == NodeKind::FileIn
                                             && !channels.is_empty()
@@ -4597,6 +4788,13 @@ pub fn show(
                             p.set_key(frame as f32, v, interp);
                         }
                         let _ = auto_key_edit(p, frame, *auto_key, &value_before);
+                        if uniform_scale_on
+                            && matches!(key.as_str(), "scale_x" | "scale_y" | "scale_z")
+                        {
+                            if let Value::Float(value) = p.value {
+                                uniform_scale_value = Some(value);
+                            }
+                        }
                         if axis_link {
                             if let Some(delta) = axis_delta(&value_before, &p.value) {
                                 if let Some(partner) = paired_axis_partner(&p.key) {
@@ -4614,6 +4812,43 @@ pub fn show(
                         }
                     }
                 });
+
+            if let Some(sequence) = vdb_sequence_to_apply {
+                apply_vdb_sequence(node, &sequence);
+                changed = true;
+            } else if vdb_single_file {
+                if let Some(param) = node.param_mut("sequence") {
+                    param.value = Value::Bool(false);
+                    changed = true;
+                }
+            }
+
+            if node.kind == NodeKind::VdbIn {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("Fit to Volume")
+                        .on_hover_text(
+                            "Read this frame's density bounds and set Scale and Translate so \
+                             the volume sits on the origin with its longest side 2 units long",
+                        )
+                        .clicked()
+                    {
+                        if let Some((scale, translate)) = fit_vdb_node(node, frame) {
+                            set_node_float(node, "scale", scale, frame, *auto_key);
+                            set_node_float(node, "translate_x", translate.x, frame, *auto_key);
+                            set_node_float(node, "translate_y", translate.y, frame, *auto_key);
+                            set_node_float(node, "translate_z", translate.z, frame, *auto_key);
+                            changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new("Imported VDBs carry their own units")
+                            .size(theme::scaled(9.0))
+                            .color(theme::TEXT_FAINT),
+                    );
+                });
+            }
 
             if node.kind == NodeKind::DepthMap {
                 ui.add_space(4.0);
@@ -4679,6 +4914,21 @@ pub fn show(
             }
             if let Some(locked) = scale_lock {
                 if set_node_bool(node, "lock_scale", locked, frame, false) {
+                    changed = true;
+                }
+            }
+            if let Some(unified) = uniform_scale_toggle {
+                if set_node_bool(node, "uniform_scale", unified, frame, false) {
+                    changed = true;
+                }
+                if unified {
+                    let value = node.f("scale_x");
+                    if set_uniform_scale(node, value, frame, *auto_key) {
+                        changed = true;
+                    }
+                }
+            } else if let Some(value) = uniform_scale_value {
+                if set_uniform_scale(node, value, frame, *auto_key) {
                     changed = true;
                 }
             }
@@ -5459,6 +5709,27 @@ mod tests {
     use crate::model::Interp;
 
     #[test]
+    fn light_exposes_shadow_controls_in_an_open_drawer() {
+        let params = NodeKind::Light3D.default_params();
+        let cast = params.iter().find(|p| p.key == "cast_shadow").unwrap();
+        let self_shadow = params.iter().find(|p| p.key == "self_shadow").unwrap();
+        assert_eq!(cast.group, "Shadow");
+        assert_eq!(self_shadow.group, "Shadow");
+        assert_eq!(cast.value, crate::model::Value::Bool(false));
+        assert_eq!(self_shadow.value, crate::model::Value::Bool(true));
+        assert!(drawer_default_open("Shadow"), "shadows must be discoverable");
+    }
+
+    #[test]
+    fn hdri_path_gets_a_labelled_browse_button() {
+        assert!(param_is_path(NodeKind::Light3D, "hdri_path"));
+        assert!(!param_is_path(NodeKind::Light3D, "hdri_rotation"));
+        assert_eq!(browse_button_label(NodeKind::Light3D, "hdri_path"), "Load");
+        assert_eq!(browse_button_label(NodeKind::Light3D, "hdri_samples"), "…");
+        assert_eq!(browse_button_label(NodeKind::VdbIn, "path"), "…");
+    }
+
+    #[test]
     fn contrast_lum_slider_is_narrow_but_manual_range_is_not() {
         let param = NodeKind::ContrastLum
             .default_params()
@@ -5757,6 +6028,16 @@ mod tests {
 
         let mut p = Param::float("y", "Y", 10.0, -10.0, 10.0);
         assert!(!apply_linked_axis_delta(&mut p, AxisDelta::Float(1.5), 4, true));
+    }
+
+    #[test]
+    fn model3d_uniform_scale_writes_all_three_axes() {
+        let mut node = Node::new(1, NodeKind::Model3D, "Model".into(), [0.0, 0.0]);
+        assert!(set_uniform_scale(&mut node, 2.5, 4, false));
+        assert_eq!(node.f("scale_x"), 2.5);
+        assert_eq!(node.f("scale_y"), 2.5);
+        assert_eq!(node.f("scale_z"), 2.5);
+        assert!(!set_uniform_scale(&mut node, 2.5, 4, false));
     }
 
     #[test]
@@ -6993,6 +7274,36 @@ mod tests {
         let transform = Node::new(9, NodeKind::Transform, "Transform1".into(), [0.0, 0.0]);
         assert!(xy_link_supported(NodeKind::Transform));
         assert!(has_linkable_xy_controls(&transform));
+    }
+
+    #[test]
+    fn vdb_file_picker_applies_detected_sequence_settings() {
+        use std::fs;
+        use std::path::PathBuf;
+
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data")
+            .join(format!("vdb-picker-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for n in 0..=2 {
+            fs::write(dir.join(format!("fuel_{}.vdb", n)), b"vdb").unwrap();
+        }
+
+        let picked = dir.join("fuel_1.vdb");
+        let sequence = crate::engine::sequence::Sequence::detect(&picked).unwrap();
+        let mut node = Node::new(1, NodeKind::VdbIn, "VdbIn1".into(), [0.0, 0.0]);
+        node.param_mut("path").unwrap().value = Value::Text(sequence.pattern.clone());
+        apply_vdb_sequence(&mut node, &sequence);
+
+        assert_eq!(node.t("path"), sequence.pattern);
+        assert!(node.b("sequence"));
+        assert_eq!(node.i("seq_first"), 0);
+        assert_eq!(node.i("seq_last"), 2);
+        assert_eq!(node.i("seq_step"), 1);
+        assert_eq!(node.i("seq_start"), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
 }

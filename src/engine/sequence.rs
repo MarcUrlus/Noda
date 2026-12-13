@@ -78,6 +78,7 @@ impl Sequence {
         let ext_lower = ext.to_ascii_lowercase();
 
         let mut numbers: Vec<i32> = Vec::new();
+        let mut widths: Vec<usize> = Vec::new();
         for entry in fs::read_dir(scan_parent).ok()?.flatten() {
             let file = entry.path();
             if !file.is_file() {
@@ -97,6 +98,7 @@ impl Sequence {
             };
             if other.prefix == run.prefix && other.suffix == run.suffix {
                 numbers.push(other.number);
+                widths.push(other.width);
             }
         }
         numbers.sort_unstable();
@@ -110,7 +112,11 @@ impl Sequence {
             .fold(0, gcd)
             .max(1);
 
-        let placeholder = "#".repeat(run.width.max(1));
+        // Use the narrowest observed number, not the selected file's width.
+        // Embergen writes `_0.vdb` ... `_130.vdb`, so picking frame 10 must
+        // still produce `#` and resolve frame 0 to `_0.vdb`, not `_00.vdb`.
+        let width = widths.iter().copied().min().unwrap_or(run.width);
+        let placeholder = "#".repeat(width.max(1));
         let file_pattern = format!("{}{}{}.{}", run.prefix, placeholder, run.suffix, ext);
         // Keep the selected file's directory. Dropping it made confirmed
         // sequences unrenderable because the saved pattern was resolved from
@@ -216,5 +222,47 @@ mod tests {
         let dir = test_dir("single");
         fs::write(dir.join("still.0001.png"), b"png").unwrap();
         assert!(Sequence::detect(&dir.join("still.0001.png")).is_none());
+    }
+
+    #[test]
+    fn detects_unpadded_vdb_series_for_embergen_frames() {
+        let dir = test_dir("vdb_unpadded");
+        for n in 0..=3 {
+            fs::write(dir.join(format!("explosion_{}.vdb", n)), b"vdb").unwrap();
+        }
+        let sequence = Sequence::detect(&dir.join("explosion_1.vdb")).unwrap();
+        assert_eq!(
+            sequence.pattern,
+            dir.join("explosion_#.vdb").to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            (sequence.first, sequence.last, sequence.step, sequence.count),
+            (0, 3, 1, 4)
+        );
+        assert_eq!(
+            crate::engine::expand_path(&sequence.pattern, 10),
+            dir.join("explosion_10.vdb").to_string_lossy().into_owned()
+        );
+    }
+
+    #[test]
+    fn unpadded_series_uses_narrowest_width_when_picking_a_later_frame() {
+        let dir = test_dir("vdb_unpadded_late");
+        for n in 0..=12 {
+            fs::write(dir.join(format!("explosion_{}.vdb", n)), b"vdb").unwrap();
+        }
+        let sequence = Sequence::detect(&dir.join("explosion_10.vdb")).unwrap();
+        assert_eq!(
+            sequence.pattern,
+            dir.join("explosion_#.vdb").to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            (sequence.first, sequence.last, sequence.step, sequence.count),
+            (0, 12, 1, 13)
+        );
+        assert_eq!(
+            crate::engine::expand_path(&sequence.pattern, sequence.first),
+            dir.join("explosion_0.vdb").to_string_lossy().into_owned()
+        );
     }
 }

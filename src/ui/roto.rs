@@ -1,6 +1,6 @@
 use egui::RichText;
 
-use crate::engine::{roto, RotoShapeData};
+use crate::engine::{roto, RotoLayerData, RotoShapeData};
 use crate::model::{Format, Node, NodeId, Value};
 use crate::ui::{params::auto_key_edit, theme};
 
@@ -27,9 +27,21 @@ fn set_roto_drawer_open(ui: &egui::Ui, node: NodeId, section: &str, open: bool) 
     ui.data_mut(|data| data.insert_temp(roto_drawer_id(node, section), open));
 }
 
+fn layer_transform_id(node: NodeId, layer: &str) -> egui::Id {
+    egui::Id::new(("slate-roto-layer-transform", node, layer.to_string()))
+}
+
+fn layer_transform_open(ui: &egui::Ui, node: NodeId, layer: &str) -> bool {
+    ui.data(|data| data.get_temp::<bool>(layer_transform_id(node, layer)).unwrap_or(false))
+}
+
+fn set_layer_transform_open(ui: &egui::Ui, node: NodeId, layer: &str, open: bool) {
+    ui.data_mut(|data| data.insert_temp(layer_transform_id(node, layer), open));
+}
+
 fn roto_drawer_help(section: &str) -> String {
     let help = match section {
-        "Items" => "The layer stack, front item first. Items higher in the list composite over the ones below. Scroll the window when it fills up.",
+        "Items" => "The layer stack, front item first. Use the Parent menu on a shape row to build a hierarchy inside that layer; child shapes are indented and inherit the parent shape's transform. TF opens the layer's container transform.",
         "Active Item" => "Shape, feather, opacity, colour and compositing operator of the item selected in Items. Click an item there to edit it here.",
         "Transform" => "Image-space translate, rotate, scale and pivot of the active item. Values are fractions of the image, so 0.5 is its centre.",
         "Output & Motion Blur" => "What the Roto node writes and how many sub-samples its moving matte takes. Raise samples only for final renders.",
@@ -204,6 +216,24 @@ fn write_shapes(
     );
 }
 
+fn write_layers(
+    node: &mut Node,
+    layers: &[RotoLayerData],
+    frame: i32,
+    auto_key: bool,
+    changed: &mut bool,
+) {
+    let json = serde_json::to_string(layers).unwrap_or_else(|_| "[]".into());
+    edit_value(
+        node,
+        roto::LAYERS_PARAM,
+        frame,
+        auto_key,
+        Value::Text(json),
+        changed,
+    );
+}
+
 fn update_shape(
     node: &mut Node,
     index: usize,
@@ -215,8 +245,20 @@ fn update_shape(
     roto::commit_active(node);
     let mut shapes = roto::decode(node);
     let Some(shape) = shapes.get_mut(index) else { return };
+    let old_layer = shape.layer.clone();
+    let old_label = shape.label.clone();
     edit(shape);
+    let new_label = shapes[index].label.clone();
+    if old_label != new_label {
+        roto::rename_shape(&mut shapes, &old_label, &new_label);
+    }
+    let new_layer = shapes[index].layer.clone();
     write_shapes(node, &shapes, frame, auto_key, changed);
+    if old_layer != new_layer {
+        let mut layers = roto::normalise_layers(roto::decode_layers(node), &shapes);
+        roto::rename_layer(&mut layers, &old_layer, &new_layer);
+        write_layers(node, &layers, frame, auto_key, changed);
+    }
     if index == roto::active_index(node, shapes.len()) {
         if let Some(shape) = shapes.get(index) {
             sync_canonical(node, shape, frame, auto_key, changed);
@@ -663,7 +705,12 @@ fn item_type_name(item_type: usize) -> &'static str {
     }
 }
 
-fn layer_stack_help(layer: &str, count: usize, order: usize, total: usize) -> String {
+fn layer_stack_help(
+    layer: &str,
+    count: usize,
+    order: usize,
+    total: usize,
+) -> String {
     let position = if order == 0 {
         "frontmost — drawn over every layer below it"
     } else if order + 1 == total {
@@ -672,14 +719,14 @@ fn layer_stack_help(layer: &str, count: usize, order: usize, total: usize) -> St
         "between the layers above and below it"
     };
     format!(
-        "Layer '{layer}' · {count} item{}.\nPosition {} of {total} from the front: {position}.\nItems higher in this window composite over items lower down."
-        ,
+        "Layer '{layer}' · {count} item{}.\nPosition {} of {total} from the front: {position}.\nUse the Parent menu on a shape row to inherit another shape's transform.\nItems higher in this window composite over items lower down.",
         if count == 1 { "" } else { "s" },
         order + 1
     )
 }
 
 fn shape_stack_help(
+    shapes: &[RotoShapeData],
     shape: &RotoShapeData,
     index: usize,
     position: usize,
@@ -695,8 +742,15 @@ fn shape_stack_help(
     let item = item_type_name(shape.item_type);
     let visibility = if shape.visible { "visible" } else { "hidden" };
     let protection = if shape.locked { "locked" } else { "unlocked" };
+    let hierarchy = match shape.parent.as_deref() {
+        Some(parent) => format!(
+            "Parent '{parent}' · depth {} — inherits that shape's transform.",
+            roto::shape_depth(shapes, &shape.label)
+        ),
+        None => "No shape parent — root in this layer.".to_string(),
+    };
     format!(
-        "{label} — {kind} {item}, item {position} of {in_layer} in layer '{layer}' (layer {order_of} of {layers}, stored item #{stored}).\nOpacity {opacity:.0}% · operator {operator} · {visibility} · {protection}.\nClick to make it the active item for the controls below.",
+        "{label} — {kind} {item}, item {position} of {in_layer} in layer '{layer}' (layer {order_of} of {layers}, stored item #{stored}).\nOpacity {opacity:.0}% · operator {operator} · {visibility} · {protection}.\n{hierarchy}\nClick to make it the active item for the controls below.",
         label = shape.label,
         layer = shape.layer,
         order_of = order + 1,
@@ -744,15 +798,12 @@ fn show_layer_stack(
         return None;
     }
     let active = roto::active_index(node, shapes.len());
-    let mut layers: Vec<String> = Vec::new();
-    for shape in &shapes {
-        if !layers.contains(&shape.layer) {
-            layers.push(shape.layer.clone());
-        }
-    }
+    let mut layer_data = roto::normalise_layers(roto::decode_layers(node), &shapes);
     // Show the stack the way it composites: newest layer is the foreground on
     // top, older layers sit behind it. Rendering still walks stored order.
-    layers.reverse();
+    // The table order is the authored layer order; reverse it for display.
+    layer_data.reverse();
+    let layer_rows: Vec<String> = layer_data.iter().map(|layer| layer.name.clone()).collect();
 
     let mut measured = None;
     egui::Frame::none()
@@ -766,16 +817,19 @@ fn show_layer_stack(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    for (order, layer) in layers.iter().enumerate() {
+                    for (order, layer) in layer_rows.iter().enumerate() {
+                        let data_index = roto::layer_index(&layer_data, layer).unwrap_or(order);
                         let count = shapes.iter().filter(|s| s.layer == *layer).count();
-                        let help = layer_stack_help(layer, count, order, layers.len());
+                        let help = layer_stack_help(layer, count, order, layer_rows.len());
                         let items: Vec<(usize, &RotoShapeData)> = shapes
                             .iter()
                             .enumerate()
                             .rev()
                             .filter(|(_, shape)| shape.layer == *layer)
                             .collect();
-                        let indent = 5.0 + (order.min(4) * 2) as f32;
+                        // Layers are flat containers now; indentation inside
+                        // the row follows each shape's own parent chain.
+                        let indent = 5.0;
                         egui::Frame::none()
                             .fill(theme::NODE_BODY)
                             .stroke(egui::Stroke::new(
@@ -817,7 +871,7 @@ fn show_layer_stack(
                                         |ui| {
                                             let badge = if order == 0 {
                                                 "FRONT"
-                                            } else if order + 1 == layers.len() {
+                                            } else if order + 1 == layer_rows.len() {
                                                 "BACK"
                                             } else {
                                                 ""
@@ -839,12 +893,32 @@ fn show_layer_stack(
                                                 "{count} item{} in '{layer}'",
                                                 if count == 1 { "" } else { "s" }
                                             ));
+
+                                            let open = layer_transform_open(ui, node.id, layer);
+                                            if ui
+                                                .button(if open { "Hide TF" } else { "TF" })
+                                                .on_hover_text(
+                                                    "Show the container transform applied to every item in this layer.",
+                                                )
+                                                .clicked()
+                                            {
+                                                set_layer_transform_open(ui, node.id, layer, !open);
+                                            }
+
                                         },
                                     );
                                 });
                                 for (position, (index, shape)) in items.iter().enumerate() {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 3.0;
+                                        let depth = if shape.item_type == roto::ITEM_SHAPE {
+                                            roto::shape_depth(&shapes, &shape.label).min(6)
+                                        } else {
+                                            0
+                                        };
+                                        if depth > 0 {
+                                            ui.add_space(depth as f32 * 9.0);
+                                        }
                                         let mut visible = shape.visible;
                                         if ui
                                             .checkbox(&mut visible, "")
@@ -888,12 +962,13 @@ fn show_layer_stack(
                                             }
                                         }
                                         let item_help = shape_stack_help(
+                                            &shapes,
                                             shape,
                                             *index,
                                             position + 1,
                                             items.len(),
                                             order,
-                                            layers.len(),
+                                            layer_rows.len(),
                                         );
                                         if ui
                                             .selectable_label(*index == active, &shape.label)
@@ -935,7 +1010,110 @@ fn show_layer_stack(
                                         .on_hover_text(
                                             "How this item combines with items below it",
                                         );
+                                        if shape.item_type == roto::ITEM_SHAPE {
+                                            let mut selected = shape.parent.clone();
+                                            let mut parent_changed = false;
+                                            let candidates =
+                                                roto::shape_parent_candidates(&shapes, &shape.label);
+                                            egui::ComboBox::from_id_salt(format!(
+                                                "roto-shape-parent-{}",
+                                                index
+                                            ))
+                                            .selected_text(selected.as_deref().unwrap_or("None"))
+                                            .width(theme::scaled(84.0))
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_value(&mut selected, None, "None")
+                                                    .clicked()
+                                                {
+                                                    parent_changed = true;
+                                                }
+                                                for candidate in &candidates {
+                                                    let value = Some(candidate.clone());
+                                                    if ui
+                                                        .selectable_value(
+                                                            &mut selected,
+                                                            value,
+                                                            candidate,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        parent_changed = true;
+                                                    }
+                                                }
+                                            })
+                                            .response
+                                            .on_hover_text(
+                                                "Parent shape in this layer. Children inherit its transform; blend order stays unchanged.",
+                                            );
+                                            if parent_changed {
+                                                let mut updated = shapes.clone();
+                                                if roto::set_shape_parent(
+                                                    &mut updated,
+                                                    &shape.label,
+                                                    selected,
+                                                ) {
+                                                    write_shapes(
+                                                        node,
+                                                        &updated,
+                                                        frame,
+                                                        auto_key,
+                                                        changed,
+                                                    );
+                                                }
+                                            }
+                                        }
                                     });
+                                }
+                                if layer_transform_open(ui, node.id, layer) {
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new("Layer transform")
+                                            .size(theme::scaled(8.5))
+                                            .color(theme::TEXT_FAINT),
+                                    );
+                                    let mut dirty = false;
+
+                                    let mut translate = layer_data[data_index].translate;
+                                    if vec2_row_unbounded(ui, "Translate", &mut translate) {
+                                        layer_data[data_index].translate = translate;
+                                        dirty = true;
+                                    }
+
+                                    let mut rotate = layer_data[data_index].rotate;
+                                    let mut rotate_changed = false;
+                                    ui.horizontal(|ui| {
+                                        ui.label("Rotate");
+                                        rotate_changed |= ui
+                                            .add(egui::DragValue::new(&mut rotate).speed(0.5))
+                                            .changed();
+                                    });
+                                    if rotate_changed {
+                                        layer_data[data_index].rotate = rotate;
+                                        dirty = true;
+                                    }
+
+                                    let mut scale = layer_data[data_index].scale;
+                                    if vec2_row(ui, "Scale", &mut scale, 8.0) {
+                                        layer_data[data_index].scale = scale;
+                                        dirty = true;
+                                    }
+
+                                    let mut pivot = layer_data[data_index].pivot;
+                                    if vec2_row(ui, "Pivot", &mut pivot, 2.0) {
+                                        layer_data[data_index].pivot = pivot;
+                                        dirty = true;
+                                    }
+
+                                    if dirty {
+                                        write_layers(
+                                            node,
+                                            &layer_data,
+                                            frame,
+                                            auto_key,
+                                            changed,
+                                        );
+                                    }
                                 }
                             });
                     }
@@ -943,7 +1121,7 @@ fn show_layer_stack(
             measured = Some((out.inner_rect.height(), out.content_size.y));
         });
     ui.label(
-        RichText::new("Scroll for more layers · FRONT composites over BACK")
+        RichText::new("Scroll for more layers · indented shapes inherit a shape parent · FRONT composites over BACK")
             .size(theme::scaled(8.5))
             .color(theme::TEXT_FAINT),
     )
@@ -1711,6 +1889,22 @@ mod tests {
         assert!(front.contains("Foreground") && front.contains("3 items"));
         assert!(front.contains("1 of 4") && front.contains("frontmost"));
         assert!(back.contains("1 item") && back.contains("4 of 4") && back.contains("backmost"));
+        assert!(front.contains("Parent menu on a shape row"));
+    }
+
+    #[test]
+    fn item_help_names_the_shape_parent_and_depth() {
+        let parent = RotoShapeData { label: "Parent".into(), ..RotoShapeData::default() };
+        let child = RotoShapeData {
+            label: "Child".into(),
+            parent: Some("Parent".into()),
+            ..RotoShapeData::default()
+        };
+        let shapes = vec![parent, child];
+        let help = shape_stack_help(&shapes, &shapes[1], 1, 2, 2, 0, 1);
+        assert!(help.contains("Parent 'Parent'"));
+        assert!(help.contains("depth 1"));
+        assert!(help.contains("inherits that shape's transform"));
     }
 
     #[test]
@@ -1723,7 +1917,8 @@ mod tests {
         shape.locked = true;
         shape.item_type = roto::ITEM_BRUSH;
         shape.operator = 1;
-        let help = shape_stack_help(&shape, 6, 2, 3, 0, 4);
+        let shapes = vec![shape.clone()];
+        let help = shape_stack_help(&shapes, &shape, 6, 2, 3, 0, 4);
         assert!(help.contains("Brush") && help.contains("Keyed matte"));
         assert!(help.contains("item 2 of 3") && help.contains("layer 1 of 4"));
         assert!(help.contains("stored item #7"));
