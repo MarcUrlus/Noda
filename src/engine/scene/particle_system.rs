@@ -267,7 +267,11 @@ pub fn birth_frame(config: &EmitterConfig, id: u32, fps: f32) -> Option<i32> {
     if rate <= 0.0 || fps <= 0.0 {
         return None;
     }
-    Some((id as f32 / (rate / fps)).floor() as i32)
+    // Multiply before dividing and add a tiny bias: GPU drivers may fold the
+    // rate/fps division differently, and a value a hair below an integer would
+    // otherwise give birth one frame early on one backend only.
+    let raw = id as f32 * fps / rate;
+    Some((raw * 1.000_001 + 1e-4).floor() as i32)
 }
 
 fn spawn(config: &EmitterConfig, id: u32, frame: i32, fps: f32, out: &mut Particle) {

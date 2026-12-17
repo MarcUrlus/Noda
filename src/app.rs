@@ -9574,9 +9574,12 @@ mod tests {
         );
         // A bare file name has no folder to qualify it with.
         assert_eq!(recent_label(Path::new("project.noda")), "project.noda");
-        // A path with no file name (a drive root) falls back to its display
-        // form rather than producing an empty menu row.
+        // A path with no file name (a filesystem root) falls back to its
+        // display form rather than producing an empty menu row.
+        #[cfg(windows)]
         assert_eq!(recent_label(Path::new("C:/")), "C:/");
+        #[cfg(not(windows))]
+        assert_eq!(recent_label(Path::new("/")), "/");
     }
 
     #[test]

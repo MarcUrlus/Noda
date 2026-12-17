@@ -120,7 +120,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var frame = step.from_frame; frame < step.to_frame; frame = frame + 1u) {
         if (p.identity.z == 0u) {
             if (cfg.origin.w > 0.0) {
-                let birth = u32(floor(f32(id) / (cfg.origin.w / fps)));
+                // Keep in step with birth_frame() in particle_system.rs.
+                let raw = f32(id) * fps / cfg.origin.w;
+                let birth = u32(floor(raw * 1.000001 + 0.0001));
                 if (birth == frame) {
                     p = spawn_particle(id, frame, fps);
                 }
