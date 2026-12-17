@@ -318,7 +318,13 @@ pub fn rasterise_projected(
     }
 
     let px = if ss == 1 { colour } else { downsample(&colour, sw, sh, w, h, ss) };
-    Image { w, h, px, channels: Default::default() }
+    Image {
+        w,
+        h,
+        px,
+        channels: Default::default(),
+        alpha_state: crate::engine::AlphaState::Premultiplied,
+    }
 }
 
 /// A projector with its matrix and plate resolved for one render.
@@ -2334,6 +2340,7 @@ mod tests {
             h: 1,
             px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
             channels: Default::default(),
+            alpha_state: crate::engine::AlphaState::Premultiplied,
         })
     }
 

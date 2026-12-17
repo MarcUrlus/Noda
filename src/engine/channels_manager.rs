@@ -3,7 +3,7 @@
 //! This module is the canonical implementation. Legacy `engine::shuffle` paths
 //! re-export it for old scripts and source integrations.
 
-use super::Image;
+use super::{AlphaState, Image};
 use rayon::prelude::*;
 
 pub const COLOR_LAYER: &str = "Color";
@@ -435,7 +435,7 @@ pub fn render(
     b: &Image,
     selectors: &[String; 4],
     components: usize,
-    unpremultiply: bool,
+    alpha_state: usize,
     output_layer: &str,
 ) -> Image {
     render_with_uv_mapping(
@@ -443,7 +443,7 @@ pub fn render(
         b,
         selectors,
         components,
-        unpremultiply,
+        alpha_state,
         output_layer,
         UvMapping::Uvwa,
     )
@@ -455,10 +455,11 @@ pub fn render_with_uv_mapping(
     b: &Image,
     selectors: &[String; 4],
     components: usize,
-    unpremultiply: bool,
+    alpha_state: usize,
     output_layer: &str,
     uv_mapping: UvMapping,
 ) -> Image {
+    let out_alpha_state = AlphaState::from_index(alpha_state);
     let w = a.w;
     let h = a.h;
 
@@ -514,6 +515,7 @@ pub fn render_with_uv_mapping(
     let extracts_to_pixels = extracted.is_some();
 
     let mut result = Image::new(w, h);
+    result.alpha_state = out_alpha_state;
     result.channels = a.channels.clone();
     if !to_pixels && !extracts_to_pixels {
         result.px = a.px.clone();
@@ -559,11 +561,12 @@ pub fn render_with_uv_mapping(
                         2 => [0.0, 0.0, 0.0, stream[3]],
                         _ => stream,
                     };
-                    if unpremultiply && rgba[3] > 1e-4 {
-                        rgba[0] /= rgba[3];
-                        rgba[1] /= rgba[3];
-                        rgba[2] /= rgba[3];
+                    if out_alpha_state == AlphaState::Opaque {
+                        rgba[3] = 1.0;
                     }
+                    // Premultiplied output assumes the selected RGB streams are
+                    // already associated with the selected alpha. Straight
+                    // output keeps them as authored, so A=0 can retain colour.
                     *pixel = rgba;
                 }
             });
@@ -618,6 +621,7 @@ mod tests {
             h,
             px,
             channels: BTreeMap::new(),
+            alpha_state: AlphaState::Premultiplied,
         }
     }
 
@@ -685,7 +689,7 @@ mod tests {
         let b = image(1, 1, vec![[1.0, 1.0, 1.0, 1.0]]);
         let selectors = strings(&["A.Color.R", "A.Color.R", "A.Color.R", "A.Color.R"]);
         let selectors = [selectors[0].clone(), selectors[1].clone(), selectors[2].clone(), selectors[3].clone()];
-        let out = render(&a, &b, &selectors, 0, false, "");
+        let out = render(&a, &b, &selectors, 0, 0, "");
         for index in 0..4 {
             let value = a.px[index][0];
             assert!((out.px[index][0] - value).abs() < 1e-6);
@@ -703,7 +707,7 @@ mod tests {
         let b = image(1, 1, vec![[0.0, 0.0, 0.0, 0.0]]);
         let selectors = strings(&["A.Color.G", "A.Color.B", "Zero", "One"]);
         let selectors = [selectors[0].clone(), selectors[1].clone(), selectors[2].clone(), selectors[3].clone()];
-        let out = render(&a, &b, &selectors, 0, true, "Matte");
+        let out = render(&a, &b, &selectors, 0, 1, "Matte");
 
         assert_eq!(out.px, a.px);
         assert_eq!(out.channels.get("depth.Z"), a.channels.get("depth.Z"));
@@ -711,6 +715,30 @@ mod tests {
         assert_eq!(out.channels.get("Matte.G").unwrap(), &vec![0.4, 0.8]);
         assert_eq!(out.channels.get("Matte.B").unwrap(), &vec![0.0, 0.0]);
         assert_eq!(out.channels.get("Matte.A").unwrap(), &vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn straight_output_keeps_rgb_with_zero_alpha() {
+        let a = image(1, 1, vec![[0.5, 0.25, 0.1, 1.0]]);
+        let b = image(1, 1, vec![[0.0; 4]]);
+        let s = strings(&["A.Color.R", "A.Color.G", "A.Color.B", "Zero"]);
+        let selectors = [s[0].clone(), s[1].clone(), s[2].clone(), s[3].clone()];
+
+        let out = render(&a, &b, &selectors, 0, 1, "");
+        assert_eq!(out.alpha_state, AlphaState::Straight);
+        assert_eq!(out.pixel_at(0, 0), [0.5, 0.25, 0.1, 0.0]);
+    }
+
+    #[test]
+    fn opaque_output_forces_alpha_to_one() {
+        let a = image(1, 1, vec![[0.5, 0.25, 0.1, 0.3]]);
+        let b = image(1, 1, vec![[0.0; 4]]);
+        let s = strings(&["A.Color.R", "A.Color.G", "A.Color.B", "A.Color.A"]);
+        let selectors = [s[0].clone(), s[1].clone(), s[2].clone(), s[3].clone()];
+
+        let out = render(&a, &b, &selectors, 0, 2, "");
+        assert_eq!(out.alpha_state, AlphaState::Opaque);
+        assert_eq!(out.pixel_at(0, 0), [0.5, 0.25, 0.1, 1.0]);
     }
 
     fn uv_selectors() -> [String; 4] {
@@ -733,7 +761,7 @@ mod tests {
     fn named_uva_layer_uses_uvwa_mapping_by_default() {
         let a = uva_image();
         let b = image(1, 1, vec![[0.0; 4]]);
-        let out = render(&a, &b, &uv_selectors(), 0, false, "View Layer.UV");
+        let out = render(&a, &b, &uv_selectors(), 0, 0, "View Layer.UV");
 
         assert_eq!(out.pixel_at(0, 0), [0.25, 0.50, 0.0, 1.0]);
         assert_eq!(out.pixel_at(1, 0), [0.75, 0.10, 0.0, 0.0]);
@@ -748,7 +776,7 @@ mod tests {
             &b,
             &uv_selectors(),
             0,
-            false,
+            0,
             "View Layer.UV",
             UvMapping::Uva,
         );
@@ -763,7 +791,7 @@ mod tests {
         a.channels
             .insert("View Layer.UV.W".to_string(), vec![0.80, 0.60]);
         let b = image(1, 1, vec![[0.0; 4]]);
-        let out = render(&a, &b, &uv_selectors(), 0, false, "View Layer.UV");
+        let out = render(&a, &b, &uv_selectors(), 0, 0, "View Layer.UV");
 
         assert_eq!(out.pixel_at(0, 0), [0.25, 0.50, 0.80, 1.0]);
         assert_eq!(out.pixel_at(1, 0), [0.75, 0.10, 0.60, 0.0]);
@@ -812,7 +840,7 @@ mod tests {
         let a = image(4, 4, vec![[0.1, 0.2, 0.3, 1.0]; 16]);
         let mut b = image(2, 2, vec![[0.0; 4]; 4]);
         b.channels.insert("Depth.Z".to_string(), vec![0.25, 0.5, 0.75, 1.0]);
-        let out = render(&a, &b, &uv_selectors(), 0, false, "Depth");
+        let out = render(&a, &b, &uv_selectors(), 0, 0, "Depth");
         assert_eq!(out.px.len(), 16);
         // The smaller source is sampled with the same clamped nearest rule as
         // the per-pixel selector path, so the whole frame is covered.
@@ -827,7 +855,7 @@ mod tests {
         let a = image(2, 2, vec![[0.0; 4]; 4]);
         let mut b = image(2, 2, vec![[0.0; 4]; 4]);
         b.channels.insert("Depth.Z".to_string(), vec![0.5]);
-        let out = render(&a, &b, &uv_selectors(), 0, false, "Depth");
+        let out = render(&a, &b, &uv_selectors(), 0, 0, "Depth");
         assert_eq!(out.px.len(), 4);
     }
 
@@ -839,10 +867,10 @@ mod tests {
         a.channels.insert("深度.Z".to_string(), vec![0.5]);
         a.channels.insert("€.R".to_string(), vec![0.5]);
         let b = image(1, 1, vec![[0.0; 4]]);
-        let out = render(&a, &b, &uv_selectors(), 0, false, "深度");
+        let out = render(&a, &b, &uv_selectors(), 0, 0, "深度");
         assert_eq!(out.pixel_at(0, 0), [0.5, 0.5, 0.5, 1.0]);
-        let _ = render(&a, &b, &uv_selectors(), 0, false, "€");
-        let _ = render(&a, &b, &uv_selectors(), 0, false, "Écran");
+        let _ = render(&a, &b, &uv_selectors(), 0, 0, "€");
+        let _ = render(&a, &b, &uv_selectors(), 0, 0, "Écran");
         let _ = channel_options(&strings(&["深度.Z"]), &[]);
         let _ = uv_mapping_index_for_pass(&strings(&["深度.Z"]), "深度");
     }

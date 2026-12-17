@@ -422,7 +422,13 @@ fn decode_image_bytes(bytes: &[u8]) -> Option<Arc<Image>> {
             ]
         })
         .collect();
-    Some(Arc::new(Image { w, h, px, channels: Default::default() }))
+    Some(Arc::new(Image {
+        w,
+        h,
+        px,
+        channels: Default::default(),
+        alpha_state: crate::engine::AlphaState::Premultiplied,
+    }))
 }
 
 fn decode_texture(gltf: &Gltf, sources: &Sources, index: usize) -> Option<Arc<Image>> {

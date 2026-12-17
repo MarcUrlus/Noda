@@ -362,7 +362,7 @@ fluidité.
   ```rust
   // src/ui/params.rs:52
   fn reset_flash_id(node: NodeId, key: &str) -> egui::Id {
-      egui::Id::new(("slate-parameter-reset-flash", node, key.to_string()))
+      egui::Id::new(("noda-parameter-reset-flash", node, key.to_string()))
   }
   ```
   ```rust

@@ -374,9 +374,7 @@ impl ExpressionLanguage {
         if value.eq_ignore_ascii_case("python") {
             Some(Self::Python)
         } else if value.eq_ignore_ascii_case("native")
-            || value.eq_ignore_ascii_case("slate")
             || value.eq_ignore_ascii_case("noda")
-            || value.eq_ignore_ascii_case("shark")
         {
             Some(Self::Native)
         } else {
@@ -405,7 +403,7 @@ pub struct Param {
     /// Extrapolation after the last key.
     #[serde(default)]
     pub post_repeat: Repeat,
-    /// Optional Slate expression. When present it overrides the stored value
+    /// Optional Noda expression. When present it overrides the stored value
     /// (and any keys) at evaluation time. Kept as `Option` so older projects
     /// load unchanged.
     #[serde(default)]

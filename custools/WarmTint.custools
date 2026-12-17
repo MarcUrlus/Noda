@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "name": "Warm Tint",
+  "description": "Adds a warm colour lift to the incoming image through a small internal Add + Null graph.",
+  "category": "Color",
+  "inputs": [
+    {
+      "name": "Input",
+      "node": 1,
+      "slot": 0
+    }
+  ],
+  "exposed": [
+    {
+      "key": "warm_tint_add_color",
+      "label": "Add · Colour",
+      "group": "Add",
+      "node": 2,
+      "param": "color"
+    }
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "kind": "Null",
+        "name": "Custool Input",
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          null
+        ],
+        "bypass": false
+      },
+      {
+        "id": 2,
+        "kind": "Add",
+        "name": "Add",
+        "pos": [
+          220.0,
+          0.0
+        ],
+        "params": [
+          {
+            "key": "color",
+            "label": "Colour",
+            "value": {
+              "t": "Color",
+              "v": [
+                0.2,
+                0.06,
+                0.0,
+                1.0
+              ]
+            },
+            "min": 0.0,
+            "max": 0.0,
+            "step": 1.0,
+            "options": [],
+            "group": "",
+            "keys": [],
+            "pre_repeat": "Hold",
+            "post_repeat": "Hold",
+            "expression": null,
+            "expression_language": "Native"
+          }
+        ],
+        "inputs": [
+          1
+        ],
+        "bypass": false
+      },
+      {
+        "id": 3,
+        "kind": "Null",
+        "name": "Output",
+        "pos": [
+          440.0,
+          0.0
+        ],
+        "params": [],
+        "inputs": [
+          2
+        ],
+        "bypass": false
+      }
+    ],
+    "next_id": 4
+  },
+  "output": 3,
+  "saved_from": "Custools.noda"
+}

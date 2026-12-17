@@ -143,32 +143,52 @@ pub fn frame_path(path: &str, frame: i32, format: OutputFormat) -> String {
         return movie_path(path, format);
     }
     if path.contains('#') || path.contains('%') {
-        return crate::engine::expand_path(path, frame);
+        let expanded = crate::engine::expand_path(path, frame);
+        return with_format_extension(&expanded, format);
     }
     let p = PathBuf::from(path);
     let stem = p
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "out".into());
-    let ext = p
-        .extension()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| format.extension().into());
-    let name = format!("{}.{:04}.{}", stem, frame, ext);
-    match p.parent() {
+    let name = format!("{}.{:04}", stem, frame);
+    let numbered = match p.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.join(name).to_string_lossy().to_string(),
         _ => name,
+    };
+    with_format_extension(&numbered, format)
+}
+
+/// The FileOut Format is authoritative: a path left as `out.png` must become
+/// `out.0001.exr` when EXR is selected. Keeping a stale extension produced a
+/// file that looked like a PNG in Explorer while containing EXR bytes, which
+/// is exactly the "FileOut only writes PNG" report.
+fn with_format_extension(path: &str, format: OutputFormat) -> String {
+    let mut p = PathBuf::from(path);
+    // `out.0007` has no real extension: Path treats the padded frame number
+    // as one. Appending would otherwise replace it and produce `out.exr`.
+    let numeric_tail = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_digit()));
+    if numeric_tail || p.extension().is_none() {
+        let mut raw = p.into_os_string();
+        raw.push(".");
+        raw.push(format.extension());
+        PathBuf::from(raw).to_string_lossy().to_string()
+    } else {
+        p.set_extension(format.extension());
+        p.to_string_lossy().to_string()
     }
 }
 
-/// Fit a rendered frame to the project format before it is written.
+/// Explicitly fit a rendered frame to a project format.
 ///
-/// FileIn deliberately keeps its intrinsic resolution, so a comp whose plate
-/// is 4K can hand FileOut a 3840x2160 image while the project format — and the
-/// movie writer opened from it — is 1920x1080. `MovieWriter` rejects that
-/// frame, `finish()` still muxes an empty container, and the artist sees a
-/// 261-byte file that reads as "nothing came out". Scale to the project format
-/// instead and tell the caller that a resize happened.
+/// This helper is retained for callers that deliberately want a project-sized
+/// deliverable. File Out no longer calls it: the current behaviour is to write
+/// the resolution that actually entered the node, whatever the project format
+/// says. For movies, the writer is opened from the first rendered frame so its
+/// dimensions match every frame that follows.
 pub fn fit_to_format(img: &Image, fmt: &Format) -> (Image, bool) {
     let w = fmt.width.max(1) as usize;
     let h = fmt.height.max(1) as usize;
@@ -239,12 +259,14 @@ pub fn movie_path(path: &str, format: OutputFormat) -> String {
     name
 }
 
-/// One-frame preview for a movie FileOut.
+/// One-frame movie for the inspector Render button.
 ///
-/// The previous inspector Render wrote a one-frame *movie* to the same path as
+/// The previous inspector Render wrote a one-frame movie to the same path as
 /// the range render, silently replacing a complete clip with a 1-frame file.
-/// A PNG beside the movie gives visible feedback without destroying it.
-pub fn movie_preview_path(path: &str, frame: i32) -> String {
+/// The frame number keeps the single render separate while the selected movie
+/// format is still honoured: H.264 produces a numbered `.mp4`, ProRes a
+/// numbered `.mov`, at the FileOut's own frame rate.
+pub fn movie_preview_path(path: &str, frame: i32, format: OutputFormat) -> String {
     let clean = strip_padding(path);
     let p = PathBuf::from(&clean);
     let stem = p
@@ -253,7 +275,7 @@ pub fn movie_preview_path(path: &str, frame: i32) -> String {
         .unwrap_or_else(|| "out".into());
     // `shot.####.mov` becomes `shot..mov` after padding removal.
     let stem = stem.trim_end_matches(|c| c == '.' || c == '_' || c == '-').to_string();
-    let name = format!("{}.{:04}.png", stem, frame);
+    let name = format!("{}.{:04}.{}", stem, frame, format.extension());
     match p.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.join(name).to_string_lossy().to_string(),
         _ => name,
@@ -272,9 +294,32 @@ fn ensure_parent(path: &str) {
 // FFmpeg plumbing
 // ---------------------------------------------------------------------------
 
+/// Folders searched before the system install locations. A portable package
+/// can carry FFmpeg next to `noda.exe` without adding anything to PATH, which
+/// is the only option on a managed machine where the user cannot install
+/// software.
+fn local_tool_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.to_path_buf());
+            dirs.push(parent.join("ffmpeg").join("bin"));
+            dirs.push(parent.join("ffmpeg"));
+            dirs.push(parent.join("tools").join("ffmpeg").join("bin"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.join("ffmpeg").join("bin"));
+        dirs.push(cwd.join("ffmpeg"));
+    }
+    dirs.dedup();
+    dirs
+}
+
 /// Locate FFmpeg. An explicit `FFMPEG` variable wins, then PATH, then the
-/// usual Windows install locations (the app is often launched from Explorer
-/// with a shorter PATH than a terminal).
+/// folders next to the running executable, then the usual Windows install
+/// locations. Explorer-launched apps often inherit a shorter PATH than a
+/// terminal, and portable packages cannot modify PATH at all.
 pub fn ffmpeg_exe() -> std::result::Result<PathBuf, String> {
     if let Ok(p) = std::env::var("FFMPEG") {
         if !p.trim().is_empty() && Path::new(p.trim()).is_file() {
@@ -291,6 +336,13 @@ pub fn ffmpeg_exe() -> std::result::Result<PathBuf, String> {
     {
         return Ok(PathBuf::from("ffmpeg"));
     }
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    for dir in local_tool_dirs() {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
     let candidates = [
         r"C:\Program Files\FFmpeg\bin\ffmpeg.exe",
         r"C:\Program Files\FFmpeg\ffmpeg.exe",
@@ -304,7 +356,10 @@ pub fn ffmpeg_exe() -> std::result::Result<PathBuf, String> {
             return Ok(PathBuf::from(c));
         }
     }
-    Err("FFmpeg not found. Install it or set the FFMPEG environment variable.".into())
+    Err(format!(
+        "FFmpeg not found. Put {} beside noda.exe or in ffmpeg/bin, add it to PATH, or set FFMPEG.",
+        name
+    ))
 }
 
 /// Locate ffprobe using the same rules as FFmpeg. Used by movie import to
@@ -331,6 +386,13 @@ pub fn ffprobe_exe() -> std::result::Result<PathBuf, String> {
             return Ok(sibling);
         }
     }
+    let name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+    for dir in local_tool_dirs() {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
     let candidates = [
         r"C:\Program Files\FFmpeg\bin\ffprobe.exe",
         r"C:\Program Files\FFmpeg\ffprobe.exe",
@@ -344,7 +406,10 @@ pub fn ffprobe_exe() -> std::result::Result<PathBuf, String> {
             return Ok(PathBuf::from(c));
         }
     }
-    Err("ffprobe not found. Install it or set the FFPROBE environment variable.".into())
+    Err(format!(
+        "ffprobe not found. Put {} beside noda.exe or in ffmpeg/bin, add it to PATH, or set FFPROBE.",
+        name
+    ))
 }
 
 fn spawn_ffmpeg(args: &[String]) -> std::result::Result<Child, String> {
@@ -716,12 +781,63 @@ mod tests {
     use image::GenericImageView;
 
     #[test]
-    fn movie_render_button_writes_a_preview_beside_the_movie() {
-        let p = movie_preview_path("C:/shots/Test.mp4", 18);
-        assert!(p.ends_with("Test.0018.png"), "got {p}");
+    fn movie_render_button_writes_a_single_frame_in_the_selected_format() {
+        let p = movie_preview_path("C:/shots/Test.mp4", 18, OutputFormat::H264);
+        assert!(p.ends_with("Test.0018.mp4"), "got {p}");
         assert_ne!(p, movie_path("C:/shots/Test.mp4", OutputFormat::H264));
-        let p = movie_preview_path("shot.####.mov", 7);
-        assert!(p.ends_with("shot.0007.png"), "got {p}");
+        let p = movie_preview_path("shot.####.png", 7, OutputFormat::ProRes422Hq);
+        assert!(p.ends_with("shot.0007.mov"), "got {p}");
+    }
+
+    #[test]
+    fn single_frame_movie_uses_the_selected_codec() {
+        if ffmpeg_exe().is_err() {
+            eprintln!("FFmpeg not available; skipping single-frame codec test");
+            return;
+        }
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = movie_preview_path(
+            dir.join("fileout-single.####.png").to_str().unwrap(),
+            18,
+            OutputFormat::H264,
+        );
+        assert!(target.ends_with(".mp4"), "got {target}");
+        let img = Image::filled(48, 32, [0.2, 0.4, 0.8, 1.0]);
+        let mut writer = MovieWriter::new(&target, OutputFormat::H264, 48, 32, 24.0).unwrap();
+        writer.write_frame(&img, 0.0, 1.0).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(probe_codec(Path::new(&target)), Some("h264".into()));
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[test]
+    fn frame_path_replaces_a_stale_extension_with_the_selected_format() {
+        // A newly created FileOut starts with `render/out.png`. Changing only
+        // the Format must not leave an EXR named like a PNG on disk.
+        assert_eq!(
+            frame_path("render/out.png", 7, OutputFormat::Exr16),
+            PathBuf::from("render")
+                .join("out.0007.exr")
+                .to_string_lossy()
+                .to_string()
+        );
+        assert_eq!(
+            frame_path("shot.####.png", 12, OutputFormat::Tiff16),
+            "shot.0012.tif"
+        );
+        // `#` / `%04d` paths go through `expand_path`, which keeps the
+        // author's forward slashes rather than converting to OS separators.
+        assert_eq!(
+            frame_path("render/seq_%04d.exr", 5, OutputFormat::Png8),
+            "render/seq_0005.png"
+        );
+        assert_eq!(
+            frame_path("shot.##.exr", 7, OutputFormat::Exr32),
+            "shot.07.exr"
+        );
     }
 
     #[test]
@@ -755,6 +871,24 @@ mod tests {
     }
 
     #[test]
+    fn every_file_out_format_keeps_its_own_extension() {
+        // The Format combo is the single source of truth. None of its 15
+        // choices may fall back to Png8 or inherit the default path's .png.
+        assert_eq!(FORMAT_OPTIONS.len(), 15);
+        for index in 0..FORMAT_OPTIONS.len() {
+            let format = OutputFormat::from_index(index);
+            assert_eq!(format.index(), index, "format index {index} drifted");
+            let still = frame_path("render/out.png", 3, format);
+            let expected = format!(".{}", format.extension());
+            assert!(
+                still.ends_with(&expected),
+                "format {} produced {still}, expected {expected}",
+                format.label()
+            );
+        }
+    }
+
+    #[test]
     fn movies_drop_padding_and_normalise_extension() {
         assert_eq!(frame_path("shot.####.png", 12, OutputFormat::H264), "shot.mp4");
         assert_eq!(frame_path("shot.####.mov", 12, OutputFormat::H265), "shot.mov");
@@ -774,7 +908,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_out.exr");
+        let path = dir.join("noda_out.exr");
         let p = path.to_str().unwrap();
         let mut img = Image::new(2, 2);
         img.px[0] = [0.125, 0.5, 2.5, 0.75];
@@ -794,7 +928,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_z.exr");
+        let path = dir.join("noda_z.exr");
         let mut img = Image::filled(2, 2, [0.1, 0.2, 0.3, 1.0]);
         img.channels
             .insert("Z".into(), vec![0.0, 0.25, 0.5, 1.0]);
@@ -813,7 +947,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_half.exr");
+        let path = dir.join("noda_half.exr");
         let img = Image::filled(4, 4, [0.125, 0.5, 1.0, 1.0]);
         write_still(&img, path.to_str().unwrap(), OutputFormat::Exr16, 0.0, 1.0).unwrap();
         let back = crate::engine::exr_io::load(path.to_str().unwrap(), None, false).unwrap();
@@ -836,12 +970,98 @@ mod tests {
             (OutputFormat::Tiff16, "tif"),
             (OutputFormat::Tga, "tga"),
         ] {
-            let path = dir.join(format!("compfactory_new_{}.{}", format.index(), ext));
+            let path = dir.join(format!("noda_new_{}.{}", format.index(), ext));
             write_still(&img, path.to_str().unwrap(), format, 0.0, 1.0).unwrap();
             let opened = image::open(&path).unwrap();
             assert_eq!(opened.dimensions(), (8, 6));
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn still_writer_keeps_the_incoming_image_size() {
+        // File Out must inherit the plate size, not silently resize every
+        // write to the project format. The writer has no Format argument, so
+        // this pins the actual on-disk dimensions of a non-project-sized image.
+        let project = Format {
+            width: 1920,
+            height: 1080,
+            fps: 24.0,
+            start: 0,
+            end: 10,
+        };
+        let incoming = Image::filled(640, 360, [0.2, 0.4, 0.6, 1.0]);
+        assert_ne!(
+            (incoming.w, incoming.h),
+            (project.width as usize, project.height as usize)
+        );
+
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fileout_incoming_size.png");
+        write_still_display(
+            &incoming,
+            path.to_str().unwrap(),
+            OutputFormat::Png8,
+            0.0,
+            &DisplayEncode::Gamma(1.0),
+        )
+        .unwrap();
+        assert_eq!(image::open(&path).unwrap().dimensions(), (640, 360));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn movie_writer_can_be_opened_from_the_first_frame_size() {
+        if ffmpeg_exe().is_err() {
+            eprintln!("FFmpeg not available; skipping first-frame movie test");
+            return;
+        }
+        // Range rendering opens the writer lazily with `img.w`/`img.h`. Pin
+        // that contract: a 96x54 plate produces a 96x54 movie even when the
+        // project format is unrelated.
+        let project = Format {
+            width: 1920,
+            height: 1080,
+            fps: 24.0,
+            start: 0,
+            end: 2,
+        };
+        let first = Image::filled(96, 54, [0.1, 0.5, 0.9, 1.0]);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fileout_first_frame_size.mp4");
+        let mut writer =
+            MovieWriter::new(path.to_str().unwrap(), OutputFormat::H264, first.w, first.h, project.fps)
+                .unwrap();
+        writer.write_frame(&first, 0.0, 1.0).unwrap();
+        writer.finish().unwrap();
+
+        let probe = ffprobe_exe().unwrap_or_else(|_| PathBuf::from("ffprobe"));
+        if let Ok(out) = Command::new(probe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=p=0:s=x",
+            ])
+            .arg(&path)
+            .output()
+        {
+            if out.status.success() {
+                let size = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                assert_eq!(size, "96x54", "unexpected movie size: {size}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     fn probe_codec(path: &Path) -> Option<String> {
@@ -881,6 +1101,19 @@ mod tests {
     }
 
     #[test]
+    fn portable_tool_dirs_include_the_executable_folder() {
+        let exe = std::env::current_exe().unwrap();
+        let parent = exe.parent().unwrap().to_path_buf();
+        let dirs = local_tool_dirs();
+        assert!(dirs.contains(&parent), "missing executable folder: {:?}", dirs);
+        assert!(
+            dirs.iter().any(|p| p.ends_with("ffmpeg/bin")),
+            "missing portable ffmpeg/bin: {:?}",
+            dirs
+        );
+    }
+
+    #[test]
     fn movie_writer_streams_multiple_frames() {
         if ffmpeg_exe().is_err() {
             eprintln!("FFmpeg not available; skipping movie writer test");
@@ -890,7 +1123,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_sequence.mp4");
+        let path = dir.join("noda_sequence.mp4");
         let p = path.to_str().unwrap();
         let img = Image::filled(16, 16, [0.1, 0.2, 0.3, 1.0]);
 
@@ -1003,7 +1236,7 @@ mod tests {
             (OutputFormat::H264, "mp4", "h264"),
             (OutputFormat::ProRes422Hq, "mov", "prores"),
         ] {
-            let path = dir.join(format!("compfactory_out.{}", ext));
+            let path = dir.join(format!("noda_out.{}", ext));
             let p = path.to_str().unwrap();
             write_still(&img, p, format, 0.0, 1.0).unwrap();
             assert!(path.metadata().unwrap().len() > 0, "{} is empty", ext);

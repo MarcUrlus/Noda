@@ -1,15 +1,17 @@
 use egui::{Color32, FontId, Pos2, Rect, RichText, Stroke, TextStyle, Vec2};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::engine::exr_io::CryptomatteSet;
 use crate::engine::CameraExportKind;
 use crate::model::anim::Interp;
 use crate::model::{
-    Category, ExpressionLanguage, Format, MaskPoint, Node, NodeId, NodeKind, NodePreset, Param,
-    Preferences, Project, Value, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT, MATERIAL_HEIGHT_SLOT,
-    MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT, SCENE_MAX_INPUTS,
-    SCENE_MIN_INPUTS, SWITCH_MAX_INPUTS, SWITCH_MIN_INPUTS,
+    multimerge_blend_key, multimerge_foreground_count, multimerge_mask_channel_key,
+    multimerge_mask_invert_key, multimerge_opacity_key, reformat_preset_dimensions, Category,
+    ExpressionLanguage, Format, MaskPoint, Node, NodeId, NodeKind, NodePreset, Param, Preferences,
+    Project, Value, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT, MATERIAL_HEIGHT_SLOT,
+    MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT, MULTIMERGE_MAX_FOREGROUNDS,
+    MULTIMERGE_MIN_FOREGROUNDS, SCENE_MAX_INPUTS, SCENE_MIN_INPUTS, SWITCH_MIN_INPUTS,
 };
 use crate::ui::{color_lookup, project_settings, roto, theme, Action};
 use crate::script::{eval_expression_text, validate_expression_text};
@@ -51,6 +53,21 @@ fn node_has_drawers(kind: NodeKind) -> bool {
         kind,
         NodeKind::Viewer | NodeKind::FileIn | NodeKind::FileOut
     )
+}
+
+/// MultiMerge stores knobs for all ten foregrounds so saved comps never lose
+/// values, but the inspector only shows the slots that exist on the node.
+fn multimerge_param_hidden(node: &Node, key: &str) -> bool {
+    if node.kind != NodeKind::MultiMerge {
+        return false;
+    }
+    let count = multimerge_foreground_count(node.inputs.len());
+    (count..MULTIMERGE_MAX_FOREGROUNDS).any(|index| {
+        key == multimerge_blend_key(index)
+            || key == multimerge_opacity_key(index)
+            || key == multimerge_mask_channel_key(index)
+            || key == multimerge_mask_invert_key(index)
+    })
 }
 
 /// 3D Camera folds Clipping into Lens and FBX Import into Backdrop so the
@@ -153,7 +170,7 @@ fn drawer_default_open(group: &str) -> bool {
 }
 
 fn drawer_group_id(node: NodeId, group: &str) -> egui::Id {
-    egui::Id::new(("slate-parameter-drawer", node, group.to_string()))
+    egui::Id::new(("noda-parameter-drawer", node, group.to_string()))
 }
 
 fn drawer_group_open(ui: &egui::Ui, node: NodeId, group: &str) -> bool {
@@ -240,12 +257,178 @@ fn camera3d_param_help(key: &str) -> Option<&'static str> {
     })
 }
 
+fn file_in_param_help(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "proxy" => "Automatically build proxies for stills whose long edge is at least 4096 px, and use the selected Proxy Scale while interacting. Export always reads the original media.",
+        "proxy_scale" => "Which generated proxy to read during interaction. Full disables proxy reads without deleting the files.",
+        "proxy_folder" => "Optional folder for the proxy PNGs. Leave empty to write a NodaProxies folder beside the source media.",
+        _ => return None,
+    })
+}
+
+/// Every inspector has a single Info entry point. Long explanations live in
+/// a floating window instead of being written into the Parameters panel.
+fn node_info_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("node-info-open", node))
+}
+
+fn node_info_open(ui: &egui::Ui, node: NodeId) -> bool {
+    ui.data(|data| data.get_temp::<bool>(node_info_id(node)).unwrap_or(false))
+}
+
+fn node_info_button(ui: &mut egui::Ui, node: NodeId) {
+    let id = node_info_id(node);
+    let mut open = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+    if ui
+        .small_button("Info")
+        .on_hover_text("Open this tool's help in a floating window")
+        .clicked()
+    {
+        open = !open;
+        ui.data_mut(|data| data.insert_temp(id, open));
+    }
+}
+
+fn node_info_text(node: &Node) -> String {
+    let mut text = String::from(node.kind.describe());
+    text.push_str("\n\n");
+
+    let extra = match node.kind {
+        NodeKind::CameraTracker3D => concat!(
+            "Track tab: Auto Track in both directions, or click the plate to add trackers. Auto Tracks and Auto Separation are controls in the Track tab's Controls section. ",
+            "Camera tab: lens metadata, or Import fSpy to measure it from vanishing points on a still. ",
+            "Solve tab: run Solve Camera, read the summary, prune rejected tracks. ",
+            "Export tab: ground survey first, then the validation scene and the camera/point exports. Export controls unlock after a solve. ",
+            "A separate Tracking 2D connected to Tracks remains supported for older projects; when present it takes precedence over the built-in points.\n\n",
+            "Click the plate to add a tracker, drag a dot to move it. Auto Track seeds points then runs both directions; Track Both re-runs the round trip on the existing points. Keys go to the Timeline and the status bar reports backward/forward frames and mean round-trip error. Green, yellow and red dots show per-track relevance.\n\n",
+            "Enter a known sensor width and focal length when shot metadata is available. Leave Focal Length Known off to estimate the lens from surveyed world points. Without survey points a monocular solve cannot separate focal length from scene scale, so the camera node's lens is kept as a seed.\n\n",
+            "fSpy measures the lens from vanishing points on a single still. It is independent of this solve, so it works on a shot with too little parallax for the solver to separate focal length from scale.\n\n",
+            "Uncheck Use to exclude a track from the next solve. Mark Ground for trackers that sit on the floor, then build survey constraints from them.\n\n",
+            "Mark floor trackers in the Ground column on the Solve tab, then size the floor here. Building the survey fits Y=0 world points to those tracks and writes them into Survey Points, which turns an arbitrary-scale solve into a metric one before the exports that consume the scale. A metric solve needs at least six measured points per solve frame.\n\n",
+            "The residual is judged against the Inlier Threshold: under half of it is good, under it is acceptable, above it means the solve is fitting noise. Output: Smooth Keys, Key Every N Frames, Fill Gaps and Max Jump shape the linear camera keys before they are written.\n\n",
+            "Survey points use project frames; world units define shot scale; x/y are normalised image coordinates (+Y down)."
+        ),
+        NodeKind::Tracking2D => "Drag points in the viewer to place trackers. Pattern and Search are width × height in source pixels: drag a corner box handle to scale both axes together, or a side handle to change just that axis; the search stays larger than the pattern on both axes. Each frame is matched against the reference pattern at full resolution, searched coarse-to-fine on an image pyramid around a constant-velocity prediction, so a pan of any speed stays in the window; the peak is refined to subpixel, checked against a distinct alternative and confirmed in the previous frame. A failed match retries with a window four times wider before it is held, and the status line reports how many frames were held. Output starts on None, so tracking alone never moves the plate: Path and Steady move the image by the active track alone, Affine and Affine Steady solve the chosen Transform Model over every marker with outlier rejection, and Remove Jitter and Add Jitter work against a smoothed copy of the path. A magnified view of the active search window sits in the viewer's upper-left corner, with the pattern box and crosshair over the current frame; it follows the active track. Matchmover and Stabilizer create a keyed Transform node on the graph: X, Y, angle and X/Y scale are keyed from the track and pivoted on the reference markers; Matchmover follows the subject, Stabilizer applies the inverse to the tracked footage. The viewer draws the boxes through the same transform, so they stay on the feature whichever output you pick.",
+        NodeKind::PlanarTracker => "Drag the four corners in the viewer to define the plane; they may sit outside the frame. Track builds a homography from a moving feature grid; features that leave the frame are extrapolated and excluded from the fit until they reappear, and with fewer than four visible features the fit degrades to affine, similarity or translation. Track Only keeps the image untouched and exposes the homography to Roto and Transform exports; Corner Pin, Stabilize and Translate also warp the image.",
+        NodeKind::NormalMap => "Generates a normal plate for relighting. For photo-like results, feed a depth pass and set Height From to Z Pass.",
+        NodeKind::Relight2D => "Select this node to drag the cyan lamp on the image border. Connect a normal plate and a depth pass for a subtle 2D relight; without them the node acts as a light-positioned exposure control.",
+        NodeKind::Degrain => "Neighbouring frames are rejected when Motion Threshold is exceeded. Raise it to include more changing pixels, or lower it to protect fast motion; use Spatial Amount for remaining static noise.",
+        NodeKind::ChannelsManager => "Named Output Layer extracts that EXR layer to RGBA. Unknown layers write a new sidecar. An A./B. prefix on R chooses the clip; R/G/B/A select Color.RGBA channels.",
+        NodeKind::Text => "Enter starts a new line. Tokens: {tc} SMPTE, {frame} frame, {frame:04} padded. Content appends to the Text.",
+        NodeKind::MultiMerge => "BG enters from the top. Each numbered FG has its own numbered Mask on the right; the matte is applied before that FG composites over the previous result with its own Blend and Opacity. There is no extra global Mask socket.",
+        NodeKind::Cryptomatte => concat!(
+            "Combined shows every object as a stable colour; Matte shows only the selected objects. ",
+            "A new node starts in Combined so the pass is visible immediately. ",
+            "Connect a FileIn EXR containing Cryptomatte passes, or set EXR Override. ",
+            "Objects accepts manifest names or 8-digit hex IDs, separated by ; or ,. ",
+            "Type raw hex IDs below when no manifest is present."
+        ),
+        NodeKind::DepthMap => "Procedural provider: dependency-free fallback. Landscape separates sky, haze and foreground; Shading works on stills; Motion uses the previous frame; Focus reads sharpness. Use Adjust Map Levels and Postprocessing to finish the matte. For photographic depth, switch Provider to ONNX with Depth Anything V2 Small. ONNX provider: set the model and runtime paths, or NODA_DEPTH_MODEL / NODA_ONNX_RUNTIME. Depth Anything V2 Small (Apache-2.0) is recommended; auto-discovery looks for depth_anything_v2_vits.onnx and other DA2 Small export names.",
+        NodeKind::Grade => {
+            "The All slider shifts R, G and B together; use the colour square for individual channels."
+        }
+        NodeKind::Model3D => concat!(
+            "Scale drawer: Uniform Scale links Scale X, Y and Z. Changing one axis, or dragging one ",
+            "axis handle while it is on, writes the same value to all three. The square at the 3D ",
+            "gizmo pivot always scales uniformly."
+        ),
+        NodeKind::GridWarp => {
+            "Edit the red mesh directly in the viewer. Right-click a point for expressions and wiggle controls."
+        }
+        NodeKind::Ramp => "Drag the green start and blue end handles in the viewer.",
+        NodeKind::Retime => {
+            "Drag the curve points and handles to change timing. Click the curve to add a point."
+        }
+        NodeKind::Roto => concat!(
+            "Scroll for more layers; indented shapes inherit a shape parent and FRONT composites over BACK. ",
+            "Use Add Shape to start a layer, then click in the viewer to add points. ",
+            "Shift-drag to select, C for a corner, Z for a smooth point. ",
+            "Drag the green point, yellow handle and red feather; Alt breaks symmetry. ",
+            "Connect a clip to Source for Clone and Reveal to sample."
+        ),
+        NodeKind::RotoBrush => {
+            "Paint definite FG/BG strokes; segmentation updates when the stroke is released."
+        }
+        NodeKind::Scene3D => {
+            "CAM selects the lens; every other socket is an object. Wiring one adds a fresh spare automatically."
+        }
+        NodeKind::Switch => "Key the Input value at a frame to switch sources; it holds stepwise.",
+        NodeKind::Transform => concat!(
+            "Viewer gizmo: drag the centre to move, the ring to rotate and the handles to scale. ",
+            "Shift gives uniform scale, Ctrl gives fine steps."
+        ),
+        NodeKind::VdbIn => concat!(
+            "Imported VDBs carry their own units. ",
+            "Fit to Volume reads this frame's density bounds and sets Scale and Translate ",
+            "so the volume sits on the origin with its longest side 2 units long."
+        ),
+        _ => "",
+    };
+    if !extra.is_empty() {
+        text.push_str(extra);
+        text.push_str("\n");
+    }
+    if node.kind.is_output() {
+        text.push_str(concat!(
+            "\nMovies write one file and ignore # padding; Render Range writes every frame. ",
+            "Stills use #### for frame padding (#### = four digits). ",
+            "Frame rate affects movie output only; still sequences ignore it. Movie formats require FFmpeg."
+        ));
+    }
+    if node.kind.mask_slot() != usize::MAX {
+        text.push_str(concat!(
+            "\n\nMask: Alpha is the default channel. ",
+            "Combine controls chained masks: Multiply intersects, Add unions, Subtract removes."
+        ));
+    }
+    text.push_str(concat!(
+        "\n\nExpressions: right-click a value to edit its expression, or enable ",
+        "Show all parameters in the Expressions section to reach any control. ",
+        "Ctrl/⌘ + Enter applies the expression editor text."
+    ));
+    if node.kind.supports_animation_controls() {
+        text.push_str("\n\nAnimation: Loop presets replay the keyframes stored on a control; expressions can read frame, time and values from other nodes without destroying those keys.");
+    }
+    text
+}
+
+fn node_info_window(ui: &egui::Ui, node: &Node) {
+    if !node_info_open(ui, node.id) {
+        return;
+    }
+    let mut open = true;
+    let mut close = false;
+    egui::Window::new(format!("{} — Info", node.kind.display_name()))
+        .id(egui::Id::new(("node-info-window", node.id)))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .show(ui.ctx(), |ui| {
+            ui.set_max_width(440.0);
+            ui.label(
+                RichText::new(node_info_text(node))
+                    .size(theme::scaled(10.0))
+                    .color(theme::TEXT_DIM),
+            );
+            ui.add_space(8.0);
+            if ui.small_button("Close").clicked() {
+                close = true;
+            }
+        });
+    if !open || close {
+        ui.data_mut(|data| data.insert_temp(node_info_id(node.id), false));
+    }
+}
+
 /// Hover text for a parameter title. The preference lets artists turn this
 /// off; the reset hint stays available either way.
 fn parameter_tooltip(kind: NodeKind, p: &Param, enabled: bool) -> String {
     let mut text = if enabled {
         let specific = if kind == NodeKind::Camera3D {
             camera3d_param_help(&p.key)
+        } else if kind == NodeKind::FileIn {
+            file_in_param_help(&p.key)
         } else {
             None
         };
@@ -288,11 +471,11 @@ struct ExpressionEditorState {
 }
 
 fn expression_editor_id() -> egui::Id {
-    egui::Id::new("slate-parameter-expression-editor")
+    egui::Id::new("noda-parameter-expression-editor")
 }
 
 fn reset_flash_id(node: NodeId, key: &str) -> egui::Id {
-    egui::Id::new(("slate-parameter-reset-flash", node, key.to_string()))
+    egui::Id::new(("noda-parameter-reset-flash", node, key.to_string()))
 }
 
 /// Mark a parameter name as just reset and keep the UI repainting until the
@@ -367,10 +550,11 @@ fn reset_all_params(node: &mut Node) -> bool {
 
 /// Units changed by one logical pixel of slider travel, normal and Shift.
 ///
-/// The 3D transform knobs span thousands of units. egui's normal slider maps
-/// the whole range across its width, so one pixel was worth tens of units and
-/// precise placement was impossible. A fixed units-per-pixel rate makes the
-/// control predictable whatever the authored range is.
+/// The 3D transform knobs span thousands of units, and Corner Pin's normalised
+/// points used to sit on a wide -10..10 slider. egui's normal slider maps the
+/// whole range across its width, so one pixel was worth far too much for a
+/// point that is edited mainly on the image. A fixed units-per-pixel rate makes
+/// every one of these controls predictable whatever the authored range is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PrecisionRate {
     normal: f32,
@@ -378,6 +562,14 @@ struct PrecisionRate {
 }
 
 fn precision_rate(kind: NodeKind, key: &str) -> Option<PrecisionRate> {
+    if kind == NodeKind::CornerPin && matches!(key, "tl" | "tr" | "br" | "bl") {
+        // The image gizmo is the primary control. These sliders are only for
+        // nudges, so a full-width drag covers a small part of the frame.
+        return Some(PrecisionRate {
+            normal: 0.002,
+            fine: 0.0002,
+        });
+    }
     if kind.category() != Category::ThreeD {
         return None;
     }
@@ -427,11 +619,21 @@ fn soft_slider_range(kind: NodeKind, key: &str) -> Option<(f32, f32)> {
 /// Whether a numeric parameter draws a slider at all. A bounded range always
 /// gets one; an unbounded parameter gets one only when it declares a window.
 fn param_has_slider(kind: NodeKind, key: &str, bounded: bool) -> bool {
+    if kind == NodeKind::Reformat {
+        // Presets plus custom numeric fields are the whole control surface.
+        // A wide 1..16384 slider made single-pixel format edits impossible.
+        return false;
+    }
+    if kind == NodeKind::Switch && key == "which" {
+        // The selector is an index, not a magnitude. With an unbounded source
+        // list a slider would span an unusable range; type or key the index.
+        return false;
+    }
     bounded || soft_slider_range(kind, key).is_some()
 }
 
 fn xy_link_id(node: NodeId, scope: &str) -> egui::Id {
-    egui::Id::new(("slate-parameter-xy-link", node, scope.to_string()))
+    egui::Id::new(("noda-parameter-xy-link", node, scope.to_string()))
 }
 
 fn xy_linked(ctx: &egui::Context, node: NodeId, scope: &str) -> bool {
@@ -795,7 +997,7 @@ fn save_expression_editor_state(ctx: &egui::Context, state: ExpressionEditorStat
     ctx.data_mut(|data| data.insert_temp(expression_editor_id(), state));
 }
 
-/// Attach the Slate expression menu to a parameter value cell. All visible
+/// Attach the Noda expression menu to a parameter value cell. All visible
 /// controls get it; the Expressions section below covers hidden/managed ones.
 fn attach_expression_menu(
     ui: &mut egui::Ui,
@@ -853,6 +1055,7 @@ fn append_expression_token(text: &mut String, token: &str) {
 }
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // Wiggle/Wave remain available to legacy expression tests.
 enum AnimationPreset {
     Wiggle,
     Wave,
@@ -931,7 +1134,7 @@ fn validate_expression_candidate(
     )
 }
 
-/// Draw the floating Slate expression editor. Kept at app level so it remains
+/// Draw the floating Noda expression editor. Kept at app level so it remains
 /// visible while the user switches inspector tabs or checks the script console.
 pub fn show_expression_editor(ctx: &egui::Context, project: &mut Project, changed: &mut bool) {
     let state_id = expression_editor_id();
@@ -986,7 +1189,7 @@ pub fn show_expression_editor(ctx: &egui::Context, project: &mut Project, change
 
     egui::Window::new(title)
         .id(egui::Id::new((
-            "slate-expression-window",
+            "noda-expression-window",
             node_id,
             state.key.clone(),
         )))
@@ -1109,8 +1312,6 @@ pub fn show_expression_editor(ctx: &egui::Context, project: &mut Project, change
                         .color(theme::TEXT_FAINT),
                 );
                 let presets: &[(&str, AnimationPreset, &str)] = &[
-                    ("Wiggle", AnimationPreset::Wiggle, "Deterministic seeded noise around the stored value: wiggle(freq, amount, octaves, falloff)"),
-                    ("Wave", AnimationPreset::Wave, "GridWarp Python sine wave with live Amount, Cycles, Speed and Axis (Both / X / Y)"),
                     ("Time", AnimationPreset::Time, "Seconds on the timeline: time"),
                     ("Cycle", AnimationPreset::Cycle, "Repeat this parameter's keyframes after the last key"),
                     ("Ping-pong", AnimationPreset::PingPong, "Play the keyframes forwards then backwards"),
@@ -1147,21 +1348,6 @@ pub fn show_expression_editor(ctx: &egui::Context, project: &mut Project, change
                     }
                 }
             });
-            ui.label(
-                RichText::new("Loop presets replay the keyframes stored on this control; expressions keep those keys intact.")
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(if state.language == ExpressionLanguage::Python {
-                    "Embedded Python 3 · nodes[\"Name\"][\"param\"] or node(\"Name\")[\"param\"] · math is available."
-                } else {
-                    "Noda's native expression language · identifiers are case-insensitive. Cross-node values use Name.param."
-                })
-                .size(theme::scaled(9.0))
-                .color(theme::TEXT_FAINT),
-            );
             ui.separator();
             ui.horizontal(|ui| {
                 if ui
@@ -1324,107 +1510,43 @@ fn grade_color_key(key: &str) -> bool {
     )
 }
 
-/// Neutral position of the single Grade slider. The four channels can differ,
-/// so their average is the position that leaves those differences intact.
+/// Neutral position of the single Grade slider. Grade only affects RGB, so
+/// the stored alpha component is neither shown nor moved by the master value.
 fn grade_master_value(c: &[f32; 4]) -> f32 {
-    (c[0] + c[1] + c[2] + c[3]) * 0.25
+    (c[0] + c[1] + c[2]) / 3.0
 }
 
-/// A drag of the master slider shifts every channel by the same delta. Using
-/// a delta instead of assigning one value to all four channels keeps the
-/// individual R/G/B/A values authored in the colour popup meaningful.
+/// A drag of the master slider shifts R, G and B by the same delta. Using a
+/// delta instead of assigning one value to every channel keeps the individual
+/// R/G/B values authored in the colour popup meaningful.
 fn apply_grade_master_delta(c: &mut [f32; 4], before: f32, after: f32, min: f32, max: f32) {
     let delta = after - before;
     if delta.abs() < 1e-9 {
         return;
     }
-    for v in c.iter_mut() {
+    for v in c.iter_mut().take(3) {
         *v = crate::util::clamp_f32(*v + delta, min, max);
     }
 }
 
-/// Display colour for the Grade swatch. Out-of-range linear values are
-/// visualised clamped, but the stored HDR numbers are never changed.
+/// Display colour for the Grade swatch. Grade values are scene-linear, while
+/// `Color32` is display-referred, so encode them with the same sRGB transfer
+/// function as the default viewer. Otherwise a sampled midtone such as linear
+/// `0.2` would be painted as `51/255` and look almost black even though the
+/// viewer showed a mid-grey pixel. Out-of-range HDR numbers are clamped only
+/// for this preview; the stored values are never changed.
+#[allow(dead_code)]
 fn grade_swatch_color(c: &[f32; 4]) -> Color32 {
-    let byte = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
-    Color32::from_rgba_unmultiplied(byte(c[0]), byte(c[1]), byte(c[2]), byte(c[3]))
+    let byte = |v: f32| -> u8 {
+        (crate::engine::linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    Color32::from_rgba_unmultiplied(byte(c[0]), byte(c[1]), byte(c[2]), 255)
 }
 
+/// Stable popup identity for a colour swatch. Kept here so the regression
+/// test can assert that swatches of one node never share their picker state.
 fn grade_color_popup_id(node: NodeId, key: &str) -> egui::Id {
-    egui::Id::new(("slate-grade-colour-popup", node, key.to_string()))
-}
-
-/// Colour square for a Grade control. Clicking it opens an HDR channel editor
-/// using the parameter's own linear range instead of egui's display-referred
-/// 0..1 colour picker, so R/G/B/A can be set directly to values like -2 or 4.
-fn grade_color_button(
-    ui: &mut egui::Ui,
-    node: NodeId,
-    key: &str,
-    c: &mut [f32; 4],
-    min: f32,
-    max: f32,
-    step: f32,
-    changed: &mut bool,
-) {
-    let popup_id = grade_color_popup_id(node, key);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(22.0, 14.0), egui::Sense::click());
-    ui.painter().rect_filled(rect, 2.0, grade_swatch_color(c));
-    ui.painter()
-        .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, theme::TEXT_FAINT));
-    if response.clicked() {
-        ui.memory_mut(|mem| mem.toggle_popup(popup_id));
-    }
-    let response = response.on_hover_text(
-        "Click to edit R, G, B and A individually using the full linear range",
-    );
-
-    egui::popup_below_widget(
-        ui,
-        popup_id,
-        &response,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.set_min_width(232.0);
-            ui.label(
-                RichText::new("Channel values")
-                    .size(theme::scaled(10.0))
-                    .color(theme::TEXT_FAINT),
-            );
-            ui.separator();
-            for (i, channel) in ["R", "G", "B", "A"].iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(*channel)
-                            .size(theme::scaled(9.5))
-                            .color(theme::TEXT_FAINT),
-                    );
-                    let mut v = c[i];
-                    if ui
-                        .add_sized(
-                            [84.0, 18.0],
-                            egui::DragValue::new(&mut v)
-                                .speed(step.max(0.001))
-                                .min_decimals(DISPLAY_DECIMALS)
-                                .max_decimals(DISPLAY_DECIMALS),
-                        )
-                        .changed()
-                    {
-                        c[i] = v;
-                        *changed = true;
-                    }
-                });
-            }
-            ui.separator();
-            ui.label(
-                RichText::new(format!(
-                    "Direct linear entry, no 0–1 clamp. Master slider range {min:.2} to {max:.2}"
-                ))
-                .size(theme::scaled(9.0))
-                .color(theme::TEXT_FAINT),
-            );
-        },
-    );
+    egui::Id::new(("noda-colour-picker", node, key.to_string()))
 }
 
 /// Colour swatches that can be sampled from the viewer. Grade keeps its
@@ -1586,7 +1708,22 @@ fn set_node_float(node: &mut Node, key: &str, value: f32, frame: i32, auto_key: 
     }
 }
 
-/// Model3D's Unify XYZ switch writes the same value to all three scale axes.
+fn set_node_int_value(node: &mut Node, key: &str, value: i32, frame: i32, auto_key: bool) -> bool {
+    if let Some(p) = node.param_mut(key) {
+        let value = value.clamp(p.min as i32, p.max as i32);
+        if p.value == Value::Int(value) {
+            return false;
+        }
+        let before = p.value.clone();
+        p.value = Value::Int(value);
+        let _ = auto_key_edit(p, frame, auto_key, &before);
+        true
+    } else {
+        false
+    }
+}
+
+/// Model3D's Uniform Scale switch writes the same value to all three scale axes.
 /// `set_node_float` keeps each axis' own range and animation behaviour.
 fn set_uniform_scale(node: &mut Node, value: f32, frame: i32, auto_key: bool) -> bool {
     let mut changed = false;
@@ -2141,6 +2278,8 @@ fn add_slider_i32(
 
 fn edit_vec2_component(
     ui: &mut egui::Ui,
+    slider_id: egui::Id,
+    precision: Option<PrecisionRate>,
     v: &mut [f32; 2],
     component: usize,
     axis: &str,
@@ -2179,7 +2318,21 @@ fn edit_vec2_component(
         if numeric_range {
             let width = (ui.available_width() - 5.0).max(60.0);
             let before_slider = v[component];
-            add_slider_f32(ui, &mut v[component], min, max, width, changed);
+            if let Some(rate) = precision {
+                add_precision_slider_f32(
+                    ui,
+                    slider_id.with(component),
+                    axis,
+                    &mut v[component],
+                    min,
+                    max,
+                    width,
+                    rate,
+                    changed,
+                );
+            } else {
+                add_slider_f32(ui, &mut v[component], min, max, width, changed);
+            }
             if linked {
                 propagate_vec2_link(v, component, before_slider);
             }
@@ -2240,6 +2393,44 @@ fn camera_tracker_tab_bar(ui: &mut egui::Ui, node: NodeId) -> usize {
     });
     ui.data_mut(|data| data.insert_temp(camera_tracker_tab_id(node), tab));
     tab
+}
+
+const DEFORM_TABS: [&str; 4] = ["Heat", "IDistort", "Wobble", "Wave"];
+
+fn deform_tab_id(node: NodeId) -> egui::Id {
+    egui::Id::new(("deform_tab", node))
+}
+
+fn deform_tab(ui: &egui::Ui, node: &Node) -> usize {
+    ui.data(|data| data.get_temp::<usize>(deform_tab_id(node.id)))
+        .unwrap_or_else(|| node.e("deformer").min(DEFORM_TABS.len() - 1))
+}
+
+fn deform_tab_bar(ui: &mut egui::Ui, node: &mut Node, changed: &mut bool) -> usize {
+    let mut tab = deform_tab(ui, node);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+        for (index, label) in DEFORM_TABS.iter().enumerate() {
+            if ui.selectable_label(tab == index, *label).clicked() {
+                tab = index;
+                if let Some(p) = node.param_mut("deformer") {
+                    p.value = Value::Float(index as f32);
+                    *changed = true;
+                }
+            }
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(deform_tab_id(node.id), tab));
+    tab
+}
+
+fn deform_param_visible(group: &str, tab: usize) -> bool {
+    group.is_empty()
+        || group == "Options"
+        || DEFORM_TABS
+            .get(tab)
+            .map(|name| group == *name)
+            .unwrap_or(false)
 }
 
 fn camera_tracker3d_controls(
@@ -2350,18 +2541,6 @@ fn camera_tracker_track_controls(
             .color(theme::ANIM_KEY),
         );
     }
-    ui.label(
-        RichText::new(
-            "Click the plate to add a tracker, drag a dot to move it. Auto Track seeds points then runs both directions; Track Both re-runs the round trip on the existing points. Keys go to the Timeline and the status bar reports backward/forward frames and mean round-trip error. Green, yellow and red dots show per-track relevance.",
-        )
-        .size(theme::scaled(CAM_TRACKER_TEXT))
-        .color(theme::TEXT_FAINT),
-    );
-    ui.label(
-        RichText::new("Auto Tracks and Auto Separation are below in Controls.")
-            .size(theme::scaled(CAM_TRACKER_TEXT))
-            .color(theme::TEXT_FAINT),
-    );
 }
 
 /// Replace the camera's transform and lens curves with FBX samples.
@@ -2465,20 +2644,6 @@ fn camera_tracker_camera_controls(
     auto_key: bool,
     changed: &mut bool,
 ) {
-    ui.label(
-        RichText::new(
-            "Enter a known sensor width and focal length when the shot metadata is available. Leave Focal Length Known off to estimate the lens from surveyed world points. Without survey points a monocular solve cannot separate focal length from scene scale, so the camera node's lens is kept as a seed.",
-        )
-        .size(theme::scaled(CAM_TRACKER_TEXT))
-        .color(theme::TEXT_FAINT),
-    );
-    ui.label(
-        RichText::new(
-            "fSpy measures the lens from vanishing points on a single still. It is independent of this solve, so it works on a shot with too little parallax for the solver to separate focal length from scale.",
-        )
-        .size(theme::scaled(CAM_TRACKER_TEXT))
-        .color(theme::TEXT_FAINT),
-    );
     if ui
         .add(egui::Button::new("Import fSpy…"))
         .on_hover_text(
@@ -2591,7 +2756,7 @@ fn camera_tracker_export_controls(
         }
         if !has_solve {
             ui.label(
-                RichText::new("solve once to enable exports")
+                RichText::new("Exports unavailable.")
                     .size(theme::scaled(CAM_TRACKER_TEXT))
                     .color(theme::TEXT_FAINT),
             );
@@ -2609,7 +2774,7 @@ fn camera_tracker_track_table(
     let Some(data) = crate::engine::tracking3d_export::decode_solve_data(&node.t("solve_data"))
     else {
         ui.label(
-            RichText::new("Solve once to populate the per-track quality table.")
+            RichText::new("No solve data.")
                 .size(theme::scaled(CAM_TRACKER_TEXT))
                 .color(theme::TEXT_FAINT),
         );
@@ -2644,11 +2809,6 @@ fn camera_tracker_track_table(
         ))
         .size(theme::scaled(CAM_TRACKER_HEADING)),
         |ui| {
-            ui.label(
-                RichText::new("Uncheck Use to exclude a track from the next solve. Mark Ground for trackers that sit on the floor, then build survey constraints from them.")
-                    .size(theme::scaled(CAM_TRACKER_TEXT))
-                    .color(theme::TEXT_FAINT),
-            );
             if !rejected.is_empty() {
                 let label = format!("Remove {} Rejected Track(s)", rejected.len());
                 if ui
@@ -2779,13 +2939,6 @@ fn camera_tracker_ground_controls(
             .size(theme::scaled(CAM_TRACKER_HEADING))
             .strong()
             .color(theme::TEXT_DIM),
-    );
-    ui.label(
-        RichText::new(
-            "Mark the trackers that sit on the floor in the Ground column of the track table on the Solve tab, then size the floor here. Building the survey fits Y=0 world points to those tracks and writes them into Survey Points, which is what turns an arbitrary-scale solve into a metric one — so it comes before the exports that consume the scale.",
-        )
-        .size(theme::scaled(CAM_TRACKER_TEXT))
-        .color(theme::TEXT_FAINT),
     );
     let mut width = node.f("ground_width");
     let mut depth = node.f("ground_depth");
@@ -2970,11 +3123,6 @@ fn camera_tracker_solve_controls(
         .color(theme::TEXT_DIM),
     );
     ui.label(
-        RichText::new("The fSpy import lives on the Camera tab, beside the lens it fills in.")
-            .size(theme::scaled(CAM_TRACKER_TEXT))
-            .color(theme::TEXT_FAINT),
-    );
-    ui.label(
         RichText::new(format!(
             "Frames {} · Tracks {} · Inliers {} · Rejected {} · {}",
             node.i("solved_frames"),
@@ -2998,13 +3146,6 @@ fn camera_tracker_solve_controls(
                 .color(theme::TEXT_FAINT),
         );
     }
-    ui.label(
-        RichText::new(
-            "The residual is judged against the Inlier Threshold: under half of it is good, under it is acceptable, above it means the solve is fitting noise. Output: Smooth Keys, Key Every N Frames, Fill Gaps and Max Jump shape the linear camera keys before they are written.",
-        )
-        .size(theme::scaled(CAM_TRACKER_TEXT))
-        .color(theme::TEXT_FAINT),
-    );
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if ui
@@ -3050,17 +3191,14 @@ fn camera_tracker_solve_controls(
     match crate::engine::tracking3d_solve::decode_survey_entries(&node.t("survey_points")) {
         Ok(entries) if entries.is_empty() => {
             ui.label(
-                RichText::new("No survey constraints. Add at least 6 measured points per solve frame for a metric solve.")
+                RichText::new("No survey constraints.")
                     .size(theme::scaled(CAM_TRACKER_TEXT))
                     .color(theme::TEXT_FAINT),
             );
         }
         Ok(entries) => {
             ui.label(
-                RichText::new(format!(
-                    "{} survey point(s). Use project frames; world units define the shot scale; x/y are normalised image coordinates (+Y down).",
-                    entries.len()
-                ))
+                RichText::new(format!("{} survey point(s)", entries.len()))
                 .size(theme::scaled(CAM_TRACKER_TEXT))
                 .color(theme::TEXT_FAINT),
             );
@@ -3367,6 +3505,89 @@ fn param_header_should_wrap(available_width: f32) -> bool {
     available_width < PARAM_HEADER_WRAP_WIDTH
 }
 
+fn param_rename_id(node_id: NodeId) -> egui::Id {
+    egui::Id::new(("param_node_name", node_id))
+}
+
+/// Decide which draft name should be committed. Both the canvas rename editor
+/// and the inspector editor use Enter, focus loss and Escape with the same
+/// meaning; the Action is still routed through the app layer so expression
+/// references and duplicate names are handled in one place.
+fn param_rename_commit(
+    draft: &str,
+    current: &str,
+    enter: bool,
+    lost_focus: bool,
+    escape: bool,
+) -> Option<String> {
+    if escape {
+        return None;
+    }
+    if !enter && !lost_focus {
+        return None;
+    }
+    let requested = draft.trim();
+    if requested == current {
+        None
+    } else {
+        Some(requested.to_string())
+    }
+}
+
+/// Editable node-name field shared by every inspector header. Its text is kept
+/// in egui temp state so a canvas rename or a uniquified duplicate name is
+/// picked up on the next frame, while an active edit keeps its draft.
+fn param_node_name_field(ui: &mut egui::Ui, node: &mut Node, actions: &mut Vec<Action>) {
+    let id = param_rename_id(node.id);
+    let current = node.name.clone();
+    let focused = ui.memory(|m| m.has_focus(id));
+    let mut draft = ui
+        .data(|data| data.get_temp::<String>(id))
+        .unwrap_or_else(|| current.clone());
+    if !focused && draft != current {
+        draft = current.clone();
+    }
+
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut draft)
+            .id(id)
+            .desired_width(theme::scaled(132.0))
+            .hint_text("Node name")
+            .font(egui::TextStyle::Button),
+    );
+    let response = response.on_hover_text(
+        "Node name. Press Enter or click away to rename; duplicate names get a numeric suffix. Escape cancels.",
+    );
+    ui.data_mut(|data| data.insert_temp(id, draft.clone()));
+
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let lost_focus = response.lost_focus();
+    if escape {
+        ui.data_mut(|data| data.insert_temp(id, current));
+        return;
+    }
+    if let Some(requested) = param_rename_commit(&draft, &current, enter, lost_focus, escape) {
+        actions.push(Action::RenameNode(node.id, requested.clone()));
+        ui.data_mut(|data| data.insert_temp(id, requested));
+    }
+}
+
+/// Render actions for an output node. Kept separate from the widgets so the
+/// target can be validated without driving an egui frame: both buttons must
+/// act on the FileOut currently shown in the inspector, never on a different
+/// output node found elsewhere in the graph.
+fn file_out_render_action(node: &Node, range: bool) -> Option<Action> {
+    if !node.kind.is_output() {
+        return None;
+    }
+    Some(if range {
+        Action::RenderRange(Some(node.id))
+    } else {
+        Action::RenderNode(node.id)
+    })
+}
+
 /// Shared action row used by both the wide and narrow inspector headers.
 fn param_header_actions(
     ui: &mut egui::Ui,
@@ -3379,23 +3600,28 @@ fn param_header_actions(
     viewer_is: bool,
 ) {
     let kind_class = NodePreset::scope(node);
+    node_info_button(ui, node.id);
     // A FileOut is the only node whose whole job is to write something, so it
     // gets the render trigger here instead of only in the Render menu. The
     // buttons come first: they are what the artist opens this node to do.
     if node.kind.is_output() {
         if ui
             .add(egui::Button::new("Render"))
-            .on_hover_text("Write this FileOut's current frame; movie formats get a PNG preview so the range movie is not overwritten")
+            .on_hover_text("Write this FileOut's current frame in its selected format; movie formats get a numbered single-frame file so the range movie is not overwritten")
             .clicked()
         {
-            actions.push(Action::RenderNode(node.id));
+            if let Some(action) = file_out_render_action(node, false) {
+                actions.push(action);
+            }
         }
         if ui
             .add(egui::Button::new("Range").small())
-            .on_hover_text("Write every frame of the project render range")
+            .on_hover_text("Write the Timeline in/out selection from this FileOut")
             .clicked()
         {
-            actions.push(Action::RenderRange);
+            if let Some(action) = file_out_render_action(node, true) {
+                actions.push(action);
+            }
         }
     }
     node_preset_menu(ui, node.id, &kind_class, preferences, actions);
@@ -3503,9 +3729,10 @@ pub fn show(
     track_progress: Option<(usize, usize)>,
     tracking_id: Option<NodeId>,
     colour: &crate::engine::ocio::ColourSettings,
-    preferences: &Preferences,
+    preferences: &mut Preferences,
 ) -> bool {
     let mut changed = false;
+    let mut presets_dirty = false;
     // Keyed and expression-driven values are authored per frame. Sync every
     // parameter here, not just the ones drawn in the grid, so hidden controls
     // (output fps, mask modes, ColorLookup curve JSON, OFX selectors) read and
@@ -3528,6 +3755,18 @@ pub fn show(
     } else {
         None
     };
+    let ofx_buttons: HashSet<String> = ofx_descriptor
+        .as_ref()
+        .and_then(|d| d.as_ref().ok())
+        .map(|d| {
+            let id = node.t("plugin");
+            d.params
+                .iter()
+                .filter(|p| crate::ofx::is_push_button(&id, &p.name))
+                .map(|p| format!("{}{}", crate::ofx::OFX_PARAM_PREFIX, p.name))
+                .collect()
+        })
+        .unwrap_or_default();
     let class_label = ofx_descriptor
         .as_ref()
         .and_then(|d| d.as_ref().ok())
@@ -3547,12 +3786,7 @@ pub fn show(
     if param_header_should_wrap(ui.available_width()) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(
-                RichText::new(&node.name)
-                    .size(theme::scaled(12.5))
-                    .strong()
-                    .color(theme::TEXT),
-            );
+            param_node_name_field(ui, node, actions);
             ui.label(
                 RichText::new(class_label.clone())
                     .size(theme::scaled(9.5))
@@ -3565,7 +3799,7 @@ pub fn show(
                 ui,
                 node,
                 actions,
-                preferences,
+                &*preferences,
                 &mut changed,
                 frame,
                 auto_key,
@@ -3575,12 +3809,7 @@ pub fn show(
     } else {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(
-                RichText::new(&node.name)
-                    .size(theme::scaled(12.5))
-                    .strong()
-                    .color(theme::TEXT),
-            );
+            param_node_name_field(ui, node, actions);
             ui.label(
                 RichText::new(class_label)
                     .size(theme::scaled(9.5))
@@ -3592,7 +3821,7 @@ pub fn show(
                     ui,
                     node,
                     actions,
-                    preferences,
+                    &*preferences,
                     &mut changed,
                     frame,
                     auto_key,
@@ -3601,6 +3830,8 @@ pub fn show(
             });
         });
     }
+
+    node_info_window(ui, node);
 
     if node.kind == NodeKind::Camera3D {
         ui.add_space(4.0);
@@ -3618,6 +3849,11 @@ pub fn show(
             // parameter grid below and the custom controls further down.
             let cam_tab = if node.kind == NodeKind::CameraTracker3D {
                 camera_tracker_tab_bar(ui, node.id)
+            } else {
+                0
+            };
+            let deformer_tab = if node.kind == NodeKind::Deform {
+                deform_tab_bar(ui, node, &mut changed)
             } else {
                 0
             };
@@ -3648,6 +3884,9 @@ pub fn show(
             }
             if node.kind == NodeKind::Roto {
                 roto::show(ui, node, format, &mut changed, frame, *auto_key);
+            }
+            if node.kind == NodeKind::RotoBrush {
+                crate::ui::roto_brush::show(ui, node, frame, *auto_key, &mut changed);
             }
             if node.kind == NodeKind::Custools {
                 let path = node.t("custools_file");
@@ -3683,7 +3922,7 @@ pub fn show(
             // The Scale lock lives in its drawer header, so its new state is
             // applied once the grid borrow ends, like the intensity lock.
             let mut scale_lock: Option<bool> = None;
-            // Model3D only: the Unify XYZ switch and a deferred scale value so
+            // Model3D only: the Uniform Scale switch and a deferred scale value so
             // all three axis parameters can be written after the grid borrow.
             let mut uniform_scale_toggle: Option<bool> = None;
             let mut uniform_scale_value: Option<f32> = None;
@@ -3696,6 +3935,14 @@ pub fn show(
             // borrowed for the parameter row, so defer it past the grid.
             let mut vdb_sequence_to_apply: Option<crate::engine::sequence::Sequence> = None;
             let mut vdb_single_file = false;
+            // OFX push buttons call into the plugin with a snapshot because the
+            // parameter grid holds a mutable borrow of `node` while it draws.
+            let ofx_node_snapshot = node.clone();
+            let mut ofx_action_error: Option<String> = None;
+            // Reformat's preset writes Width/Height after the grid borrow ends;
+            // editing either numeric field switches the menu back to Custom.
+            let mut reformat_preset: Option<usize> = None;
+            let mut reformat_size_edited = false;
             egui::Grid::new(("params", node.id))
                 .num_columns(2)
                 .spacing([8.0, 4.0])
@@ -3708,6 +3955,11 @@ pub fn show(
                             if !camera_tracker_param_visible(key, group, cam_tab) {
                                 continue;
                             }
+                        }
+                        if node.kind == NodeKind::Deform
+                            && !deform_param_visible(&node.params[i].group, deformer_tab)
+                        {
+                            continue;
                         }
                         let link_gba = node.b("set_gba_from_r");
                         // A locked Intensity slider is inert; its number field
@@ -3751,6 +4003,9 @@ pub fn show(
                         let primitive_is_file = node.kind != NodeKind::Model3D
                             || crate::engine::scene::Primitive::from_index(node.e("primitive"))
                                 .is_file();
+                        if multimerge_param_hidden(node, &key) {
+                            continue;
+                        }
                         let p = &mut node.params[i];
                         if node.kind == NodeKind::Model3D
                             && ((primitive_is_file
@@ -3773,6 +4028,8 @@ pub fn show(
                         }
                         if (node.kind == NodeKind::Roto
                             && crate::engine::roto::is_managed_param(&p.key))
+                            || (node.kind == NodeKind::RotoBrush
+                                && crate::engine::roto_brush::is_managed_param(&p.key))
                             || (node.kind == NodeKind::ColorLookup && p.key != "strength")
                             || (p.key == "fps" && node.kind.is_output())
                             || (p.key == "channel" && node.kind == NodeKind::FileIn)
@@ -3917,9 +4174,9 @@ pub fn show(
                                 if uniform_scale_present && display_group == "Scale" {
                                     let mut unified = uniform_scale_on;
                                     if ui
-                                        .checkbox(&mut unified, "Unify XYZ")
+                                        .checkbox(&mut unified, "Uniform Scale")
                                         .on_hover_text(
-                                            "Link scale X, Y and Z. Changing one axis changes all three.",
+                                            "Link Scale X, Y and Z. Changing one axis changes all three.",
                                         )
                                         .changed()
                                     {
@@ -4067,6 +4324,25 @@ pub fn show(
                         // greyed out and cannot be edited.
                         ui.add_enabled_ui(channel_source.is_none(), |ui| {
                             match &mut p.value {
+                                Value::Float(f) if ofx_buttons.contains(&p.key) => {
+                                    let response = ui.add_sized(
+                                        [160.0, 18.0],
+                                        egui::Button::new(p.label.clone()),
+                                    );
+                                    if response
+                                        .on_hover_text("Trigger this OpenFX plugin action")
+                                        .clicked()
+                                    {
+                                        if let Err(e) = crate::ofx::press_push_button(
+                                            &ofx_node_snapshot,
+                                            &p.key,
+                                            frame,
+                                        ) {
+                                            ofx_action_error = Some(e);
+                                        }
+                                    }
+                                    let _ = f;
+                                }
                                 Value::Float(f) => {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -4193,6 +4469,11 @@ pub fn show(
                                         );
                                         if r.changed() {
                                             changed = true;
+                                            if node.kind == NodeKind::Reformat
+                                                && matches!(key.as_str(), "width" | "height")
+                                            {
+                                                reformat_size_edited = true;
+                                            }
                                         }
                                         if numeric_range {
                                             let width = (ui.available_width() - 6.0).max(72.0);
@@ -4226,6 +4507,11 @@ pub fn show(
                                                 if ui.selectable_label(*e == oi, o).clicked() {
                                                     *e = oi;
                                                     changed = true;
+                                                    if node.kind == NodeKind::Reformat
+                                                        && p.key == "preset"
+                                                    {
+                                                        reformat_preset = Some(oi);
+                                                    }
                                                     if node.kind == NodeKind::Speck
                                                         && p.key == "screenType"
                                                     {
@@ -4242,41 +4528,34 @@ pub fn show(
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 1.0;
                                         ui.horizontal(|ui| {
-                                            if grade_master {
-                                                grade_color_button(
-                                                    ui,
-                                                    node.id,
-                                                    &p.key,
-                                                    c,
-                                                    min,
-                                                    max,
-                                                    step,
-                                                    &mut changed,
-                                                );
-                                            } else {
-                                                let mut rgba = egui::Rgba::from_rgba_unmultiplied(
-                                                    c[0], c[1], c[2], c[3],
-                                                );
-                                                if egui::color_picker::color_edit_button_rgba(
-                                                    ui,
-                                                    &mut rgba,
-                                                    egui::color_picker::Alpha::OnlyBlend,
+                                            crate::ui::color_picker::color_button(
+                                                ui,
+                                                grade_color_popup_id(node.id, &p.key),
+                                                c,
+                                                grade_master,
+                                                if grade_master { min } else { 0.0 },
+                                                if grade_master { max } else { 1.0 },
+                                                if grade_master { step } else { 0.01 },
+                                                &mut preferences.color_presets,
+                                                &mut presets_dirty,
+                                                &mut changed,
+                                            );
+                                            let readout = if grade_master {
+                                                format!(
+                                                    "{:.prec$} {:.prec$} {:.prec$}",
+                                                    c[0], c[1], c[2], prec = DISPLAY_DECIMALS
                                                 )
-                                                .changed()
-                                                {
-                                                    let n = rgba.to_rgba_unmultiplied();
-                                                    *c = n;
-                                                    changed = true;
-                                                }
-                                            }
-                                            ui.label(
-                                                RichText::new(format!(
+                                            } else {
+                                                format!(
                                                     "{:.prec$} {:.prec$} {:.prec$} {:.prec$}",
                                                     c[0], c[1], c[2], c[3], prec = DISPLAY_DECIMALS
-                                                ))
-                                                .size(theme::scaled(9.5))
-                                                .monospace()
-                                                .color(theme::TEXT_FAINT),
+                                                )
+                                            };
+                                            ui.label(
+                                                RichText::new(readout)
+                                                    .size(theme::scaled(9.5))
+                                                    .monospace()
+                                                    .color(theme::TEXT_FAINT),
                                             );
                                             if viewer_pickable_color(node.kind, &p.key)
                                                 && numeric_range
@@ -4299,9 +4578,6 @@ pub fn show(
                                                     RichText::new("All")
                                                         .size(theme::scaled(9.0))
                                                         .color(theme::TEXT_FAINT),
-                                                )
-                                                .on_hover_text(
-                                                    "Shifts R, G, B and A together. Use the colour square for individual channels.",
                                                 );
                                                 let slider_w =
                                                     (ui.available_width() - 10.0).max(64.0);
@@ -4324,14 +4600,16 @@ pub fn show(
                                 }
                                 Value::Vec2(v) => {
                                     let linked = vec2_link;
+                                    let slider_id =
+                                        egui::Id::new(("param-slider", node.id, p.key.clone()));
                                     ui.vertical(|ui| {
                                         edit_vec2_component(
-                                            ui, v, 0, "x", min, max, step, numeric_range, linked,
-                                            &mut changed,
+                                            ui, slider_id, precision, v, 0, "x", min, max, step,
+                                            numeric_range, linked, &mut changed,
                                         );
                                         edit_vec2_component(
-                                            ui, v, 1, "y", min, max, step, numeric_range, linked,
-                                            &mut changed,
+                                            ui, slider_id, precision, v, 1, "y", min, max, step,
+                                            numeric_range, linked, &mut changed,
                                         );
                                     });
                                 }
@@ -4704,16 +4982,27 @@ pub fn show(
                                                 }
                                             }
                                         }
-                                        if node.kind == NodeKind::FileIn
-                                            && ui
-                                                .small_button("Seq")
-                                                .on_hover_text(
-                                                    "Re-scan the path in File for a numbered image series",
-                                                )
-                                                .clicked()
-                                        {
-                                            actions.push(Action::DetectSequence(node.id, t.clone(), true));
-                                        }
+                        if node.kind == NodeKind::FileIn
+                            && ui
+                                .small_button("Seq")
+                                .on_hover_text(
+                                    "Re-scan the path in File for a numbered image series",
+                                )
+                                .clicked()
+                        {
+                            actions.push(Action::DetectSequence(node.id, t.clone(), true));
+                        }
+                        if node.kind == NodeKind::FileIn
+                            && p.key == "path"
+                            && ui
+                                .small_button("Proxy")
+                                .on_hover_text(
+                                    "Build 1/2, 1/4 and 1/8 PNG proxies in the background. Interaction uses the selected Proxy Scale; exports still read the original file.",
+                                )
+                                .clicked()
+                        {
+                            actions.push(Action::BuildFileProxies(node.id));
+                        }
                                         if node.kind == NodeKind::VdbIn
                                             && p.key == "path"
                                             && ui
@@ -4813,6 +5102,22 @@ pub fn show(
                     }
                 });
 
+            if let Some(index) = reformat_preset {
+                if let Some((width, height)) = reformat_preset_dimensions(index) {
+                    changed |= set_node_int_value(node, "width", width, frame, *auto_key);
+                    changed |= set_node_int_value(node, "height", height, frame, *auto_key);
+                }
+            } else if reformat_size_edited {
+                if let Some(p) = node.param_mut("preset") {
+                    if p.value != Value::Enum(0) {
+                        let before = p.value.clone();
+                        p.value = Value::Enum(0);
+                        let _ = auto_key_edit(p, frame, *auto_key, &before);
+                        changed = true;
+                    }
+                }
+            }
+
             if let Some(sequence) = vdb_sequence_to_apply {
                 apply_vdb_sequence(node, &sequence);
                 changed = true;
@@ -4821,6 +5126,15 @@ pub fn show(
                     param.value = Value::Bool(false);
                     changed = true;
                 }
+            }
+
+            if let Some(message) = ofx_action_error {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("OpenFX action failed: {}", message))
+                        .size(theme::scaled(9.0))
+                        .color(theme::RED),
+                );
             }
 
             if node.kind == NodeKind::VdbIn {
@@ -4842,62 +5156,10 @@ pub fn show(
                             changed = true;
                         }
                     }
-                    ui.label(
-                        RichText::new("Imported VDBs carry their own units")
-                            .size(theme::scaled(9.0))
-                            .color(theme::TEXT_FAINT),
-                    );
                 });
             }
 
-            if node.kind == NodeKind::DepthMap {
-                ui.add_space(4.0);
-                let hint = if crate::engine::depth_map::provider_for(node)
-                    == crate::engine::depth_map::DEPTH_PROVIDER_PROCEDURAL
-                {
-                    "Dependency-free fallback: no model or runtime. Landscape separates sky, haze and foreground; Shading works on stills; Motion uses the previous frame; Focus reads sharpness. Use Adjust Map Levels and Postprocessing to finish the matte. For photographic depth, switch Provider to ONNX with Depth Anything V2 Small."
-                } else {
-                    "Uses a user-supplied ONNX model and ONNX Runtime. Set both paths, or NODA_DEPTH_MODEL / NODA_ONNX_RUNTIME. Depth Anything V2 Small (Apache-2.0) is the recommended learned provider; auto-discovery looks for depth_anything_v2_vits.onnx and other DA2 Small export names."
-                };
-                ui.label(
-                    RichText::new(hint)
-                        .size(theme::scaled(9.0))
-                        .color(theme::TEXT_FAINT),
-                );
-            }
 
-            if node.kind == NodeKind::NormalMap {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "Generates a normal plate for relighting. For photo-like results, feed a depth pass and set Height From to Z Pass.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
-            }
-
-            if node.kind == NodeKind::Relight2D {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "Select this node to drag the cyan lamp on the image border. Connect a normal plate and a depth pass for a subtle 2D relight; without them the node acts as a light-positioned exposure control.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
-            }
-
-            if node.kind == NodeKind::Degrain {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "Neighbouring frames are rejected when Motion Threshold is exceeded. Raise it to include more changing pixels, or lower it to protect fast motion; use Spatial Amount for remaining static noise.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
-            }
 
             if let Some(path) = custool_reload {
                 if let Ok(def) = crate::model::custools::CustoolDefinition::load(Path::new(&path)) {
@@ -4988,11 +5250,6 @@ pub fn show(
                             changed |= auto_key_edit(p, frame, *auto_key, &before);
                         }
                     }
-                    ui.label(
-                        RichText::new("Edit the red mesh directly in the viewer")
-                            .size(theme::scaled(9.0))
-                            .color(theme::TEXT_FAINT),
-                    );
                 });
             }
 
@@ -5015,46 +5272,13 @@ pub fn show(
                 }
             }
 
-            if node.kind == NodeKind::ChannelsManager {
-                let layer = node.t("output_layer");
-                if !layer.trim().is_empty()
-                    && !layer
-                        .trim()
-                        .eq_ignore_ascii_case(crate::engine::channels_manager::COLOR_LAYER)
-                {
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new(
-                            "Named Output Layer extracts that EXR layer to RGBA · unknown layers write a new sidecar · A./B. prefix on R chooses the clip · R/G/B/A apply to Color.RGBA",
-                        )
-                        .size(theme::scaled(9.0))
-                        .color(theme::TEXT_FAINT),
-                    );
-                }
-            }
 
-            if node.kind.is_output() {
-                ui.add_space(3.0);
-                let hint = if output_format.is_movie() {
-                    "Movie: one file, # padding ignored · Render Range writes every frame"
-                } else {
-                    "Use #### in the name for frame padding (#### = 4 digits)"
-                };
-                let hint = if output_format.needs_ffmpeg() {
-                    format!("{} · requires FFmpeg", hint)
-                } else {
-                    hint.to_string()
-                };
-                ui.label(RichText::new(hint).size(theme::scaled(9.0)).color(theme::TEXT_FAINT));
-            }
-            if node.kind == NodeKind::Text {
+            if node.kind.is_output() && output_format.needs_ffmpeg() {
                 ui.add_space(3.0);
                 ui.label(
-                    RichText::new(
-                        "Enter starts a new line · Tokens: {tc} SMPTE, {frame} frame, {frame:04} padded · Content appends to the Text.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
+                    RichText::new("requires FFmpeg")
+                        .size(theme::scaled(9.0))
+                        .color(theme::TEXT_FAINT),
                 );
             }
 
@@ -5077,11 +5301,6 @@ pub fn show(
                         if ui.toggle_value(&mut show_all, "Show all parameters").changed() {
                             ui.data_mut(|d| d.insert_temp(all_id, show_all));
                         }
-                        ui.label(
-                            RichText::new("right-click a value to edit")
-                                .size(theme::scaled(9.0))
-                                .color(theme::TEXT_FAINT),
-                        );
                     });
                     egui::ScrollArea::vertical()
                         .max_height(170.0)
@@ -5140,7 +5359,7 @@ pub fn show(
                         });
                     if expressed == 0 && !show_all {
                         ui.label(
-                            RichText::new("No expressions yet · enable “Show all parameters” to add one to any control.")
+                            RichText::new("No expressions yet.")
                                 .size(theme::scaled(9.0))
                                 .color(theme::TEXT_FAINT),
                         );
@@ -5153,19 +5372,14 @@ pub fn show(
                 theme::section_label(ui, "Switch");
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "{} / {} inputs",
-                            node.inputs.len(),
-                            SWITCH_MAX_INPUTS
-                        ))
-                        .size(theme::scaled(10.0))
-                        .color(theme::TEXT_DIM),
+                        RichText::new(format!("{} inputs · 0-based", node.inputs.len()))
+                            .size(theme::scaled(10.0))
+                            .color(theme::TEXT_DIM),
                     );
                     if ui
                         .small_button("+ Input")
                         .on_hover_text("Add the next input slot")
                         .clicked()
-                        && node.inputs.len() < SWITCH_MAX_INPUTS
                     {
                         actions.push(Action::SwitchInput(node.id, 1));
                     }
@@ -5178,27 +5392,12 @@ pub fn show(
                         actions.push(Action::SwitchInput(node.id, -1));
                     }
                 });
-                ui.label(
-                    RichText::new(
-                        "Key the Input value at a frame to switch sources; it holds stepwise.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
                 ui.add_space(3.0);
             }
 
             // ---- 3D Scene objects ------------------------------------
             if node.kind == NodeKind::Scene3D {
                 theme::section_label(ui, "3D Scene");
-                ui.label(
-                    RichText::new(
-                        "CAM selects the lens; every other socket is an object. \
-                         Wiring one adds a fresh spare automatically.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!(
@@ -5224,6 +5423,39 @@ pub fn show(
                         && node.inputs.len() > SCENE_MIN_INPUTS
                     {
                         actions.push(Action::SceneInput(node.id, -1));
+                    }
+                });
+                ui.add_space(3.0);
+            }
+
+            // ---- MultiMerge foregrounds -------------------------------
+            if node.kind == NodeKind::MultiMerge {
+                let foregrounds = multimerge_foreground_count(node.inputs.len());
+                theme::section_label(ui, "MultiMerge");
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{foregrounds} / {} foregrounds",
+                            MULTIMERGE_MAX_FOREGROUNDS
+                        ))
+                        .size(theme::scaled(10.0))
+                        .color(theme::TEXT_DIM),
+                    );
+                    if ui
+                        .small_button("+ FG")
+                        .on_hover_text("Add the next foreground and matte pair")
+                        .clicked()
+                        && foregrounds < MULTIMERGE_MAX_FOREGROUNDS
+                    {
+                        actions.push(Action::MultiMergeInput(node.id, 1));
+                    }
+                    if ui
+                        .small_button("− FG")
+                        .on_hover_text("Remove the last foreground and matte pair")
+                        .clicked()
+                        && foregrounds > MULTIMERGE_MIN_FOREGROUNDS
+                    {
+                        actions.push(Action::MultiMergeInput(node.id, -1));
                     }
                 });
                 ui.add_space(3.0);
@@ -5344,13 +5576,6 @@ pub fn show(
                         changed = true;
                     }
                 }
-                ui.label(
-                    RichText::new(
-                        "Combined shows every object as a stable colour; Matte shows only the selected objects. A new node starts in Combined so the pass is visible immediately.",
-                    )
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
-                );
                 let current = node.t("set");
                 let matches = |set: &&CryptomatteSet| {
                     !current.trim().is_empty()
@@ -5389,9 +5614,7 @@ pub fn show(
                     });
                 if crypto_sets.is_empty() {
                     ui.label(
-                        RichText::new(
-                            "Connect a FileIn EXR containing Cryptomatte passes, or set EXR Override.",
-                        )
+                        RichText::new("No Cryptomatte passes found.")
                         .size(theme::scaled(9.0))
                         .color(theme::TEXT_FAINT),
                     );
@@ -5423,11 +5646,6 @@ pub fn show(
                         }
                     });
                     if set.manifest.is_empty() {
-                        ui.label(
-                            RichText::new("No manifest in the header or sidecar; type raw hex IDs below.")
-                                .size(theme::scaled(9.0))
-                                .color(theme::TEXT_FAINT),
-                        );
                     } else {
                         let mut objects = node.t("objects");
                         let tokens = selection_tokens(&objects);
@@ -5453,13 +5671,6 @@ pub fn show(
                             });
                         changed |= set_node_text(node, "objects", objects, frame, *auto_key);
                     }
-                    ui.label(
-                        RichText::new(
-                            "Objects accepts manifest names or 8-digit hex IDs, separated by ; or ,.",
-                        )
-                        .size(theme::scaled(9.0))
-                        .color(theme::TEXT_FAINT),
-                    );
                 }
                 ui.add_space(3.0);
             }
@@ -5480,14 +5691,6 @@ pub fn show(
                     track_progress,
                     tracking_id,
                 );
-                ui.label(
-                    RichText::new(
-                        "Track tab: Auto Track in both directions, or click the plate to add trackers. Camera tab: lens metadata, or Import fSpy to measure it from vanishing points on a still. Solve tab: run Solve Camera, read the summary, prune rejected tracks. Export tab: ground survey first, then the validation scene and the camera/point exports. Connecting a separate Tracking 2D to Tracks is still supported for existing projects; when present it takes precedence over the built-in points.",
-                    )
-                    .size(theme::scaled(CAM_TRACKER_TEXT))
-                    .color(theme::TEXT_FAINT),
-                );
-                ui.add_space(3.0);
             }
 
             // ---- tracker ------------------------------------------------
@@ -5503,15 +5706,6 @@ pub fn show(
                     *auto_key,
                     planar,
                     tracking_id,
-                );
-                ui.label(
-                    RichText::new(if planar {
-                        "Drag the four corners in the viewer to define the plane; they may sit outside the frame. Track builds a homography from a moving feature grid; features that leave the frame are extrapolated and excluded from the fit until they reappear, and with fewer than four visible features the fit degrades to affine, similarity or translation. Corner Pin, Stabilize and Translate change how it drives the image."
-                    } else {
-                        "Drag points in the viewer to place trackers. Pattern and Search are width × height in source pixels: drag a corner box handle to scale both axes together, or a side handle to change just that axis; the search stays larger than the pattern on both axes. Each frame is matched against the reference pattern at full resolution, searched coarse-to-fine on an image pyramid around a constant-velocity prediction, so a pan of any speed stays in the window; the peak is refined to subpixel, checked against a distinct alternative and confirmed in the previous frame. A failed match retries with a window four times wider before it is held, and the status line reports how many frames were held. Output starts on None, so tracking alone never moves the plate: Path and Steady move the image by the active track alone, Affine and Affine Steady solve the chosen Transform Model over every marker with outlier rejection, and Remove Jitter and Add Jitter work against a smoothed copy of the path. A magnified view of the active search window sits in the viewer's upper-left corner, with the pattern box and crosshair over the current frame; it follows the active track. Matchmover and Stabilizer create a keyed Transform node on the graph: X, Y, angle and X/Y scale are keyed from the track and pivoted on the reference markers; Matchmover follows the subject, Stabilizer applies the inverse to the tracked footage. The viewer draws the boxes through the same transform, so they stay on the feature whichever output you pick."
-                    })
-                    .size(theme::scaled(9.0))
-                    .color(theme::TEXT_FAINT),
                 );
                 ui.add_space(3.0);
             }
@@ -5532,11 +5726,6 @@ pub fn show(
                     }
                     changed = true;
                 }
-                ui.label(
-                    RichText::new("Frame rate used for movie output; still sequences ignore it.")
-                        .size(theme::scaled(9.0))
-                        .color(theme::TEXT_FAINT),
-                );
             }
 
             // ---- Mask controls ----------------------------------------
@@ -5626,11 +5815,6 @@ pub fn show(
                         }
                     }
                 }
-                ui.label(
-                    RichText::new("Alpha by default. Combine controls chained masks: Multiply intersects, Add unions, Subtract removes.")
-                        .size(theme::scaled(9.0))
-                        .color(theme::TEXT_FAINT),
-                );
                 ui.add_space(3.0);
             }
 
@@ -5700,6 +5884,11 @@ pub fn show(
             let _ = Vec2::ZERO;
         });
 
+    if presets_dirty {
+        // The palette is shared by every swatch and survives a restart, like
+        // node presets. Save once per edit batch instead of on every click.
+        let _ = preferences.save();
+    }
     changed
 }
 
@@ -5707,6 +5896,47 @@ pub fn show(
 mod tests {
     use super::*;
     use crate::model::Interp;
+
+    #[test]
+    fn inspector_rename_commits_on_enter_or_focus_loss_only() {
+        assert_eq!(
+            param_rename_commit("New Name", "Old Name", true, false, false),
+            Some("New Name".to_string())
+        );
+        assert_eq!(
+            param_rename_commit(" New Name ", "Old Name", false, true, false),
+            Some("New Name".to_string())
+        );
+        assert_eq!(
+            param_rename_commit("New Name", "Old Name", false, false, false),
+            None
+        );
+        assert_eq!(
+            param_rename_commit("New Name", "Old Name", true, false, true),
+            None
+        );
+        assert_eq!(
+            param_rename_commit("Old Name", "Old Name", true, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn file_out_render_buttons_target_the_inspected_node() {
+        let output = Node::new(42, NodeKind::FileOut, "FileOut1".into(), [0.0, 0.0]);
+        let render = file_out_render_action(&output, false).unwrap();
+        assert!(matches!(render, Action::RenderNode(42)));
+
+        let range = file_out_render_action(&output, true).unwrap();
+        match range {
+            Action::RenderRange(Some(42)) => {}
+            other => panic!("Range must carry the inspected FileOut, got {other:?}"),
+        }
+
+        let grade = Node::new(7, NodeKind::Grade, "Grade1".into(), [0.0, 0.0]);
+        assert!(file_out_render_action(&grade, false).is_none());
+        assert!(file_out_render_action(&grade, true).is_none());
+    }
 
     #[test]
     fn light_exposes_shadow_controls_in_an_open_drawer() {
@@ -5718,6 +5948,23 @@ mod tests {
         assert_eq!(cast.value, crate::model::Value::Bool(false));
         assert_eq!(self_shadow.value, crate::model::Value::Bool(true));
         assert!(drawer_default_open("Shadow"), "shadows must be discoverable");
+    }
+
+    #[test]
+    fn multimerge_hides_knobs_for_foreground_slots_that_do_not_exist() {
+        let node = Node::new(1, NodeKind::MultiMerge, "MultiMerge1".into(), [0.0, 0.0]);
+        assert!(!multimerge_param_hidden(&node, "fg0_blend"));
+        assert!(!multimerge_param_hidden(&node, "fg0_mask_channel"));
+        assert!(multimerge_param_hidden(&node, "fg1_blend"));
+        assert!(multimerge_param_hidden(&node, "fg1_opacity"));
+        assert!(multimerge_param_hidden(&node, "fg1_mask_invert"));
+
+        let mut grown = node.clone();
+        assert!(grown.set_multimerge_inputs(2));
+        assert!(!multimerge_param_hidden(&grown, "fg1_blend"));
+        assert!(!multimerge_param_hidden(&grown, "fg1_mask_channel"));
+        assert!(multimerge_param_hidden(&grown, "fg2_opacity"));
+        assert!(multimerge_param_hidden(&grown, "fg2_mask_invert"));
     }
 
     #[test]
@@ -5745,6 +5992,38 @@ mod tests {
             param_slider_range(NodeKind::ContrastRGB, "contrast", param.min, param.max),
             (0.0, 4.0)
         );
+    }
+
+    #[test]
+    fn corner_pin_sliders_use_a_fine_units_per_pixel_rate() {
+        for key in ["tl", "tr", "br", "bl"] {
+            assert_eq!(
+                precision_rate(NodeKind::CornerPin, key),
+                Some(PrecisionRate {
+                    normal: 0.002,
+                    fine: 0.0002,
+                }),
+                "{key} should be nudged, not scrubbed"
+            );
+        }
+        assert_eq!(precision_rate(NodeKind::CornerPin, "mix"), None);
+    }
+
+    #[test]
+    fn reformat_numeric_fields_have_no_sliders() {
+        for key in ["width", "height"] {
+            assert!(
+                !param_has_slider(NodeKind::Reformat, key, true),
+                "{key} should be typed or driven by a preset"
+            );
+        }
+        assert!(param_has_slider(NodeKind::Crop, "left", true));
+    }
+
+    #[test]
+    fn switch_index_has_no_slider() {
+        assert!(!param_has_slider(NodeKind::Switch, "which", true));
+        assert!(param_has_slider(NodeKind::Crop, "left", true));
     }
 
     #[test]
@@ -5866,7 +6145,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &Preferences::default(),
+                        &mut Preferences::default(),
                     );
                 });
             });
@@ -6185,7 +6464,7 @@ mod tests {
                     None,
                     None,
                     &crate::engine::ocio::ColourSettings::default(),
-                    &Preferences::default(),
+                    &mut Preferences::default(),
                 );
             });
         });
@@ -6230,7 +6509,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &Preferences::default(),
+                        &mut Preferences::default(),
                     );
                 });
             });
@@ -6353,14 +6632,14 @@ mod tests {
     }
 
     #[test]
-    fn grade_master_slider_shifts_every_channel_without_flattening_it() {
+    fn grade_master_slider_shifts_rgb_without_flattening_it() {
         let mut c = [0.25_f32, 0.5, 0.75, 1.0];
         let before = grade_master_value(&c);
-        assert!((before - 0.625).abs() < 1e-6);
+        assert!((before - 0.5).abs() < 1e-6);
 
         apply_grade_master_delta(&mut c, before, before + 0.5, 0.0, 4.0);
 
-        assert_eq!(c, [0.75, 1.0, 1.25, 1.5]);
+        assert_eq!(c, [0.75, 1.0, 1.25, 1.0]);
         assert!(
             ((c[2] - c[1]) - 0.25).abs() < 1e-6,
             "individual channel offsets must survive a master drag"
@@ -6372,7 +6651,7 @@ mod tests {
         let mut c = [3.5_f32, 3.75, 4.0, 2.0];
         let before = grade_master_value(&c);
         apply_grade_master_delta(&mut c, before, before + 2.0, 0.0, 4.0);
-        assert_eq!(c, [4.0, 4.0, 4.0, 4.0]);
+        assert_eq!(c, [4.0, 4.0, 4.0, 2.0]);
 
         let mut c = [-1.5_f32, -1.0, 0.0, -2.0];
         let before = grade_master_value(&c);
@@ -6393,17 +6672,38 @@ mod tests {
         let mut c = [1.0_f32, 2.0, 3.0, 4.0];
         let before = grade_master_value(&c);
         apply_grade_master_delta(&mut c, before, before + 1.0, 10.0, 2.0);
-        assert_eq!(c, [2.0, 2.0, 2.0, 2.0]);
+        assert_eq!(c, [2.0, 2.0, 2.0, 4.0]);
     }
 
     #[test]
-    fn grade_swatch_clamps_only_the_display_colour() {
+    fn grade_swatch_encodes_linear_values_for_display() {
         let c = [-1.0_f32, 0.5, 2.0, 0.0];
+        let expected_byte = |v: f32| -> u8 {
+            (crate::engine::linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8
+        };
         assert_eq!(
             grade_swatch_color(&c),
-            Color32::from_rgba_unmultiplied(0, 128, 255, 0)
+            Color32::from_rgba_unmultiplied(
+                expected_byte(c[0]),
+                expected_byte(c[1]),
+                expected_byte(c[2]),
+                255
+            )
         );
         assert_eq!(c, [-1.0, 0.5, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn grade_swatch_for_a_sampled_midtone_is_not_black() {
+        // Linear 0.2 is the viewer's sRGB ~0.48 grey. Painting the raw linear
+        // number directly used to turn this pick into a near-black swatch.
+        let c = [0.2_f32, 0.5, 0.9, 1.0];
+        let swatch = grade_swatch_color(&c);
+        assert!(swatch.r() > 100, "swatch was {swatch:?}");
+        assert!(swatch.g() > 150, "swatch was {swatch:?}");
+        assert!(swatch.b() > 200, "swatch was {swatch:?}");
+        assert_eq!(swatch.a(), 255);
+        assert_eq!(c, [0.2, 0.5, 0.9, 1.0]);
     }
 
     #[test]
@@ -6750,7 +7050,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &Preferences::default(),
+                        &mut Preferences::default(),
                     );
                 });
             });
@@ -6817,7 +7117,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &Preferences::default(),
+                        &mut Preferences::default(),
                     );
                 });
             });
@@ -6885,7 +7185,7 @@ mod tests {
         let mut node = Node::new(2, NodeKind::Transform, "Transform1".into(), [0.0, 0.0]);
         let node_id = node.id;
         let mut auto_key = false;
-        let prefs = Preferences::default();
+        let mut prefs = Preferences::default();
         let mut draw = |ctx: &egui::Context| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -6916,7 +7216,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &prefs,
+                        &mut prefs,
                     );
                 });
             })
@@ -6965,7 +7265,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let prefs = Preferences::default();
+            let mut prefs = Preferences::default();
             let output = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     show(
@@ -6987,7 +7287,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &prefs,
+                        &mut prefs,
                     );
                 });
             });
@@ -7026,7 +7326,7 @@ mod tests {
         let mut auto_key = false;
         let mut actions = Vec::new();
         let candidates = vec![(99, "Cutout Plate".to_string())];
-        let prefs = Preferences::default();
+        let mut prefs = Preferences::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -7055,7 +7355,7 @@ mod tests {
                     None,
                     None,
                     &crate::engine::ocio::ColourSettings::default(),
-                    &prefs,
+                    &mut prefs,
                 );
             });
         });
@@ -7126,7 +7426,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &Preferences::default(),
+                        &mut Preferences::default(),
                     );
                 });
             });
@@ -7186,7 +7486,7 @@ mod tests {
         let mut node = Node::new(1, NodeKind::Camera3D, "Camera3D1".into(), [0.0, 0.0]);
         let node_id = node.id;
         let mut auto_key = false;
-        let prefs = Preferences::default();
+        let mut prefs = Preferences::default();
 
         let mut draw = |ctx: &egui::Context| {
             let input = egui::RawInput {
@@ -7218,7 +7518,7 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
-                        &prefs,
+                        &mut prefs,
                     );
                 });
             })
@@ -7304,6 +7604,37 @@ mod tests {
         assert_eq!(node.i("seq_step"), 1);
         assert_eq!(node.i("seq_start"), 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn info_window_absorbs_in_panel_explanations() {
+        let cases = [
+            (NodeKind::Switch, "holds stepwise"),
+            (NodeKind::Retime, "Click the curve to add a point"),
+            (NodeKind::Roto, "FRONT composites over BACK"),
+            (NodeKind::GridWarp, "Edit the red mesh directly in the viewer"),
+            (NodeKind::VdbIn, "Imported VDBs carry their own units"),
+            (NodeKind::Grade, "shifts R, G and B together"),
+            (NodeKind::Model3D, "Uniform Scale links Scale X, Y and Z"),
+            (
+                NodeKind::Cryptomatte,
+                "Objects accepts manifest names or 8-digit hex IDs",
+            ),
+            (NodeKind::Scene3D, "CAM selects the lens"),
+            (NodeKind::FileOut, "Frame rate affects movie output only"),
+        ];
+        for (kind, needle) in cases {
+            let node = Node::new(1, kind, format!("{kind:?}1"), [0.0, 0.0]);
+            let text = node_info_text(&node);
+            assert!(
+                text.contains(needle),
+                "Info text for {kind:?} is missing: {needle}"
+            );
+            assert!(
+                text.contains("right-click a value to edit"),
+                "Info text for {kind:?} is missing the shared expression hint"
+            );
+        }
     }
 
 }

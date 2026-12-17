@@ -622,8 +622,8 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Grade => Some(include_bytes!("../../assets/Grade.png")),
         NodeKind::Glow => Some(include_bytes!("../../assets/Glow.png")),
         NodeKind::GridWarp => Some(include_bytes!("../../assets/GridWarp.png")),
+        NodeKind::Deform => Some(include_bytes!("../../assets/Deform.png")),
         NodeKind::HeatDistortion => Some(include_bytes!("../../assets/HeatDistorsion.png")),
-        NodeKind::HueCurves => Some(include_bytes!("../../assets/HueCurves.png")),
         NodeKind::IDistort => Some(include_bytes!("../../assets/IDistord.png")),
         NodeKind::Invert => Some(include_bytes!("../../assets/Invert.png")),
         NodeKind::KeyMix => Some(include_bytes!("../../assets/KeyMix.png")),
@@ -634,7 +634,7 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Lightwrap => Some(include_bytes!("../../assets/LightWrap.png")),
         NodeKind::LumaKey => Some(include_bytes!("../../assets/LumaKey.png")),
         NodeKind::Merge => Some(include_bytes!("../../assets/Merge.png")),
-        NodeKind::Mix => Some(include_bytes!("../../assets/Mix.png")),
+        NodeKind::MultiMerge => Some(include_bytes!("../../assets/MultiMerge.png")),
         NodeKind::Noise => Some(include_bytes!("../../assets/Noise.png")),
         NodeKind::Normalize => Some(include_bytes!("../../assets/Normalize.png")),
         NodeKind::NormalMap => Some(include_bytes!("../../assets/Normal Map Generator.png")),
@@ -643,9 +643,11 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Premult => Some(include_bytes!("../../assets/Premult.png")),
         NodeKind::Ramp => Some(include_bytes!("../../assets/Ramp.png")),
         NodeKind::Relight2D => Some(include_bytes!("../../assets/Relight2D.png")),
+        NodeKind::Relight3D => Some(include_bytes!("../../assets/Relight3D.png")),
         NodeKind::Reformat => Some(include_bytes!("../../assets/Reformat.png")),
         NodeKind::Retime => Some(include_bytes!("../../assets/Retime.png")),
         NodeKind::Roto => Some(include_bytes!("../../assets/Roto.png")),
+        NodeKind::RotoBrush => Some(include_bytes!("../../assets/Wizam.png")),
         NodeKind::Saturation => Some(include_bytes!("../../assets/Saturation.png")),
         NodeKind::Sharpen => Some(include_bytes!("../../assets/Sharpen.png")),
         NodeKind::ChannelsManager => Some(include_bytes!("../../assets/ChannelsManager.png")),
@@ -659,7 +661,6 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Tracking2D => Some(include_bytes!("../../assets/Tracking2D.png")),
         NodeKind::Transform => Some(include_bytes!("../../assets/Transform.png")),
         NodeKind::Transform3D => Some(include_bytes!("../../assets/Transform3D.png")),
-        NodeKind::Under => Some(include_bytes!("../../assets/Under.png")),
         NodeKind::Unpremult => Some(include_bytes!("../../assets/Unpremult.png")),
         NodeKind::VdbIn => Some(include_bytes!("../../assets/VDB.png")),
         NodeKind::Viewer => Some(include_bytes!("../../assets/Viewer.png")),
@@ -748,11 +749,12 @@ mod tests {
             ColorWheel, Compress, ContactSheet, ContrastLum, ContrastRGB, CornerPin, Crop,
             Cryptomatte, Custools, Defocus, Degrain, DepthMap, DiffKey, DirectionalBlur, EdgeDetect,
             Erode, Expand, Fade, FileIn, FileOut, FilmLook, FrameHold, Gamma, Godray, Grade, Glow,
-            GridWarp, HeatDistortion, HueCurves, IDistort, Invert, KeyMix, LensDistorsion, STMap,
-            Light3D, Lightwrap, LumaKey, Merge, Mix, Noise, Normalize, NormalMap, Particle3D,
+            Deform, GridWarp, HeatDistortion, IDistort, Invert, KeyMix, LensDistorsion, STMap,
+            Light3D, Lightwrap, LumaKey, Merge, MultiMerge, Noise, Normalize, NormalMap,
+            Particle3D,
             PlanarTracker, Precomp, Premult, Ramp,
-            Relight2D, Reformat, Retime, Roto, Saturation, Sharpen, Soften, Speck, SpeckColor,
-            Switch, Text, Text3D, Tracking2D, Transform, Transform3D, Under, Unpremult, VdbIn,
+            Relight2D, Relight3D, Reformat, Retime, Roto, Saturation, Sharpen, Soften, Speck, SpeckColor,
+            Switch, Text, Text3D, Tracking2D, Transform, Transform3D, Unpremult, VdbIn,
             Viewer, ZCompose,
         ];
         assert_eq!(mapped.len(), 87, "every supplied PNG should be mapped");
@@ -767,6 +769,21 @@ mod tests {
             icon_bytes(NodeKind::CameraTracker3D),
             icon_bytes(NodeKind::Camera3D),
             "the solver must use its own artwork, not the plain camera tile"
+        );
+        assert_ne!(
+            icon_bytes(NodeKind::MultiMerge),
+            icon_bytes(NodeKind::Merge),
+            "MultiMerge must use its own artwork, not the plain Merge tile"
+        );
+        assert_ne!(
+            icon_bytes(NodeKind::RotoBrush),
+            icon_bytes(NodeKind::Roto),
+            "WizaM must use its own Wizam.png artwork, not the plain Roto tile"
+        );
+        assert_ne!(
+            icon_bytes(NodeKind::Deform),
+            icon_bytes(NodeKind::GridWarp),
+            "Deform must use its own Deform.png artwork, not the GridWarp tile"
         );
     }
 
@@ -786,6 +803,7 @@ mod tests {
             ("Model3D", "Modele3D"),
             ("NormalMap", "Normal Map Generator"),
             ("Projector3D", "3D Projector"),
+            ("WizaM", "Wizam"),
         ];
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         for kind in NodeKind::ALL {

@@ -9,7 +9,7 @@ use std::{collections::HashMap, ffi::CString};
 
 use crate::model::{
     ExpressionLanguage, Format, Graph, MaskPoint, Node, NodeId, NodeKind, Param, Project, Value,
-    SCENE_CAM_SLOT, SCENE_OBJECT_START, SWITCH_MAX_INPUTS, SWITCH_MIN_INPUTS,
+    SCENE_CAM_SLOT, SCENE_OBJECT_START, SWITCH_MIN_INPUTS,
 };
 use crate::ui::theme;
 
@@ -839,6 +839,55 @@ fn wiggle_offsets(
         .collect()
 }
 
+/// Wiggle a control mesh without turning it into a saw blade.
+///
+/// The generic `wiggle()` gives every numeric leaf its own independent noise
+/// stream. On a `Value::Points` mesh that means adjacent grid points jump in
+/// opposite directions, cells overlap, and the GridWarp inverse solve starts
+/// sampling unrelated parts of the plate — the "explosion" artists see even at
+/// the smallest preset. Here every point samples the same temporal noise at a
+/// grid-shifted time, so the mesh bends as a surface. Falloff is left alone.
+fn wiggle_point_offsets(
+    seed: u64,
+    count: usize,
+    cols: usize,
+    freq: f64,
+    amp: f64,
+    octaves: f64,
+    amp_mult: f64,
+    t: f64,
+) -> Vec<f64> {
+    let cols = cols.max(1);
+    let limit = amp.abs();
+    let mut out = Vec::with_capacity(count.saturating_mul(3));
+    for index in 0..count {
+        let gx = (index % cols) as f64;
+        let gy = (index / cols) as f64;
+        let x = wiggle_offsets(
+            mix64(&[seed, 0x3f1a]),
+            1,
+            freq,
+            amp,
+            octaves,
+            amp_mult,
+            t + gx * 0.37 + gy * 0.11,
+        )[0]
+        .clamp(-limit, limit);
+        let y = wiggle_offsets(
+            mix64(&[seed, 0x7cd2]),
+            1,
+            freq,
+            amp,
+            octaves,
+            amp_mult,
+            t + gx * 0.17 + gy * 0.29,
+        )[0]
+        .clamp(-limit, limit);
+        out.extend_from_slice(&[x, y, 0.0]);
+    }
+    out
+}
+
 fn expression_seed(ctx: &ExprContext<'_>, param: &Param) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in ctx.node.to_le_bytes() {
@@ -1132,8 +1181,34 @@ fn call(
                 .get(5)
                 .map(|v| *v as u64)
                 .unwrap_or_else(|| expression_seed(ctx, param));
-            let dims = numeric_leaves(&param.value).max(1);
-            let offsets = wiggle_offsets(seed, dims, freq, amp, octaves, amp_mult, t);
+            let offsets = if let Value::Points(points) = &param.value {
+                let cols = ctx
+                    .graph
+                    .node(ctx.node)
+                    .and_then(|node| node.param("columns"))
+                    .map(|p| p.value.as_f32().round().max(2.0) as usize)
+                    .unwrap_or_else(|| points.len().max(1));
+                wiggle_point_offsets(
+                    seed,
+                    points.len(),
+                    cols,
+                    freq,
+                    amp,
+                    octaves,
+                    amp_mult,
+                    t,
+                )
+            } else {
+                wiggle_offsets(
+                    seed,
+                    numeric_leaves(&param.value).max(1),
+                    freq,
+                    amp,
+                    octaves,
+                    amp_mult,
+                    t,
+                )
+            };
             add_offsets(expr_from_value(&param.value_at(ctx.frame)), &offsets)
         }
         "loopout" => {
@@ -1392,12 +1467,12 @@ fn value_to_py<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny
 /// friends sample the same stored keyframes that the native helpers use,
 /// without exposing mutable project state to a script.
 #[pyclass]
-struct SlateKeyParam {
+struct NodaKeyParam {
     param: Param,
 }
 
 #[pymethods]
-impl SlateKeyParam {
+impl NodaKeyParam {
     fn value_at<'py>(&self, py: Python<'py>, frame: f64) -> PyResult<Bound<'py, PyAny>> {
         value_to_py(py, &self.param.value_at(frame as f32))
             .map_err(PyValueError::new_err)
@@ -1414,46 +1489,45 @@ impl SlateKeyParam {
 
 /// Python mirrors of the native preset helpers. They are installed into every
 /// script and expression scope so the same snippets work in both languages.
-/// The `_shark_` helper names are kept for compatibility with expressions
-/// saved by older projects; they are internal and never shown to artists.
+/// The `_noda_` helper names are internal and never shown to artists.
 const PY_EXPR_PRELUDE: &str = r#"
-import math as _shark_math
+import math as _noda_math
 
-def _shark_map2(a, b, op):
+def _noda_map2(a, b, op):
     if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):
-        return tuple(_shark_map2(x, y, op) for x, y in zip(a, b))
+        return tuple(_noda_map2(x, y, op) for x, y in zip(a, b))
     if isinstance(a, (tuple, list)):
-        return tuple(_shark_map2(x, b, op) for x in a)
+        return tuple(_noda_map2(x, b, op) for x in a)
     if isinstance(b, (tuple, list)):
-        return tuple(_shark_map2(a, y, op) for y in b)
+        return tuple(_noda_map2(a, y, op) for y in b)
     return op(a, b)
 
-def _shark_add(a, b): return _shark_map2(a, b, lambda x, y: x + y)
-def _shark_sub(a, b): return _shark_map2(a, b, lambda x, y: x - y)
-def _shark_scale(a, k): return _shark_map2(a, k, lambda x, y: x * y)
+def _noda_add(a, b): return _noda_map2(a, b, lambda x, y: x + y)
+def _noda_sub(a, b): return _noda_map2(a, b, lambda x, y: x - y)
+def _noda_scale(a, k): return _noda_map2(a, k, lambda x, y: x * y)
 
-def _shark_offsets(v, values):
+def _noda_offsets(v, values):
     if isinstance(v, (tuple, list)):
-        return tuple(_shark_offsets(item, values) for item in v)
+        return tuple(_noda_offsets(item, values) for item in v)
     value = next(values, 0.0)
     return v + value
 
-def _shark_noise(seed, x):
+def _noda_noise(seed, x):
     return (
-        _shark_math.sin(x + seed * 1.7)
-        + _shark_math.sin((x + seed * 2.3) * 2.13 + 1.7)
-        + _shark_math.sin((x + seed * 3.1) * 4.31 + 0.6)
+        _noda_math.sin(x + seed * 1.7)
+        + _noda_math.sin((x + seed * 2.3) * 2.13 + 1.7)
+        + _noda_math.sin((x + seed * 3.1) * 4.31 + 0.6)
     ) / 3.0
 
-def _shark_param():
+def _noda_param():
     return globals().get('_thisparam')
 
-def _shark_sample(t):
-    param = _shark_param()
+def _noda_sample(t):
+    param = _noda_param()
     return param.value_at(t) if param is not None else value
 
-def _shark_key_times():
-    param = _shark_param()
+def _noda_key_times():
+    param = _noda_param()
     if param is None:
         return [float(start), float(end)]
     return list(param.key_frames())
@@ -1462,8 +1536,37 @@ def wiggle(freq, amp, octaves=1, amp_mult=0.5, t=None, seed=None):
     if t is None:
         t = time
     if seed is None:
-        seed = globals().get('_shark_seed', 0)
+        seed = globals().get('_noda_seed', 0)
     octaves = max(1, min(16, int(octaves)))
+    point_mesh = (
+        isinstance(value, (tuple, list))
+        and len(value) > 0
+        and all(isinstance(row, (tuple, list)) and len(row) >= 2 for row in value)
+    )
+    if point_mesh:
+        # GridWarp points are row-major. A shifted noise lookup per grid index
+        # keeps neighbouring points moving together; independent per-leaf noise
+        # folds the mesh and looks like the image exploding.
+        out = []
+        for index, row in enumerate(value):
+            gx = index % 8
+            gy = index // 8
+            moved = []
+            for component, v in enumerate(row):
+                if component >= 2:
+                    moved.append(v)
+                    continue
+                total, amp_now, freq_now = 0.0, amp, freq
+                shift = gx * (0.37 if component == 0 else 0.17) + gy * (0.11 if component == 0 else 0.29)
+                for octave in range(octaves):
+                    phase = (seed + component * 1.31 + octave * 2.17) * 7.17
+                    total += amp_now * _noda_noise(phase, freq_now * t + shift)
+                    amp_now *= amp_mult
+                    freq_now *= 2.0
+                total = max(-abs(amp), min(abs(amp), total))
+                moved.append(v + total)
+            out.append(tuple(moved))
+        return tuple(out)
     def build(v, dim):
         if isinstance(v, (tuple, list)):
             out = []
@@ -1475,16 +1578,16 @@ def wiggle(freq, amp, octaves=1, amp_mult=0.5, t=None, seed=None):
         total, amp_now, freq_now = 0.0, amp, freq
         for octave in range(octaves):
             phase = (seed + dim * 1.31 + octave * 2.17) * 7.17
-            total += amp_now * _shark_noise(phase, freq_now * t)
+            total += amp_now * _noda_noise(phase, freq_now * t)
             amp_now *= amp_mult
             freq_now *= 2.0
         return v + total, dim + 1
     result, _ = build(value, 0)
     return result
 
-def _shark_loop(out, mode, count=0, duration=None):
+def _noda_loop(out, mode, count=0, duration=None):
     mode = str(mode).lower().replace('-', '').replace('_', '')
-    times = _shark_key_times()
+    times = _noda_key_times()
     if len(times) < 2:
         return value
     first, last = float(times[0]), float(times[-1])
@@ -1509,39 +1612,39 @@ def _shark_loop(out, mode, count=0, duration=None):
     if mode == 'continue':
         h = 0.001
         if out:
-            tip = _shark_sample(end)
-            return _shark_add(tip, _shark_scale(_shark_sub(tip, _shark_sample(end - h)), (t - end) / h))
-        head = _shark_sample(start)
-        return _shark_add(head, _shark_scale(_shark_sub(_shark_sample(start + h), head), (t - start) / h))
+            tip = _noda_sample(end)
+            return _noda_add(tip, _noda_scale(_noda_sub(tip, _noda_sample(end - h)), (t - end) / h))
+        head = _noda_sample(start)
+        return _noda_add(head, _noda_scale(_noda_sub(_noda_sample(start + h), head), (t - start) / h))
     span = end - start
     if span <= 0:
         return base
     phase = (t - start) % span
-    cycle = int(_shark_math.floor((t - start) / span))
+    cycle = int(_noda_math.floor((t - start) / span))
     if mode == 'pingpong':
         if out:
             at = end - phase if cycle % 2 else start + phase
         else:
             back = (start - t) % span
-            back_cycle = int(_shark_math.floor((end - t) / span))
+            back_cycle = int(_noda_math.floor((end - t) / span))
             at = start + back if back_cycle % 2 else end - back
-        return _shark_sample(at)
+        return _noda_sample(at)
     if mode == 'offset':
-        delta = _shark_sub(_shark_sample(end), _shark_sample(start))
-        return _shark_add(_shark_sample(start + phase), _shark_scale(delta, cycle))
-    return _shark_sample(start + phase)
+        delta = _noda_sub(_noda_sample(end), _noda_sample(start))
+        return _noda_add(_noda_sample(start + phase), _noda_scale(delta, cycle))
+    return _noda_sample(start + phase)
 
 def loopOut(mode='cycle', numKeyframes=0):
-    return _shark_loop(True, mode, numKeyframes)
+    return _noda_loop(True, mode, numKeyframes)
 
 def loopIn(mode='cycle', numKeyframes=0):
-    return _shark_loop(False, mode, numKeyframes)
+    return _noda_loop(False, mode, numKeyframes)
 
 def loopOutDuration(mode='cycle', duration=0):
-    return _shark_loop(True, mode, 0, duration)
+    return _noda_loop(True, mode, 0, duration)
 
 def loopInDuration(mode='cycle', duration=0):
-    return _shark_loop(False, mode, 0, duration)
+    return _noda_loop(False, mode, 0, duration)
 "#;
 
 fn install_python_helpers<'py>(
@@ -1635,8 +1738,8 @@ fn python_globals<'py>(
     globals.set_item("value", value_to_py(py, &base)?)?;
     globals.set_item("base", value_to_py(py, &base)?)?;
     globals.set_item("math", py.import("math")?)?;
-    globals.set_item("_thisparam", Py::new(py, SlateKeyParam { param: param.clone() })?)?;
-    globals.set_item("_shark_seed", expression_seed(ctx, param))?;
+    globals.set_item("_thisparam", Py::new(py, NodaKeyParam { param: param.clone() })?)?;
+    globals.set_item("_noda_seed", expression_seed(ctx, param))?;
     install_python_helpers(py, &globals)?;
 
     let snapshot = python_node_snapshot(ctx, skip_key);
@@ -1686,9 +1789,9 @@ pub fn validate_python_expression_syntax(expr: &str) -> Result<(), String> {
     Python::attach(|py| {
         let globals = PyDict::new(py);
         globals
-            .set_item("_shark_expr", expr)
+            .set_item("_noda_expr", expr)
             .map_err(py_error)?;
-        let code = py_cstring("compile(_shark_expr, '<slate>', 'eval')")?;
+        let code = py_cstring("compile(_noda_expr, '<noda>', 'eval')")?;
         py.eval(&code, Some(&globals), Some(&globals))
             .map_err(py_error)?;
         Ok(())
@@ -1920,7 +2023,7 @@ fn run_python_console(line: &str, project: &mut Project) -> Result<(Vec<String>,
             .map_err(py_error)?;
         globals.set_item("value", 0.0).map_err(py_error)?;
         globals.set_item("base", 0.0).map_err(py_error)?;
-        globals.set_item("_shark_seed", 0.0).map_err(py_error)?;
+        globals.set_item("_noda_seed", 0.0).map_err(py_error)?;
         install_python_helpers(py, &globals).map_err(py_error)?;
         let nodes = PyDict::new(py);
         for entry in &entries {
@@ -2158,7 +2261,7 @@ fn run(
                 vec![format!(
                     "{}: {} inputs",
                     args[0],
-                    count.clamp(SWITCH_MIN_INPUTS, SWITCH_MAX_INPUTS)
+                    count.max(SWITCH_MIN_INPUTS)
                 )],
                 true,
             ))
@@ -2717,7 +2820,7 @@ mod tests {
         assert!(state.execute("inputs Switch1 5", &mut project).changed);
         assert_eq!(project.graph.node(id).unwrap().inputs.len(), 5);
         assert!(state.execute("inputs Switch1 99", &mut project).changed);
-        assert_eq!(project.graph.node(id).unwrap().inputs.len(), 10);
+        assert_eq!(project.graph.node(id).unwrap().inputs.len(), 99);
     }
 
     #[test]
@@ -3208,6 +3311,57 @@ mod tests {
             "the pixel control cannot exceed its 50 px ceiling: {}",
             large_max
         );
+    }
+
+    #[test]
+    fn grid_wiggle_moves_neighbouring_points_together() {
+        let mut project = Project::default();
+        let id = project.graph.add_node(NodeKind::GridWarp, [0.0, 0.0]);
+        {
+            let node = project.graph.node_mut(id).unwrap();
+            node.set_f("columns", 7.0);
+            node.set_f("rows", 4.0);
+            node.param_mut("points").unwrap().value =
+                Value::Points(crate::model::node::grid_warp_points(7, 4));
+        }
+        crate::model::node::set_grid_wiggle(
+            project.graph.node_mut(id).unwrap(),
+            ExpressionLanguage::Native,
+            20.0,
+        );
+
+        let base = project.graph.node(id).unwrap().points("points");
+        let moved = eval_node(
+            project.graph.node(id).unwrap(),
+            &project.graph,
+            &project.format,
+            1.0,
+        )
+        .points("points");
+        assert_eq!(moved.len(), base.len());
+        let amplitude = 20.0 / project.format.height.min(project.format.width) as f64;
+        let mut biggest_step = 0.0f64;
+        for row in 0..4 {
+            for col in 0..6 {
+                let i = row * 7 + col;
+                let j = i + 1;
+                let dx = ((moved[i].pos[0] - base[i].pos[0])
+                    - (moved[j].pos[0] - base[j].pos[0]))
+                    .abs() as f64;
+                let dy = ((moved[i].pos[1] - base[i].pos[1])
+                    - (moved[j].pos[1] - base[j].pos[1]))
+                    .abs() as f64;
+                biggest_step = biggest_step.max(dx.max(dy));
+            }
+        }
+        assert!(
+            biggest_step < amplitude * 1.2,
+            "neighbouring wiggle offsets must stay related, got {} px-normalised step",
+            biggest_step
+        );
+        for (a, b) in base.iter().zip(&moved) {
+            assert_eq!(a.falloff, b.falloff, "wiggle must not randomise falloff");
+        }
     }
 
     #[test]

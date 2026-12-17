@@ -1,12 +1,19 @@
 [package]
 name = "slate"
-version = "0.22.0"
+version = "0.1.0"
 edition = "2021"
 description = "Noda - a node-based float compositor in Rust"
 license = "MIT"
 
+[features]
+# Optional read-only Model Context Protocol bridge. Disabled in normal builds.
+mcp = []
+
 [dependencies]
-eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
+# `default-features = false` also drops winit's X11/Wayland backends, which
+# would leave a Linux build unable to open a window. The two features are
+# no-ops on Windows and macOS.
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 egui = "0.29"
 egui_glow = "0.29"
 glow = "0.14"

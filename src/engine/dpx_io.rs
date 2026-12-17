@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use crate::engine::{srgb_to_linear, Image};
+use crate::engine::{srgb_to_linear, AlphaState, Image};
 
 const HEADER_PREFIX: usize = 1024;
 
@@ -359,6 +359,11 @@ pub fn load(
 ) -> Result<Image, String> {
     let frame = decode(path, target)?;
     let mut out = Image::new(frame.width, frame.height);
+    out.alpha_state = if premultiply {
+        AlphaState::Premultiplied
+    } else {
+        AlphaState::Straight
+    };
     let linear = force_linear || frame.linear;
     for (dst, src) in out.px.iter_mut().zip(frame.pixels.into_iter()) {
         let [r, g, b, a] = src;

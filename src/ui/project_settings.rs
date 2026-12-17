@@ -64,7 +64,7 @@ pub fn show(
                             if let Some(p) = rfd::FileDialog::new()
                                 .add_filter(
                                     "Noda project",
-                                    &["noda", "slt", "slate", "shk", "cfp", "json"],
+                                    &["noda"],
                                 )
                                 .set_file_name(suggested_filename(&project.name))
                                 .save_file()

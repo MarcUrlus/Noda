@@ -109,7 +109,7 @@ fn ensure_scan_started() {
     }
     let _ = catalog_state();
     let spawned = std::thread::Builder::new()
-        .name("slate-font-catalog".into())
+        .name("noda-font-catalog".into())
         .spawn(|| {
             let entries = Arc::new(build_catalog());
             {

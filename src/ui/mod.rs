@@ -1,5 +1,6 @@
 pub mod anim;
 pub mod color_lookup;
+pub mod color_picker;
 pub mod graphview;
 pub mod grouping;
 pub mod params;
@@ -7,6 +8,7 @@ pub mod preferences;
 pub mod project_settings;
 pub mod retime;
 pub mod roto;
+pub mod roto_brush;
 pub mod shelf;
 pub mod theme;
 pub mod timeline;
@@ -64,6 +66,8 @@ pub enum Action {
     SwitchInput(NodeId, i32),
     /// Add (+) or remove (-) one 3D Scene Object socket, clamped to 2..16.
     SceneInput(NodeId, i32),
+    /// Add (+) or remove (-) one MultiMerge FG socket, clamped to 1..10.
+    MultiMergeInput(NodeId, i32),
     /// Toggle the selected node's bypass flag (B).
     ToggleBypass(NodeId),
     /// Exchange the Foreground and Background inputs (Shift+X).
@@ -106,7 +110,9 @@ pub enum Action {
     /// Render one frame of a specific FileOut, used by the inspector button so
     /// it can never write a different output node than the one being edited.
     RenderNode(NodeId),
-    RenderRange,
+    /// Render the selected Timeline range. The inspector passes its own
+    /// FileOut so Range cannot silently target a different output node.
+    RenderRange(Option<NodeId>),
     CancelRender,
     CancelTrack,
     /// Undo/redo the last 32 project edits. Selection and playhead changes are
@@ -126,6 +132,8 @@ pub enum Action {
     /// Create one Channels Manager per logical EXR pass of a FileIn clip,
     /// connected to that FileIn and stacked to its right.
     CreateChannelManagers(NodeId),
+    /// Build 1/2, 1/4 and 1/8 proxies for a File In still in the background.
+    BuildFileProxies(NodeId),
     /// Rename a graph node from the double-click title editor.
     RenameNode(NodeId, String),
     /// Store the current static parameter values of one node under a name.

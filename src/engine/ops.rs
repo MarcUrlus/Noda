@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use super::Image;
+use super::{AlphaState, Image};
 use crate::model::param::MaskPoint;
 
 const EPS: f32 = 1e-7;
@@ -316,6 +316,10 @@ pub fn glow(img: &Image, threshold: f32, radius: f32, gain: f32) -> Image {
 /// Merge two premultiplied images. Modes 0-4 are Porter-Duff operators;
 /// 5-17 are separable blend modes using the W3C compositing formula.
 pub fn merge(fg: &Image, bg: &Image, opacity: f32, mode: usize) -> Image {
+    // Porter-Duff and separable blend maths only make sense with associated
+    // alpha. Straight inputs are converted at the boundary, Natron-style.
+    let fg = fg.as_premultiplied();
+    let bg = bg.as_premultiplied();
     let w = bg.w;
     let h = bg.h;
     let mut out = Image::new(w, h);
@@ -486,6 +490,10 @@ fn soft_light(cb: f32, cs: f32) -> f32 {
 }
 
 pub fn mix(a: &Image, b: &Image, t: f32) -> Image {
+    // Mixing stored pixels is only defined when both sides share an alpha
+    // convention. Keep Noda's compositing convention at this boundary.
+    let a = a.as_premultiplied();
+    let b = b.as_premultiplied();
     let mut out = Image::new(a.w, a.h);
     for i in 0..out.px.len() {
         let pa = a.px[i];
@@ -499,6 +507,8 @@ pub fn mix(a: &Image, b: &Image, t: f32) -> Image {
 }
 
 pub fn key_mix(a: &Image, b: &Image, matte: &Image, t: f32) -> Image {
+    let a = a.as_premultiplied();
+    let b = b.as_premultiplied();
     let mut out = Image::new(a.w, a.h);
     for i in 0..out.px.len() {
         let x = (i % a.w) as isize;
@@ -519,6 +529,14 @@ pub fn key_mix(a: &Image, b: &Image, matte: &Image, t: f32) -> Image {
 
 pub fn luma_key(img: &Image, low: f32, high: f32, invert: bool, premult: bool) -> Image {
     let mut out = img.clone();
+    // A keyer defines its own alpha convention: it replaces the alpha with a
+    // matte. Leaving the primary input's state here made an Opaque plate stay
+    // Opaque, so the Viewer and writers ignored the matte entirely.
+    out.alpha_state = if premult {
+        AlphaState::Premultiplied
+    } else {
+        AlphaState::Straight
+    };
     for p in &mut out.px {
         let l = luma(*p);
         let mut a = smoothstep(low.min(high), low.max(high), l);
@@ -539,36 +557,68 @@ pub fn luma_key(img: &Image, low: f32, high: f32, invert: bool, premult: bool) -
     out
 }
 
+/// Chroma key: compare chromaticity (RGB with Rec. 709 luminance removed) so
+/// lighting and neutral colours on the subject are not mistaken for the key.
+/// The result is always premultiplied: the RGB is scaled by the foreground
+/// matte and the matte becomes alpha.
 pub fn chroma_key(img: &Image, key: [f32; 4], tol: f32, soft: f32, spill: f32) -> Image {
-    let mut out = img.clone();
+    // Work from straight colour so Premultiplied, Straight and Opaque inputs
+    // all measure the same RGB values.
+    let src = img.as_straight();
+    let mut out = Image::new(img.w, img.h);
+    out.alpha_state = AlphaState::Premultiplied;
     let k = [key[0], key[1], key[2]];
-    for p in &mut out.px {
-        let a0 = p[3];
-        if a0 <= EPS {
-            continue;
-        }
-        let s = [p[0] / a0, p[1] / a0, p[2] / a0];
-        let d = ((s[0] - k[0]).powi(2) + (s[1] - k[1]).powi(2) + (s[2] - k[2]).powi(2))
-            .sqrt()
-            / 1.732;
-        let a = smoothstep(tol, tol + soft.max(0.001), d);
-        let mut s = s;
-        if spill > 0.0 {
-            let m = s[1] - s[0].max(s[2]);
-            if m > 0.0 {
-                s[1] -= m * spill;
+    let kl = luma([k[0], k[1], k[2], 1.0]);
+    let kc = [k[0] - kl, k[1] - kl, k[2] - kl];
+    // Despill the key's dominant channel: green for a green screen, blue for
+    // a blue screen, etc.
+    let dom = if k[1] >= k[0] && k[1] >= k[2] {
+        1
+    } else if k[2] >= k[0] {
+        2
+    } else {
+        0
+    };
+    let (o1, o2) = match dom {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let soft = soft.max(0.001);
+    let spill = spill.clamp(0.0, 1.0);
+    out.px
+        .par_iter_mut()
+        .zip(src.px.par_iter())
+        .for_each(|(dst, p)| {
+            if p[3] <= EPS {
+                *dst = [0.0, 0.0, 0.0, 0.0];
+                return;
             }
-        }
-        p[0] = s[0] * a;
-        p[1] = s[1] * a;
-        p[2] = s[2] * a;
-        p[3] = a;
-    }
+            let mut s = [p[0], p[1], p[2]];
+            let l = luma([s[0], s[1], s[2], 1.0]);
+            let d = ((s[0] - l - kc[0]).powi(2)
+                + (s[1] - l - kc[1]).powi(2)
+                + (s[2] - l - kc[2]).powi(2))
+            .sqrt();
+            let a = smoothstep(tol, tol + soft, d);
+            if spill > 0.0 {
+                let m = s[dom] - s[o1].max(s[o2]);
+                if m > 0.0 {
+                    s[dom] -= m * spill;
+                }
+            }
+            *dst = [s[0] * a, s[1] * a, s[2] * a, a];
+        });
     out
 }
 
 pub fn diff_key(a: &Image, b: &Image, gain: f32, invert: bool, premult: bool) -> Image {
     let mut out = a.clone();
+    out.alpha_state = if premult {
+        AlphaState::Premultiplied
+    } else {
+        AlphaState::Straight
+    };
     for i in 0..out.px.len() {
         let x = (i % a.w) as isize;
         let y = (i / a.w) as isize;
@@ -713,7 +763,18 @@ pub fn invert(img: &Image, amount: f32) -> Image {
 }
 
 pub fn fade(img: &Image, amount: f32, c: [f32; 4]) -> Image {
-    color_map(img, |p| lerp4([c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]], p, amount))
+    // Natron-style fade-to-colour changes the visible RGB only. The incoming
+    // alpha stays authoritative, including when the fade colour is translucent.
+    let t = amount.clamp(0.0, 1.0);
+    let target = [c[0] * c[3], c[1] * c[3], c[2] * c[3]];
+    color_map(img, |p| {
+        [
+            target[0] + (p[0] - target[0]) * t,
+            target[1] + (p[1] - target[1]) * t,
+            target[2] + (p[2] - target[2]) * t,
+            p[3],
+        ]
+    })
 }
 
 pub fn expand(img: &Image, amount: f32) -> Image {
@@ -1617,29 +1678,11 @@ fn channel_component(p: [f32; 4], channel: usize) -> f32 {
 }
 
 fn straight_image(src: &Image) -> Image {
-    let mut out = src.clone();
-    for p in &mut out.px {
-        if p[3] > EPS {
-            p[0] /= p[3];
-            p[1] /= p[3];
-            p[2] /= p[3];
-        } else {
-            p[0] = 0.0;
-            p[1] = 0.0;
-            p[2] = 0.0;
-        }
-    }
-    out
+    src.as_straight()
 }
 
 fn premul_image(src: &Image) -> Image {
-    let mut out = src.clone();
-    for p in &mut out.px {
-        p[0] *= p[3];
-        p[1] *= p[3];
-        p[2] *= p[3];
-    }
-    out
+    src.as_premultiplied()
 }
 
 /// Cut the image to a rectangle measured as insets from each edge.
@@ -1717,26 +1760,20 @@ pub fn reformat(
     mode: usize,
     target_w: usize,
     target_h: usize,
-    scale_x: f32,
-    scale_y: f32,
     force: bool,
     center: bool,
     black_outside: bool,
 ) -> Image {
     let (mut rw, mut rh) = match mode {
-        2 => (
-            (img.w as f32 * scale_x.abs().max(0.01)).round().max(1.0) as usize,
-            (img.h as f32 * scale_y.abs().max(0.01)).round().max(1.0) as usize,
-        ),
-        3 => {
+        2 => {
             let s = target_w as f32 / img.w.max(1) as f32;
             (target_w, (img.h as f32 * s).round().max(1.0) as usize)
         }
-        4 => {
+        3 => {
             let s = target_h as f32 / img.h.max(1) as f32;
             ((img.w as f32 * s).round().max(1.0) as usize, target_h)
         }
-        5 => {
+        4 => {
             let s = (target_w as f32 / img.w.max(1) as f32)
                 .min(target_h as f32 / img.h.max(1) as f32);
             (
@@ -1744,7 +1781,7 @@ pub fn reformat(
                 (img.h as f32 * s).round().max(1.0) as usize,
             )
         }
-        6 => {
+        5 => {
             let s = (target_w as f32 / img.w.max(1) as f32)
                 .max(target_h as f32 / img.h.max(1) as f32);
             (
@@ -1752,7 +1789,7 @@ pub fn reformat(
                 (img.h as f32 * s).round().max(1.0) as usize,
             )
         }
-        7 => (target_w, target_h),
+        6 => (target_w, target_h),
         _ => (target_w, target_h),
     };
     if rw == img.w && rh == img.h && (mode == 0 || mode == 1) {
@@ -2027,7 +2064,10 @@ pub fn grade(
         for (x, p) in row.iter_mut().enumerate() {
             let src = img.px[y * img.w + x];
             let mut q = src;
-            for c in 0..4 {
+            // Grade is a colour operator: black/white points, lift/gain,
+            // multiply, offset and gamma apply to RGB only. Alpha is carried
+            // through untouched, including through the Mix blend below.
+            for c in 0..3 {
                 q[c] = grade_channel(
                     src[c],
                     black_point[c],
@@ -2041,12 +2081,12 @@ pub fn grade(
                 );
             }
             if clamp_black {
-                for c in 0..4 {
+                for c in 0..3 {
                     q[c] = q[c].max(0.0);
                 }
             }
             if clamp_white {
-                for c in 0..4 {
+                for c in 0..3 {
                     q[c] = q[c].min(1.0);
                 }
             }
@@ -2071,6 +2111,20 @@ pub fn premultiply_by(img: &Image, channel: usize, clamp: bool) -> Image {
     out
 }
 
+/// Premultiply node semantics. `channel == 4` is Natron-style `By = None`:
+/// pixels are untouched, only the carried alpha state changes.
+pub fn premultiply_state(img: &Image, channel: usize, clamp: bool) -> Image {
+    if channel == 4 {
+        let mut out = img.clone();
+        out.alpha_state = AlphaState::Premultiplied;
+        out
+    } else {
+        let mut out = premultiply_by(img, channel, clamp);
+        out.alpha_state = AlphaState::Premultiplied;
+        out
+    }
+}
+
 /// Divide RGB by the selected channel (alpha by default).
 pub fn unpremultiply_by(img: &Image, channel: usize, clamp: bool) -> Image {
     let mut out = img.clone();
@@ -2090,6 +2144,20 @@ pub fn unpremultiply_by(img: &Image, channel: usize, clamp: bool) -> Image {
         }
     }
     out
+}
+
+/// Unpremultiply node semantics. `channel == 4` is Natron-style `By = None`:
+/// pixels are untouched, only the carried alpha state changes.
+pub fn unpremultiply_state(img: &Image, channel: usize, clamp: bool) -> Image {
+    if channel == 4 {
+        let mut out = img.clone();
+        out.alpha_state = AlphaState::Straight;
+        out
+    } else {
+        let mut out = unpremultiply_by(img, channel, clamp);
+        out.alpha_state = AlphaState::Straight;
+        out
+    }
 }
 
 /// Wrap a blurred copy of the background around the foreground's alpha edge.
@@ -2946,21 +3014,21 @@ mod tests {
     }
 
     #[test]
-    fn reformat_honours_box_scale_fit_and_force() {
+    fn reformat_honours_box_width_fit_and_force() {
         let src = Image::filled(4, 2, [1.0, 0.0, 0.0, 1.0]);
 
-        let boxed = reformat(&src, 1, 7, 3, 1.0, 1.0, false, true, true);
+        let boxed = reformat(&src, 1, 7, 3, false, true, true);
         assert_eq!((boxed.w, boxed.h), (7, 3));
 
-        let scaled = reformat(&src, 2, 4, 4, 2.0, 2.0, false, true, true);
-        assert_eq!((scaled.w, scaled.h), (8, 4));
+        let by_width = reformat(&src, 2, 4, 4, false, true, true);
+        assert_eq!((by_width.w, by_width.h), (4, 2));
 
-        let fitted = reformat(&src, 5, 2, 8, 1.0, 1.0, false, true, true);
+        let fitted = reformat(&src, 4, 2, 8, false, true, true);
         assert_eq!((fitted.w, fitted.h), (2, 1));
 
-        let forced = reformat(&src, 2, 6, 4, 1.0, 1.0, true, true, true);
+        let forced = reformat(&src, 2, 6, 4, true, true, true);
         assert_eq!((forced.w, forced.h), (6, 4));
-        assert_eq!(forced.pixel_at(0, 1), [0.0; 4]);
+        assert_eq!(forced.pixel_at(0, 3), [0.0; 4]);
     }
 
     #[test]
@@ -3101,6 +3169,20 @@ mod tests {
 
         let by_red = premultiply_by(&Image::filled(1, 1, [0.2, 0.4, 0.6, 1.0]), 1, false);
         assert!(near(by_red.pixel_at(0, 0), [0.04, 0.08, 0.12, 1.0]));
+    }
+
+    #[test]
+    fn premult_nodes_can_change_state_without_touching_pixels() {
+        let src = Image::filled(1, 1, [0.5, 0.25, 0.0, 0.0])
+            .with_alpha_state(AlphaState::Straight);
+
+        let declared = premultiply_state(&src, 4, false);
+        assert_eq!(declared.alpha_state, AlphaState::Premultiplied);
+        assert_eq!(declared.pixel_at(0, 0), src.pixel_at(0, 0));
+
+        let declared_straight = unpremultiply_state(&declared, 4, false);
+        assert_eq!(declared_straight.alpha_state, AlphaState::Straight);
+        assert_eq!(declared_straight.pixel_at(0, 0), src.pixel_at(0, 0));
     }
 
     #[test]
@@ -3295,5 +3377,54 @@ mod tests {
         }
         assert!(glyph_pixels > 0, "channel names must paint visible glyphs");
         assert!(differing > 0, "named badges must differ from numbered badges");
+    }
+
+    #[test]
+    fn chroma_key_keeps_neutral_and_dark_subject_while_removing_screen() {
+        // Values sampled from Comps/ChromaKey.noda: green screen, white shirt,
+        // shadowed skin and a neutral grey patch.
+        let mut src = Image::new(4, 1).with_alpha_state(AlphaState::Opaque);
+        src.px[0] = [0.11, 0.37, 0.04, 1.0];
+        src.px[1] = [0.51, 0.38, 0.30, 1.0];
+        src.px[2] = [0.09, 0.07, 0.03, 1.0];
+        src.px[3] = [0.20, 0.20, 0.20, 1.0];
+
+        let out = chroma_key(&src, [0.05, 0.45, 0.05, 1.0], 0.25, 0.15, 0.5);
+        assert_eq!(out.alpha_state, AlphaState::Premultiplied);
+        assert!(
+            out.pixel_at(0, 0)[3] < 0.05,
+            "green screen must key out: {:?}",
+            out.pixel_at(0, 0)
+        );
+        for x in 1..4 {
+            assert!(
+                out.pixel_at(x, 0)[3] > 0.9,
+                "subject pixel {x} must stay opaque: {:?}",
+                out.pixel_at(x, 0)
+            );
+        }
+        let shirt = out.pixel_at(1, 0);
+        assert!(
+            (shirt[0] - 0.51).abs() < 0.02,
+            "shirt colour must be premultiplied by its matte: {:?}",
+            shirt
+        );
+    }
+
+    #[test]
+    fn keyers_declare_their_output_alpha_state() {
+        let opaque = Image::filled(1, 1, [0.1, 0.8, 0.1, 1.0])
+            .with_alpha_state(AlphaState::Opaque);
+
+        let luma = luma_key(&opaque, 0.0, 0.5, false, true);
+        assert_eq!(luma.alpha_state, AlphaState::Premultiplied);
+        let luma_straight = luma_key(&opaque, 0.0, 0.5, false, false);
+        assert_eq!(luma_straight.alpha_state, AlphaState::Straight);
+
+        let diff = diff_key(&opaque, &opaque, 4.0, false, true);
+        assert_eq!(diff.alpha_state, AlphaState::Premultiplied);
+
+        let chroma = chroma_key(&opaque, [0.05, 0.45, 0.05, 1.0], 0.25, 0.15, 0.5);
+        assert_eq!(chroma.alpha_state, AlphaState::Premultiplied);
     }
 }

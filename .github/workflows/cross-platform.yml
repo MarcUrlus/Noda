@@ -1,0 +1,178 @@
+name: Cross-platform builds (Linux + macOS)
+
+# Manual dispatch or version tags only. This keeps the 10x macOS minute
+# multiplier of private repositories under control: run it by hand while
+# iterating, and let `v*` tags produce both macOS architectures.
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Run the Rust test suite on each runner"
+        type: boolean
+        default: true
+      macos_arm64:
+        description: "Build macOS Apple Silicon (macos-15)"
+        type: boolean
+        default: true
+      macos_intel:
+        description: "Build macOS Intel (macos-15-intel, 10x minutes on private repos)"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: cross-platform-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3.12-dev pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
+            ffmpeg
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x86_64
+
+      - name: Build release binary
+        env:
+          PYO3_PYTHON: /usr/bin/python3.12
+        run: cargo build --release --locked --bin noda
+
+      - name: Run test suite
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        env:
+          PYO3_PYTHON: /usr/bin/python3.12
+        run: cargo test --release --locked --lib --bins --tests
+
+      - name: Self-test
+        run: ./target/release/noda --selftest
+
+      - name: Package portable tarball
+        run: |
+          label="ci-${GITHUB_RUN_NUMBER}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then label=""; fi
+          python3 scripts/package_unix.py --platform linux \
+            --binary target/release/noda \
+            --label "$label"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noda-linux-x86_64
+          path: dist/Noda-Portable-*.tar.gz
+          if-no-files-found: error
+
+  macos-arm64:
+    name: macOS Apple Silicon
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.macos_arm64 }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-arm64
+
+      - name: Build release binary
+        env:
+          PYO3_PYTHON: python3
+        run: cargo build --release --locked --bin noda
+
+      - name: Run test suite
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        env:
+          PYO3_PYTHON: python3
+        run: cargo test --release --locked --lib --bins --tests
+
+      - name: Self-test
+        run: ./target/release/noda --selftest
+
+      - name: Package portable app bundle
+        run: |
+          label="ci-${GITHUB_RUN_NUMBER}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then label=""; fi
+          python3 scripts/package_unix.py --platform macos \
+            --binary target/release/noda \
+            --label "$label" \
+            --adhoc-sign
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noda-macos-arm64
+          path: dist/Noda-Portable-*-macos-arm64.zip
+          if-no-files-found: error
+
+  macos-intel:
+    name: macOS Intel
+    if: ${{ github.event_name == 'push' || inputs.macos_intel }}
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-x86_64
+
+      - name: Build release binary
+        env:
+          PYO3_PYTHON: python3
+        run: cargo build --release --locked --bin noda
+
+      - name: Run test suite
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
+        env:
+          PYO3_PYTHON: python3
+        run: cargo test --release --locked --lib --bins --tests
+
+      - name: Self-test
+        run: ./target/release/noda --selftest
+
+      - name: Package portable app bundle
+        run: |
+          label="ci-${GITHUB_RUN_NUMBER}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then label=""; fi
+          python3 scripts/package_unix.py --platform macos \
+            --binary target/release/noda \
+            --label "$label" \
+            --adhoc-sign
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noda-macos-x86_64
+          path: dist/Noda-Portable-*-macos-x86_64.zip
+          if-no-files-found: error

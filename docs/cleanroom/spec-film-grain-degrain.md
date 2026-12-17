@@ -69,7 +69,7 @@ pub grain_tone_response: f32,
 
 The default is `0.35`. Unknown or non-finite values clamp to `[0, 1]`.
 
-Existing grain keys keep their names so existing `.noda` and `.slt` projects
+Existing grain keys keep their names so existing `.noda` projects
 load unchanged. Their user-visible labels and meanings are refined as follows:
 
 | Key | Type | Default | Range | New label | Group |

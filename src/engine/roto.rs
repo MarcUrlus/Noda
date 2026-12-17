@@ -31,6 +31,12 @@ pub const LIFETIME_OPTIONS: &[&str] = &[
     "Custom",
 ];
 pub const OUTPUT_COMPONENTS_OPTIONS: &[&str] = &["Alpha", "RGBA"];
+/// Output format modes. `Project` preserves the historical behaviour and is
+/// the default for old comps; `Input` follows the connected Source resolution.
+pub const OUTPUT_FORMAT_OPTIONS: &[&str] = &["Project", "Input", "Custom"];
+pub const OUTPUT_FORMAT_PROJECT: usize = 0;
+pub const OUTPUT_FORMAT_INPUT: usize = 1;
+pub const OUTPUT_FORMAT_CUSTOM: usize = 2;
 /// Item families kept in the shared item table. Existing shape items store 0;
 /// paint items store one of the `ITEM_*` brush values below.
 pub const ITEM_SHAPE: usize = 0;
@@ -101,7 +107,7 @@ pub struct RotoShapeData {
     pub used: bool,
     pub lifetime: usize,
     pub lifetime_frame: i32,
-    /// Normalised image-space transform, matching the rest of Slate's Vec2 knobs.
+    /// Normalised image-space transform, matching the rest of Noda's Vec2 knobs.
     pub translate: [f32; 2],
     pub rotate: f32,
     pub scale: [f32; 2],
@@ -1032,6 +1038,9 @@ pub fn is_managed_param(key: &str) -> bool {
             | "invert"
             | "points"
             | "output_components"
+            | "output_format"
+            | "output_width"
+            | "output_height"
             | "mix"
             | "motion_blur_samples"
             | "motion_blur_shutter"
@@ -1042,6 +1051,7 @@ pub fn is_managed_param(key: &str) -> bool {
             | "brush_hardness"
             | "brush_spacing"
             | "brush_opacity"
+            | "edge_snap"
             | "build_up"
             | "pressure_opacity"
             | "pressure_size"
@@ -1054,12 +1064,59 @@ pub fn is_managed_param(key: &str) -> bool {
             | "clone_filter"
             | "black_outside"
             | "track_enable"
+            | "track_auto"
             | "track_node"
     )
 }
 
 fn param_f(node: &Node, key: &str, default: f32) -> f32 {
     node.param(key).map(|p| p.value.as_f32()).unwrap_or(default)
+}
+
+fn paint_luma(img: &Image, x: usize, y: usize) -> f32 {
+    let p = img.pixel_at(x, y);
+    p[0] * 0.2126 + p[1] * 0.7152 + p[2] * 0.0722
+}
+
+/// Move a normalised paint position onto the strongest luminance edge in a
+/// small pixel neighbourhood. `pos` is expressed in the image's own normalised
+/// space, so it works unchanged with proxy previews. Returns `None` on a flat
+/// plate, where there is no edge to snap to.
+pub fn snap_paint_position(img: &Image, pos: [f32; 2], radius: usize) -> Option<[f32; 2]> {
+    if img.w < 3 || img.h < 3 || radius == 0 {
+        return None;
+    }
+    let cx = (pos[0] * img.w as f32).round() as i32;
+    let cy = (pos[1] * img.h as f32).round() as i32;
+    let r = radius as i32;
+    let (mut best, mut best_dist, mut bx, mut by) = (-1.0f32, f32::INFINITY, cx, cy);
+    for y in (cy - r).max(1)..=(cy + r).min(img.h as i32 - 2) {
+        for x in (cx - r).max(1)..=(cx + r).min(img.w as i32 - 2) {
+            let gx = paint_luma(img, x as usize + 1, y as usize)
+                - paint_luma(img, x as usize - 1, y as usize);
+            let gy = paint_luma(img, x as usize, y as usize + 1)
+                - paint_luma(img, x as usize, y as usize - 1);
+            let magnitude = gx * gx + gy * gy;
+            let distance = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32;
+            // Ties are common on a straight edge: pick the candidate closest
+            // to the pointer so a vertical edge does not drag the stamp up.
+            if magnitude > best + 1.0e-6 || (magnitude >= best - 1.0e-6 && distance < best_dist) {
+                best = magnitude;
+                best_dist = distance;
+                bx = x;
+                by = y;
+            }
+        }
+    }
+    // A perfectly flat neighbourhood has no meaningful edge. The threshold is
+    // tiny because Noda images are linear float and gradients can be subtle.
+    if best <= 1e-6 {
+        return None;
+    }
+    Some([
+        (bx as f32 + 0.5) / img.w as f32,
+        (by as f32 + 0.5) / img.h as f32,
+    ])
 }
 
 /// Images and tracking data needed by the paint renderers. Source frames are
@@ -1735,7 +1792,10 @@ fn render_single(node: &Node, frame: f32, fmt: &Format, ctx: &RotoRenderContext<
             );
             let bounds = raster.bounds;
             let opacity = item.opacity.clamp(0.0, 1.0);
-            let color_a = if rgba { item.color[3].clamp(0.0, 1.0) } else { 1.0 };
+            // A shape's colour swatch is an RGB tint. The matte stays
+            // authoritative: the stored colour alpha is legacy data and must
+            // never scale the shape's coverage.
+            let color_a = 1.0;
             let rgb = if rgba {
                 [item.color[0], item.color[1], item.color[2]]
             } else {
@@ -2657,6 +2717,28 @@ mod tests {
     }
 
     #[test]
+    fn shape_colour_tints_rgb_without_scaling_the_matte() {
+        let mut node = empty_roto_node();
+        node.param_mut("output_components").unwrap().value = Value::Enum(1);
+        let points = default_points(1);
+        node.set_points("points", points.clone());
+        let mut item = RotoShapeData {
+            kind: 1,
+            color: [1.0, 0.0, 0.0, 0.1],
+            points,
+            ..RotoShapeData::default()
+        };
+        item.closed = true;
+        encode(&mut node, &[item]);
+
+        let img = render_node(&node, 1, &fmt());
+        let centre = img.pixel_at(32, 32);
+        assert!(centre[3] > 0.9, "stored colour alpha must not scale coverage: {centre:?}");
+        assert!(centre[0] > 0.8, "shape tint should reach RGB: {centre:?}");
+        assert!(centre[1] < 0.2 && centre[2] < 0.2, "tint should stay red: {centre:?}");
+    }
+
+    #[test]
     fn layer_hierarchy_rejects_cycles_and_renames_parents() {
         let mut layers = vec![
             RotoLayerData { name: "A".into(), ..RotoLayerData::default() },
@@ -2827,5 +2909,36 @@ mod tests {
         assert!(shapes[0].stroke.is_empty());
         assert_eq!(shapes[0].clone_scale, [1.0, 1.0]);
         assert_eq!(shapes[0].time_offset, 0);
+    }
+
+    #[test]
+    fn edge_snap_moves_a_stamp_onto_a_nearby_luminance_edge() {
+        let mut img = Image::new(64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if x >= 32 { 1.0 } else { 0.0 };
+                img.px[y * 64 + x] = [v, v, v, 1.0];
+            }
+        }
+        let snapped = snap_paint_position(&img, [0.42, 0.5], 8).expect("edge in range");
+        assert!(
+            (snapped[0] - 0.5).abs() <= 2.0 / 64.0,
+            "snapped to {:?}",
+            snapped
+        );
+        assert!((snapped[1] - 0.5).abs() <= 2.0 / 64.0);
+        assert!(
+            snap_paint_position(&img, [0.1, 0.5], 2).is_none(),
+            "an edge outside the search radius must not pull the stamp"
+        );
+    }
+
+    #[test]
+    fn edge_snap_ignores_a_flat_plate() {
+        let mut img = Image::new(32, 32);
+        for px in img.px.iter_mut() {
+            *px = [0.5, 0.5, 0.5, 1.0];
+        }
+        assert_eq!(snap_paint_position(&img, [0.5, 0.5], 8), None);
     }
 }

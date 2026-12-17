@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -153,6 +153,18 @@ struct SequencePrompt {
     sequence: Sequence,
 }
 
+/// Plain `V` immediately wires the selection to Viewer 1 so the key still feels
+/// instant. The selection and Viewer 1's prior wiring are remembered briefly:
+/// a following `2`–`9` retracts the Viewer 1 link and targets that slot
+/// instead, so `V2` leaves the node feeding only Viewer 2.
+struct ViewerChordPending {
+    selection: NodeId,
+    at: Instant,
+    viewer1: Option<NodeId>,
+    viewer1_created: bool,
+    viewer1_previous_input: Option<NodeId>,
+}
+
 /// Newly imported media always starts at frame 0. The inclusive end is the
 /// detected sequence's timeline span, so 609 files at step 1 occupy 0–608.
 fn sequence_timeline_range(sequence: &Sequence) -> (i32, i32) {
@@ -188,9 +200,6 @@ enum RenderEvent {
         done: usize,
         total: usize,
         path: String,
-        /// True when the rendered frame was larger or smaller than the project
-        /// format and had to be fitted before writing.
-        scaled: bool,
     },
     Error {
         frame: i32,
@@ -200,6 +209,9 @@ enum RenderEvent {
         written: usize,
         failed: usize,
         cancelled: bool,
+        /// Single-frame Render builds its own final status message; range
+        /// renders let `poll_range()` report the sequence summary.
+        status: Option<String>,
     },
 }
 
@@ -209,6 +221,20 @@ struct RangeRender {
     cancel: Arc<AtomicBool>,
     done: usize,
     total: usize,
+    /// Shown on the viewer while the job is running.
+    title: String,
+}
+
+/// Frames written by a range render come from the Timeline's green in point
+/// and red out point. With no markers the selection is the project range.
+fn render_frames_for_selection(fmt: &Format, selection: (i32, i32)) -> Vec<i32> {
+    let start = selection.0.clamp(fmt.start, fmt.end);
+    let end = selection.1.clamp(fmt.start, fmt.end);
+    if start > end {
+        Vec::new()
+    } else {
+        (start..=end).collect()
+    }
 }
 
 /// One ContactSheet build in progress for the active viewer. Tiles are
@@ -265,6 +291,15 @@ struct TrackJob {
     id: NodeId,
     done: usize,
     total: usize,
+}
+
+/// One File In proxy build. The worker only reads and writes image files;
+/// parameter edits stay on the UI thread.
+struct ProxyJob {
+    _join: JoinHandle<()>,
+    rx: Receiver<Result<Vec<engine::file_proxy::GeneratedProxy>, String>>,
+    node: NodeId,
+    source: PathBuf,
 }
 
 /// A camera solve is cheaper than image tracking but can still take long
@@ -379,7 +414,10 @@ fn viewer_name_for_slot(graph: &Graph, id: NodeId, slot: usize) -> String {
 /// viewing a tracker really means viewing the footage it analyses.
 fn viewer_target(graph: &Graph, id: NodeId) -> NodeId {
     if let Some(node) = graph.node(id) {
-        if matches!(node.kind, NodeKind::Tracking2D | NodeKind::PlanarTracker) {
+        if matches!(
+            node.kind,
+            NodeKind::Tracking2D | NodeKind::PlanarTracker | NodeKind::RotoBrush
+        ) {
             if let Some(input) = node.inputs.first().copied().flatten() {
                 return input;
             }
@@ -400,7 +438,7 @@ fn upstream_draw_mask(graph: &Graph, id: Option<NodeId>) -> Option<NodeId> {
     }
     let source = node.inputs[slot]?;
     let source_node = graph.node(source)?;
-    (source_node.kind == NodeKind::Roto).then_some(source)
+    matches!(source_node.kind, NodeKind::Roto | NodeKind::RotoBrush).then_some(source)
 }
 
 /// Which viewer overlay belongs to the current selection. Transform is a
@@ -419,6 +457,7 @@ fn viewer_edit_role(graph: &Graph, selected: Option<NodeId>) -> Option<(NodeId, 
             Some((id, "mask"))
         }
         NodeKind::Roto => None,
+        NodeKind::RotoBrush => Some((id, "mask")),
         NodeKind::GridWarp => Some((id, "grid")),
         NodeKind::Ramp => Some((id, "ramp")),
         NodeKind::Tracking2D | NodeKind::PlanarTracker | NodeKind::CameraTracker3D => {
@@ -426,6 +465,8 @@ fn viewer_edit_role(graph: &Graph, selected: Option<NodeId>) -> Option<(NodeId, 
         }
         NodeKind::Transform => Some((id, "transform")),
         NodeKind::Relight2D => Some((id, "relight")),
+        NodeKind::CornerPin => Some((id, "corner_pin")),
+        NodeKind::Crop => Some((id, "crop")),
         _ => upstream_draw_mask(graph, Some(id)).map(|mask| (mask, "mask")),
     }
 }
@@ -453,6 +494,34 @@ fn tracker_view_for(
 }
 
 impl SlateApp {
+    /// Pixel size of the image an editable node authors its coordinates in.
+    /// Roto can render at Custom dimensions independent of the project format;
+    /// starting the edit map at the project size would scale the shape overlay
+    /// against its own matte whenever the Viewer shows a plate of another size.
+    fn edit_space_source_size(project: &Project, id: NodeId) -> [f32; 2] {
+        let fallback = [
+            project.format.width.max(1) as f32,
+            project.format.height.max(1) as f32,
+        ];
+        let Some(node) = project.graph.node(id) else {
+            return fallback;
+        };
+        if node.kind == NodeKind::Roto
+            && node.e("output_format") == engine::roto::OUTPUT_FORMAT_CUSTOM
+        {
+            let w = node
+                .param("output_width")
+                .map(|p| p.value.as_f32())
+                .unwrap_or(fallback[0]);
+            let h = node
+                .param("output_height")
+                .map(|p| p.value.as_f32())
+                .unwrap_or(fallback[1]);
+            return [w.max(1.0), h.max(1.0)];
+        }
+        fallback
+    }
+
     /// Affine map from an editable node's normalized image space to the image
     /// currently shown in the viewer.
     ///
@@ -510,10 +579,30 @@ impl SlateApp {
         path.reverse();
 
         let mut map = viewer::EditSpaceMap::identity();
-        let mut size = [
-            project.format.width.max(1) as f32,
-            project.format.height.max(1) as f32,
-        ];
+        let mut size = Self::edit_space_source_size(project, from);
+        // A Roto wired into a Mask socket is rendered by `apply_mask` with the
+        // masked node's output format, not with the project format. In that
+        // case `output_format = Project` describes where the Roto would draw
+        // on its own, but the matte actually lives in the plate's pixel space.
+        // ProbRoto2.noda hits this: FHD project, UHD plate, Project Roto, and
+        // the overlay was squeezed into the top-left quarter of the plate.
+        let roto_uses_project_format = graph
+            .node(from)
+            .is_some_and(|node| {
+                node.kind == NodeKind::Roto
+                    && node.e("output_format") == engine::roto::OUTPUT_FORMAT_PROJECT
+            });
+        let used_as_mask = path.iter().skip(1).any(|&id| {
+            graph.node(id).is_some_and(|node| {
+                node.inputs
+                    .get(node.kind.mask_slot())
+                    .and_then(|slot| *slot)
+                    == Some(from)
+            })
+        });
+        if roto_uses_project_format && used_as_mask {
+            size = [viewer_size[0].max(1) as f32, viewer_size[1].max(1) as f32];
+        }
         for &id in path.iter().skip(1) {
             let Some(node) = graph.node(id) else { continue };
             match node.kind {
@@ -923,7 +1012,7 @@ fn connect_created_node(graph: &mut Graph, upstream: Option<NodeId>, to: NodeId)
 /// The node stays on the canvas with all of its inputs cleared. The link on
 /// its default pass-through input is spliced into every downstream input that
 /// used to receive the shaken node. That is the Background socket on Merge,
-/// Under, ZCompose and Lightwrap, and the first image input elsewhere; other
+/// ZCompose and Lightwrap, and the first image input elsewhere; other
 /// links, including Foreground and Mask, are simply removed. Dangling nodes
 /// and invalid reconnections leave the graph untouched.
 fn disconnect_shaken_node(graph: &mut Graph, id: NodeId) -> Option<String> {
@@ -1013,7 +1102,7 @@ fn toggle_bypass(node: &mut Node) -> bool {
 }
 
 /// `Shift+X` swaps the first two inputs of nodes with Foreground/Background
-/// sockets (Merge, Under, ZCompose and Lightwrap).
+/// sockets (Merge, ZCompose and Lightwrap).
 fn swap_fg_bg_inputs(node: &mut Node) -> bool {
     let can_swap = {
         let labels = node.kind.inputs();
@@ -1034,7 +1123,6 @@ fn plain_create_node_kind(i: &egui::InputState) -> Option<NodeKind> {
     }
     [
         (egui::Key::M, NodeKind::Merge),
-        (egui::Key::V, NodeKind::Viewer),
         (egui::Key::O, NodeKind::Roto),
         (egui::Key::G, NodeKind::Grade),
         (egui::Key::T, NodeKind::Transform),
@@ -1063,6 +1151,37 @@ fn instance_shortcut(i: &egui::InputState) -> bool {
         && !i.modifiers.command
         && !i.modifiers.ctrl
         && !i.modifiers.shift
+}
+
+/// Ctrl/Cmd+C copies the selected graph nodes. Shift and Alt belong to other
+/// commands and must not be swallowed by the graph clipboard.
+///
+/// egui-winit rewrites Ctrl+C into `Event::Copy` and never emits the `Key::C`
+/// press, so the clipboard command event is the real path. The key check stays
+/// for hosts and tests that deliver raw key events.
+fn copy_nodes_shortcut(i: &egui::InputState) -> bool {
+    (i.modifiers.ctrl || i.modifiers.command)
+        && !i.modifiers.shift
+        && !i.modifiers.alt
+        && (i
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Copy))
+            || i.key_pressed(egui::Key::C))
+}
+
+/// Ctrl/Cmd+V pastes the node clipboard. A plain V remains the viewer chord,
+/// so the modifier is mandatory here. Like copy, egui-winit turns Ctrl+V into
+/// `Event::Paste` instead of a key press.
+fn paste_nodes_shortcut(i: &egui::InputState) -> bool {
+    (i.modifiers.ctrl || i.modifiers.command)
+        && !i.modifiers.shift
+        && !i.modifiers.alt
+        && (i
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Paste(_)))
+            || i.key_pressed(egui::Key::V))
 }
 
 /// B replaces P as the plain bypass toggle. Modified B belongs to text entry
@@ -1106,7 +1225,10 @@ fn apply_picked_color(
 
 /// Everything that changes how the viewer encodes linear pixels into the
 /// texture: the comp's colour management plus the viewer's exposure/gamma/channel.
-type DisplayKey = (engine::ocio::ColourSettings, (f32, f32, usize));
+type DisplayKey = (
+    engine::ocio::ColourSettings,
+    (f32, f32, usize, engine::AlphaState),
+);
 
 /// Ensure the graph has a 3D Scene hub with a 3D Camera in its CAM socket.
 /// `created` reports whether anything was added, so the UI can explain what
@@ -1246,6 +1368,17 @@ fn build_solve_validation_scene_edit(
     Ok((scene, camera_id, cube, render, data.points.len()))
 }
 
+/// Read-only state of one extra Viewer pane. Pane 0 stays the editing Viewer;
+/// panes 1-3 can watch any graph node without changing what the main Viewer
+/// renders or how it is framed.
+#[derive(Default)]
+struct PaneView {
+    source: Option<NodeId>,
+    image: Option<Arc<Image>>,
+    texture: Option<egui::TextureHandle>,
+    viewer: viewer::ViewerState,
+}
+
 pub struct SlateApp {
     project: Project,
     renderer: Renderer,
@@ -1259,6 +1392,10 @@ pub struct SlateApp {
     /// Each of the possible 1/2/4 panes chooses its own content. The pane
     /// count lives in `viewport3d.layout`, which the right-click menu sets.
     pane_modes: [ViewMode; 4],
+    /// Per-pane source and framing for the 1/2/4 Viewer layout. Entries are
+    /// kept when the layout returns to one pane, so splitting again restores
+    /// the previous choices.
+    pane_views: [PaneView; 4],
     /// Scene hub pinned when the artist selected it, so clicking an object in
     /// the 3D view does not silently switch the viewport to another scene.
     pinned_scene: Option<NodeId>,
@@ -1351,13 +1488,17 @@ pub struct SlateApp {
     last_render_ms: f32,
     /// Per-stage timings for the last rebuild, also written to the session log.
     last_rebuild_stages: RebuildStages,
-    last_view: (f32, f32, usize),
+    last_view: (f32, f32, usize, engine::AlphaState),
     /// Colour settings the current texture was encoded with. A change here is a
     /// display-only change, exactly like exposure or gamma.
     last_colour: Option<engine::ocio::ColourSettings>,
     play_accum: f32,
+    /// First key of a `V`/`V2` viewer-routing chord, with the time it was
+    /// pressed and enough state to undo the Viewer 1 link when a digit retargets it.
+    viewer_key_pending: Option<ViewerChordPending>,
     range: Option<RangeRender>,
     tracking: Option<TrackJob>,
+    proxy_jobs: Vec<ProxyJob>,
     camera_solve: Option<CameraSolveJob>,
     /// Latest stage reported by a running camera solve, shown in the viewer
     /// and the Solve tab so a long computation never looks like a freeze.
@@ -1371,7 +1512,7 @@ pub struct SlateApp {
     color_picker: Option<ColorPickerTarget>,
     /// Cryptomatte node waiting for a viewer click to pick an object.
     crypto_picker: Option<NodeId>,
-    /// Interaction preview scale: 1.0, 0.5 or 0.25.
+    /// Interaction preview scale: 1.0, 1/2, 1/4 or 1/8.
     proxy: f32,
     preview_active: bool,
     full_pending: bool,
@@ -1715,6 +1856,7 @@ impl SlateApp {
             },
             viewport3ds: std::array::from_fn(|_| viewport3d::Viewport3D::default()),
             pane_modes: [ViewMode::Image; 4],
+            pane_views: std::array::from_fn(|_| PaneView::default()),
             pinned_scene: None,
             frame_pending: false,
             viewer: viewer::ViewerState::default(),
@@ -1768,11 +1910,13 @@ impl SlateApp {
             path: None,
             last_render_ms: 0.0,
             last_rebuild_stages: RebuildStages::default(),
-            last_view: (0.0, 1.0, 0),
+            last_view: (0.0, 1.0, 0, engine::AlphaState::Premultiplied),
             last_colour: None,
             play_accum: 0.0,
+            viewer_key_pending: None,
             range: None,
             tracking: None,
+            proxy_jobs: Vec::new(),
             camera_solve: None,
             camera_solve_progress: None,
             contact_sheet_build: None,
@@ -1979,8 +2123,7 @@ impl SlateApp {
     }
 
     /// Explicitly send a node's output to the Viewer node on screen.
-    fn send_node_to_viewer(&mut self, id: NodeId) {
-        let Some(node) = self.project.graph.node(id) else {
+    fn send_node_to_viewer(&mut self, id: NodeId) {        let Some(node) = self.project.graph.node(id) else {
             return;
         };
         if !node.kind.can_send_to_viewer() {
@@ -2012,6 +2155,99 @@ impl SlateApp {
             }
             Err(e) => self.status = e,
         }
+    }
+
+    /// Wire one node to a numbered Viewer slot, creating that Viewer if it does
+    /// not exist yet. This is the action behind `V` (slot 1) and `V2`…`V9`.
+    fn connect_node_to_viewer_slot(&mut self, id: NodeId, slot: usize) -> bool {
+        let Some(node) = self.project.graph.node(id) else {
+            return false;
+        };
+        if node.kind == NodeKind::Viewer {
+            self.project.viewer = Some(id);
+            self.status = format!("viewer -> {}", self.project.node_name(Some(id)));
+            self.dirty = true;
+            return true;
+        }
+        if !node.kind.can_send_to_viewer() {
+            self.status = "File Out cannot be sent to the viewer".into();
+            return false;
+        }
+        // Trackers expose their input's coordinates, so their viewer content
+        // is the footage they analyse rather than the key spline.
+        let source = viewer_target(&self.project.graph, id);
+        if let Some(viewer) = find_viewer_for_slot(&self.project.graph, slot, None) {
+            return match self.project.graph.connect(source, viewer, 0) {
+                Ok(_) => {
+                    self.project.viewer = Some(viewer);
+                    self.status = format!(
+                        "{} -> {}",
+                        self.project.node_name(Some(source)),
+                        self.project.node_name(Some(viewer))
+                    );
+                    self.dirty = true;
+                    true
+                }
+                Err(e) => {
+                    self.status = e;
+                    false
+                }
+            };
+        }
+        let pos = self
+            .project
+            .graph
+            .node(source)
+            .map(|n| [n.pos[0], n.pos[1] + 140.0])
+            .unwrap_or([0.0, 0.0]);
+        let viewer = self.project.graph.add_node(NodeKind::Viewer, pos);
+        self.configure_viewer_node(viewer, slot, Some(source));
+        self.status = format!(
+            "viewer {} -> {} from {}",
+            slot,
+            self.project.node_name(Some(viewer)),
+            self.project.node_name(Some(source))
+        );
+        self.dirty = true;
+        true
+    }
+
+    /// Undo the immediate Viewer 1 link made by plain `V` when a following
+    /// digit retargets the chord. A Viewer 1 created only for that keypress is
+    /// removed; an existing one gets its previous A input back.
+    fn retract_viewer_chord(&mut self, pending: &ViewerChordPending) {
+        let Some(viewer) = pending.viewer1 else {
+            return;
+        };
+        if self.project.graph.node(viewer).is_none() {
+            return;
+        }
+        if pending.viewer1_created {
+            self.project.graph.remove_node(viewer);
+            if self.project.viewer == Some(viewer) {
+                self.project.viewer = self
+                    .project
+                    .graph
+                    .nodes
+                    .iter()
+                    .find(|n| n.kind == NodeKind::Viewer)
+                    .map(|n| n.id);
+            }
+        } else if let Some(node) = self.project.graph.node_mut(viewer) {
+            if let Some(slot) = node.inputs.first_mut() {
+                *slot = pending.viewer1_previous_input;
+            }
+        }
+    }
+
+    /// `V` connects the selected node to Viewer 1; `V2`…`V9` connect it to the
+    /// Viewer with that number, creating the slot when it is still empty.
+    fn send_selected_to_viewer_slot(&mut self, slot: usize) -> Option<NodeId> {
+        let Some(id) = self.project.selected else {
+            self.status = format!("select a node to send to viewer {}", slot);
+            return None;
+        };
+        self.connect_node_to_viewer_slot(id, slot).then_some(id)
     }
 
     fn new_project(&mut self) {
@@ -2063,6 +2299,62 @@ impl SlateApp {
         fmt
     }
 
+    /// Logical size of one extra pane, derived from its own render so a node
+    /// with a different format is not stretched to the main Viewer's aspect.
+    fn pane_full_size(&self, pane: usize) -> [usize; 2] {
+        if let Some(img) = self.pane_views[pane].image.as_ref() {
+            let s = if self.preview_active { self.proxy } else { 1.0 };
+            return [
+                ((img.w as f32 / s).round() as usize).max(1),
+                ((img.h as f32 / s).round() as usize).max(1),
+            ];
+        }
+        self.viewer_full_size()
+    }
+
+    /// Node ids whose upstream chains must be signed for the current pane
+    /// layout. Pane 0 is the editing Viewer and is already covered by `view`;
+    /// only independently sourced panes need adding here.
+    fn pane_source_ids(&self) -> Vec<NodeId> {
+        let active = self.active_viewer();
+        let count = self.viewport3ds[0].layout.count();
+        (1..count)
+            .filter_map(|pane| self.pane_views[pane].source)
+            .filter(|id| self.project.graph.node(*id).is_some())
+            .filter(|id| Some(*id) != active)
+            .collect()
+    }
+
+    /// Point one extra pane at a graph node. `None` follows the main Viewer.
+    /// Framing resets on a source change so the new picture starts fitted.
+    fn set_pane_source(&mut self, pane: usize, source: Option<NodeId>) {
+        if pane == 0 || pane >= self.pane_views.len() {
+            return;
+        }
+        if self.pane_views[pane].source == source {
+            return;
+        }
+        self.pane_views[pane].source = source;
+        self.pane_views[pane].viewer = viewer::ViewerState::default();
+        self.dirty = true;
+    }
+
+    /// Display-encode one extra pane's render into its own GPU texture.
+    fn encode_pane_texture(&mut self, ctx: &egui::Context, pane: usize, img: &Image) {
+        let (e, _, c, _) = self.viewer.display_params();
+        let encode = self.display_encode();
+        let data = img.to_rgba8_display(e, c, &encode);
+        let ci = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &data);
+        match &mut self.pane_views[pane].texture {
+            Some(t) => t.set(ci, egui::TextureOptions::LINEAR),
+            None => {
+                self.pane_views[pane].texture = Some(
+                    ctx.load_texture(format!("viewer-pane-{pane}"), ci, egui::TextureOptions::LINEAR),
+                );
+            }
+        }
+    }
+
     /// IDs targeted by selection-based commands: marquee selection first,
     /// falling back to the single inspector selection.
     fn selected_ids(&self) -> Vec<NodeId> {
@@ -2079,7 +2371,7 @@ impl SlateApp {
     fn refresh_texture(&mut self, ctx: &egui::Context) {
         let image = self.image.clone();
         if let Some(img) = image {
-            let (e, _, c) = self.viewer.display_params();
+            let (e, _, c, _) = self.viewer.display_params();
             let encode = self.display_encode();
             let data = img.to_rgba8_display(e, c, &encode);
             let ci = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &data);
@@ -2232,7 +2524,8 @@ impl SlateApp {
         // signed: a 3D Card translation on a disconnected 3D branch must not
         // serialise the Roto shape table or invalidate the 2D image.
         let sig_t = Instant::now();
-        let (global_sig, node_sigs) = render_signatures(&self.project, view);
+        let pane_sources = self.pane_source_ids();
+        let (global_sig, node_sigs) = render_signatures(&self.project, view, &pane_sources);
         stages.signatures = sig_t.elapsed().as_secs_f32() * 1000.0;
         let invalidation_t = Instant::now();
         if self.render_global_sig.as_deref() != Some(global_sig.as_str()) {
@@ -2321,6 +2614,10 @@ impl SlateApp {
                 None => None,
             }
         };
+        self.viewer.alpha_state = self
+            .image
+            .as_ref()
+            .map_or(engine::AlphaState::Premultiplied, |img| img.alpha_state);
         stages.render = render_t.elapsed().as_secs_f32() * 1000.0;
         if let Some(error) = render_error {
             // `render_guarded` already reset the renderer's transient state.
@@ -2370,6 +2667,44 @@ impl SlateApp {
             self.refresh_texture(ctx);
         }
         stages.texture = texture_t.elapsed().as_secs_f32() * 1000.0;
+
+        // Extra panes of the 1/2/4 layout watch their own node. The main
+        // `image` stays the editing Viewer, so pixel probing, overlays and
+        // export are untouched. Node results are shared through the renderer
+        // cache; only display encoding and framing are per pane.
+        let pane_count = self.viewport3ds[0].layout.count();
+        for pane in 1..pane_count {
+            let source = self.pane_views[pane]
+                .source
+                .filter(|id| self.project.graph.node(*id).is_some())
+                .or(view);
+            let Some(source) = source else { continue };
+            let img = if Some(source) == view {
+                self.image.clone()
+            } else {
+                match render_guarded(&mut self.renderer, &self.project.graph, source, frame, &fmt) {
+                    Ok(img) => img,
+                    Err(e) => {
+                        self.status = format!("viewer pane render failed: {e}");
+                        None
+                    }
+                }
+            };
+            let changed = self.pane_views[pane].texture.is_none()
+                || match (&self.pane_views[pane].image, &img) {
+                    (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+                    (None, None) => false,
+                    _ => true,
+                };
+            if changed {
+                if let Some(new) = &img {
+                    self.encode_pane_texture(ctx, pane, new);
+                } else {
+                    self.pane_views[pane].texture = None;
+                }
+                self.pane_views[pane].image = img;
+            }
+        }
 
         // Thumbnails are cheap only when they are not rebuilt. A drag used to
         // clear every handle, re-render every source node into the viewer's
@@ -2565,7 +2900,34 @@ impl SlateApp {
         }
     }
 
+    /// Tab opens the graph tool menu even when a top menu button still owns
+    /// keyboard focus. The point comes from the live pointer and the graph's
+    /// last canvas rect, both of which are available before the menu bar is
+    /// drawn. Text editors inside the graph keep their own Tab behaviour.
+    fn graph_tab_menu_point(
+        hover: Option<Pos2>,
+        graph: &graphview::GraphViewState,
+    ) -> Option<Pos2> {
+        let at = hover.filter(|p| graph.canvas.contains(*p))?;
+        if graph.is_text_entry_active() {
+            return None;
+        }
+        Some(at)
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        // Consume before the menu bar so menu-to-menu Tab navigation cannot
+        // swallow the shortcut. Focus is surrendered explicitly because egui
+        // keeps the last menu button focused after its popup closes.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+            let hover = ctx.input(|i| i.pointer.hover_pos());
+            if let Some(at) = Self::graph_tab_menu_point(hover, &self.graph) {
+                if let Some(focused) = ctx.memory(|m| m.focused()) {
+                    ctx.memory_mut(|m| m.surrender_focus(focused));
+                }
+                graphview::open_add_tool_menu(&mut self.graph, at);
+            }
+        }
         if ctx.memory(|m| m.focused().is_some()) {
             return;
         }
@@ -2618,6 +2980,7 @@ impl SlateApp {
             copy_nodes,
             paste_nodes,
             create_instance,
+            plain_viewer_key,
         ) = ctx.input(|i| {
             let modifier = i.modifiers.command || i.modifiers.ctrl;
             let alt = i.modifiers.alt;
@@ -2673,15 +3036,13 @@ impl SlateApp {
                 modifier
                     && ((i.modifiers.shift && i.key_pressed(egui::Key::Z))
                         || i.key_pressed(egui::Key::Y)),
-                modifier
-                    && !i.modifiers.shift
-                    && !alt
-                    && i.key_pressed(egui::Key::C),
-                modifier
-                    && !i.modifiers.shift
-                    && !alt
-                    && i.key_pressed(egui::Key::V),
+                copy_nodes_shortcut(i),
+                paste_nodes_shortcut(i),
                 instance_shortcut(i),
+                !modifier
+                    && !alt
+                    && !i.modifiers.shift
+                    && i.key_pressed(egui::Key::V),
             )
         });
         if undo {
@@ -2743,8 +3104,48 @@ impl SlateApp {
         if new {
             self.new_project();
         }
+        if plain_viewer_key {
+            // Plain V routes the selection to Viewer 1. Keep the selection and
+            // Viewer 1's previous wiring briefly so a following 2-9 can retarget
+            // the same chord to V2…V9 without leaving a stray Viewer 1 link.
+            self.viewer_key_pending = None;
+            let viewer1 = find_viewer_for_slot(&self.project.graph, 1, None);
+            let previous_input = viewer1
+                .and_then(|v| self.project.graph.node(v))
+                .and_then(|n| n.inputs.first().copied().flatten());
+            let selection = self.project.selected;
+            let selection_is_viewer = selection
+                .and_then(|id| self.project.graph.node(id))
+                .is_some_and(|n| n.kind == NodeKind::Viewer);
+            if let Some(id) = self.send_selected_to_viewer_slot(1) {
+                if !selection_is_viewer {
+                    self.viewer_key_pending = Some(ViewerChordPending {
+                        selection: id,
+                        at: Instant::now(),
+                        viewer1: find_viewer_for_slot(&self.project.graph, 1, None),
+                        viewer1_created: viewer1.is_none(),
+                        viewer1_previous_input: previous_input,
+                    });
+                }
+            }
+        }
         if let Some(slot) = viewer_keys.iter().position(|pressed| *pressed) {
-            self.activate_viewer_slot(slot + 1);
+            let pending = self
+                .viewer_key_pending
+                .take()
+                .filter(|p| p.at.elapsed() <= Duration::from_millis(900));
+            if let Some(pending) = pending {
+                self.retract_viewer_chord(&pending);
+                let _ = self.connect_node_to_viewer_slot(pending.selection, slot + 1);
+            } else {
+                self.activate_viewer_slot(slot + 1);
+            }
+        } else if self
+            .viewer_key_pending
+            .as_ref()
+            .is_some_and(|p| p.at.elapsed() > Duration::from_millis(900))
+        {
+            self.viewer_key_pending = None;
         }
         if toggle_project_settings {
             if let Some(id) = self.project.selected {
@@ -2911,7 +3312,7 @@ impl SlateApp {
         }
     }
 
-    fn copy_selected_nodes(&mut self) {
+    fn copy_selected_nodes(&mut self, ctx: &egui::Context) {
         let ids = self.selected_ids();
         let copied = self.project.graph.copy_nodes(&ids);
         if copied.is_empty() {
@@ -2919,6 +3320,11 @@ impl SlateApp {
             return;
         }
         self.node_clipboard = copied;
+        // The node clipboard stays internal, but egui-winit only delivers
+        // Ctrl+V as `Event::Paste` when the system clipboard holds text and
+        // emits nothing at all for an empty clipboard. A short marker keeps
+        // the paste shortcut alive without exporting the graph.
+        ctx.copy_text(format!("Noda: {} node(s)", self.node_clipboard.len()));
         self.status = format!(
             "copied {} node(s) — Ctrl+V to paste, Alt+I to make an instance",
             self.node_clipboard.len()
@@ -3532,7 +3938,7 @@ impl SlateApp {
         let (tx, rx) = channel();
 
         // The correlation loop and per-frame source renders used to run on the
-        // UI thread, which made Windows report Slate as hung on long shots.
+        // UI thread, which made Windows report Noda as hung on long shots.
         // Run them on a worker and trickle progress back to the status line.
         let join = thread::spawn(move || {
             let mut renderer = Renderer::new();
@@ -4191,7 +4597,7 @@ impl SlateApp {
                 Action::CloseDuplicateViewer => self.set_duplicate_viewer_open(false),
                 Action::Delete(id) => self.delete_node(id),
                 Action::Duplicate(id) => self.duplicate(id),
-                Action::CopyNodes => self.copy_selected_nodes(),
+                Action::CopyNodes => self.copy_selected_nodes(ctx),
                 Action::PasteNodes => self.paste_nodes(),
                 Action::CreateInstances(ids) => self.create_instances(ids),
                 Action::DecloneInstance(id) => {
@@ -4279,6 +4685,25 @@ impl SlateApp {
                     }
                     if let Some((name, len)) = resized {
                         self.status = format!("{name}: {} objects", len.saturating_sub(1));
+                        self.dirty = true;
+                    }
+                }
+                Action::MultiMergeInput(id, delta) => {
+                    let mut resized = None;
+                    if let Some(n) = self.project.graph.node_mut(id) {
+                        let current = crate::model::multimerge_foreground_count(n.inputs.len());
+                        let wanted = if delta > 0 {
+                            current + 1
+                        } else {
+                            current.saturating_sub(1)
+                        };
+                        if n.set_multimerge_inputs(wanted) {
+                            let foregrounds = crate::model::multimerge_foreground_count(n.inputs.len());
+                            resized = Some((n.name.clone(), foregrounds));
+                        }
+                    }
+                    if let Some((name, count)) = resized {
+                        self.status = format!("{name}: {count} foregrounds");
                         self.dirty = true;
                     }
                 }
@@ -4433,9 +4858,9 @@ impl SlateApp {
                     };
                     self.dirty = true;
                 }
-                Action::RenderCurrent => self.render_output(None),
-                Action::RenderNode(id) => self.render_output(Some(id)),
-                Action::RenderRange => self.start_range(),
+                Action::RenderCurrent => self.render_output(None, ctx),
+                Action::RenderNode(id) => self.render_output(Some(id), ctx),
+                Action::RenderRange(node_hint) => self.start_range(node_hint, ctx),
                 Action::CancelRender => {
                     if let Some(r) = &self.range {
                         r.cancel.store(true, Ordering::Relaxed);
@@ -4505,6 +4930,7 @@ impl SlateApp {
                     }
                 }
                 Action::CreateChannelManagers(id) => self.create_channel_managers(id),
+                Action::BuildFileProxies(id) => self.build_file_proxies(id),
                 Action::RenameNode(id, name) => self.rename_node(id, name),
                 Action::SaveNodePreset(id, name) => self.save_node_preset(id, name),
                 Action::LoadNodePreset(id, name) => self.load_node_preset(id, name),
@@ -4654,7 +5080,7 @@ impl SlateApp {
                             ui.close_menu();
                         }
                         if ui.button("Render Range").clicked() {
-                            actions.push(Action::RenderRange);
+                            actions.push(Action::RenderRange(None));
                             ui.close_menu();
                         }
                         ui.separator();
@@ -4798,12 +5224,12 @@ impl SlateApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        for (i, n) in ["RGB", "R", "G", "B", "A"].iter().enumerate() {
+                        for &(channel, name) in viewer::VIEWER_CHANNELS {
                             if ui
-                                .selectable_label(self.viewer.channel == i, *n)
+                                .selectable_label(self.viewer.channel == channel, name)
                                 .clicked()
                             {
-                                self.viewer.channel = i;
+                                self.viewer.channel = channel;
                                 self.dirty = true;
                                 ui.close_menu();
                             }
@@ -4852,6 +5278,7 @@ impl SlateApp {
                             ("Interaction proxy: Full", 1.0),
                             ("Interaction proxy: 1/2", 0.5),
                             ("Interaction proxy: 1/4", 0.25),
+                            ("Interaction proxy: 1/8", 0.125),
                         ] {
                             if ui
                                 .selectable_label((self.proxy - scale).abs() < 1e-3, label)
@@ -4885,7 +5312,7 @@ impl SlateApp {
                             ui.close_menu();
                         }
                         if ui.button("Render Range").clicked() {
-                            actions.push(Action::RenderRange);
+                            actions.push(Action::RenderRange(None));
                             ui.close_menu();
                         }
                         if ui.button("Cancel Range Render").clicked() {
@@ -6060,7 +6487,7 @@ impl SlateApp {
         // whole Viewer area, so keep that one setting shared.
         let layout = self.viewport3ds[pane].layout;
         for state in &mut self.viewport3ds {
-            state.layout = layout;
+            state.set_layout(layout);
         }
         if let Some(id) = picked {
             actions.push(Action::Select(id));
@@ -6172,6 +6599,15 @@ impl SlateApp {
     }
 
     fn viewer_pane(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, pane: usize) {
+        let mut chosen_layout = None;
+        let mut picked_source = None;
+        let sources: Vec<(NodeId, String)> = self
+            .project
+            .graph
+            .nodes
+            .iter()
+            .map(|n| (n.id, n.name.clone()))
+            .collect();
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.pane_modes[pane], ViewMode::Image, "Viewer");
             let activate_3d = ui
@@ -6180,17 +6616,84 @@ impl SlateApp {
             if activate_3d {
                 self.bootstrap_3d_base();
             }
+            let current_layout = self.viewport3ds[0].layout;
+            ui.menu_button(format!("Layout: {}", current_layout.label()), |ui| {
+                for layout in viewport3d::ViewLayout::ALL {
+                    if ui
+                        .selectable_label(current_layout == layout, layout.label())
+                        .clicked()
+                    {
+                        chosen_layout = Some(layout);
+                        ui.close_menu();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Split the Viewer area into 1, 2 or 4 panes");
             if self.pane_modes[pane] == ViewMode::Scene {
                 if let Some(root) = self.scene_root() {
                     let name = self.project.node_name(Some(root));
                     ui.label(egui::RichText::new(name).weak().small());
                 }
             }
+            if pane > 0 && self.viewport3ds[0].layout.count() > 1 {
+                let source = self.pane_views[pane].source;
+                let name = source
+                    .and_then(|id| sources.iter().find(|(sid, _)| *sid == id))
+                    .map(|(_, name)| name.as_str())
+                    .unwrap_or("Follow Viewer");
+                egui::ComboBox::from_id_salt(("pane-source", pane))
+                    .width(110.0)
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(source.is_none(), "Follow Viewer").clicked() {
+                            picked_source = Some(None);
+                            ui.close_menu();
+                        }
+                        for (sid, label) in &sources {
+                            if ui.selectable_label(source == Some(*sid), label).clicked() {
+                                picked_source = Some(Some(*sid));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+            }
         });
+        if let Some(source) = picked_source {
+            self.set_pane_source(pane, source);
+        }
+        if let Some(layout) = chosen_layout {
+            for state in &mut self.viewport3ds {
+                state.set_layout(layout);
+            }
+        }
         match self.pane_modes[pane] {
             ViewMode::Scene => self.scene_viewport(ui, actions, pane),
+            ViewMode::Image if pane > 0 => self.viewer_alt_pane(ui, pane),
             ViewMode::Image => self.viewer_image_panel(ui, actions),
         }
+    }
+
+    /// Read-only picture for panes 1-3. It shares the editing Viewer's display
+    /// settings and frame, but keeps its own source, texture and framing.
+    fn viewer_alt_pane(&mut self, ui: &mut egui::Ui, pane: usize) {
+        let source = self.pane_views[pane].source.or_else(|| self.active_viewer());
+        let name = self.project.node_name(source);
+        let full_size = self.pane_full_size(pane);
+        let display = self.viewer.display_params();
+        let checker = self.viewer.checker;
+        let frame = self.project.current_frame;
+        let tex = self.pane_views[pane].texture.clone();
+        viewer::show_pane(
+            ui,
+            &mut self.pane_views[pane].viewer,
+            tex.as_ref(),
+            full_size,
+            &name,
+            frame,
+            display,
+            checker,
+        );
     }
 
     fn viewer_image_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -6242,6 +6745,7 @@ impl SlateApp {
         let name = self.project.node_name(self.active_viewer());
         let full_size = self.viewer_full_size();
         let frame = self.project.current_frame;
+        let render_status = self.render_progress();
         let camera_solve_overlay = self
             .project
             .selected
@@ -6254,10 +6758,19 @@ impl SlateApp {
             Some((id, "mask")) => Self::edit_space_map(&self.project, id, full_size),
             _ => viewer::EditSpaceMap::identity(),
         };
-        let (mut mask, mut grid, mut ramp, mut tracker, mut transform, mut relight) =
-            (None, None, None, None, None, None);
+        let (
+            mut mask,
+            mut grid,
+            mut ramp,
+            mut tracker,
+            mut transform,
+            mut relight,
+            mut corner_pin,
+            mut crop,
+        ) = (None, None, None, None, None, None, None, None);
         let mut transform_values = None;
         let mut relight_values = None;
+        let mut corner_pin_values = None;
         let mut grid_display = None;
         let mut tracker_view = viewer::TrackerView::Hidden;
         if let Some((id, role)) = editable {
@@ -6276,12 +6789,25 @@ impl SlateApp {
                 // Draw the evaluated mesh so keyed and expression-driven wiggle
                 // is visible on the overlay, while `grid` below stays editable.
                 grid_display = self.project.graph.node(id).map(|node| {
-                    crate::script::eval_node(
+                    let mut evaluated = crate::script::eval_node(
                         node,
                         &self.project.graph,
                         &self.project.format,
                         frame as f32,
-                    )
+                    );
+                    // The renderer clamps animated meshes to their authored
+                    // cells. Draw that same mesh, otherwise a light wiggle can
+                    // show a crossed-over grid while the plate renders fine.
+                    let cols = evaluated.i("columns").clamp(2, 16) as usize;
+                    let rows = evaluated.i("rows").clamp(2, 16) as usize;
+                    if let Some(param) = evaluated.param_mut("points") {
+                        if let Value::Points(points) = &param.value {
+                            param.value = Value::Points(
+                                crate::model::node::clamp_grid_warp_points(points, cols, rows),
+                            );
+                        }
+                    }
+                    evaluated
                 });
             }
             if role == "transform" {
@@ -6333,6 +6859,34 @@ impl SlateApp {
                     y: get("light_y", fallback.y),
                 });
             }
+            if role == "corner_pin" {
+                // Resolve keys/expressions the same way the renderer does. The
+                // four gizmo handles must sit where the warped corners land,
+                // not at the raw values stored in the parameter row.
+                let fallback = self
+                    .project
+                    .graph
+                    .node(id)
+                    .map(viewer::CornerPinGizmoValues::from_node)
+                    .unwrap_or(viewer::CornerPinGizmoValues {
+                        corners: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    });
+                let evaluated = crate::script::eval_node_values(&self.project, id, frame as f32);
+                let get = |key: &str, fallback: [f32; 2]| {
+                    evaluated
+                        .get(key)
+                        .map(|v| v.as_vec2())
+                        .unwrap_or(fallback)
+                };
+                corner_pin_values = Some(viewer::CornerPinGizmoValues {
+                    corners: [
+                        get("tl", fallback.corners[0]),
+                        get("tr", fallback.corners[1]),
+                        get("br", fallback.corners[2]),
+                        get("bl", fallback.corners[3]),
+                    ],
+                });
+            }
             let node = self.project.graph.node_mut(id).unwrap();
             match role {
                 "mask" => mask = Some(node),
@@ -6340,6 +6894,8 @@ impl SlateApp {
                 "ramp" => ramp = Some(node),
                 "transform" => transform = Some(node),
                 "relight" => relight = Some(node),
+                "corner_pin" => corner_pin = Some(node),
+                "crop" => crop = Some(node),
                 _ => tracker = Some(node),
             }
         }
@@ -6347,6 +6903,7 @@ impl SlateApp {
         ui.add_space(2.0);
         let block_pan = self.viewer.wipe_dragging;
         let gpu = self.gpu_frame.zip(self.gpu.as_ref());
+        let mut layout = self.viewport3ds[0].layout;
         let changed = viewer::show(
             ui,
             &mut self.viewer,
@@ -6361,6 +6918,7 @@ impl SlateApp {
             self.tracking.as_ref().map(|j| (j.done, j.total)),
             self.camera_solve_progress.as_ref(),
             self.contact_sheet_progress.as_ref(),
+            render_status.as_ref(),
             actions,
             &mut self.hover,
             mask,
@@ -6370,14 +6928,23 @@ impl SlateApp {
             tracker,
             transform,
             relight,
+            corner_pin,
+            crop.as_deref(),
             transform_values,
             relight_values,
+            corner_pin_values,
             tracker_view,
             &camera_solve_overlay,
             block_pan,
             self.color_picker.as_ref(),
             self.crypto_picker,
+            &mut layout,
         );
+        if layout != self.viewport3ds[0].layout {
+            for state in &mut self.viewport3ds {
+                state.set_layout(layout);
+            }
+        }
         if changed {
             if let Some((id, role)) = editable {
                 if role == "mask"
@@ -6539,6 +7106,7 @@ impl SlateApp {
                     );
                     if let Some(node) = self.project.graph.node_mut(id) {
                         let viewer_is = node.kind == NodeKind::Viewer && self.project.viewer == Some(id);
+                        let is_crop = node.kind == NodeKind::Crop;
                         if params::show(
                             ui,
                             node,
@@ -6558,9 +7126,12 @@ impl SlateApp {
                             self.tracking.as_ref().map(|job| (job.done, job.total)),
                             self.tracking.as_ref().map(|job| job.id),
                             &self.project.colour,
-                            &self.preferences,
+                            &mut self.preferences,
                         ) {
                             self.viewer.pin_fit_from_edit();
+                            if is_crop {
+                                self.viewer.arm_crop_overlay(id);
+                            }
                             self.dirty = true;
                         }
                     }
@@ -6784,7 +7355,7 @@ impl SlateApp {
                         .color(theme::TEXT),
                 );
                 ui.label(
-                    RichText::new("Noda icon designed for this project; original Slate icon artwork by Srip.")
+                    RichText::new("Noda icon designed for this project.")
                         .size(theme::scaled(10.5))
                         .color(theme::TEXT_DIM),
                 );
@@ -6798,7 +7369,7 @@ impl SlateApp {
                     RichText::new(
                         "The interface follows the classic node-compositor layout: a viewer, a \
                          node view with noodles, a parameter inspector, a category tool shelf \
-                         and a timebar. The operator vocabulary (Merge, HueCurves, Transform, \
+                         and a timebar. The operator vocabulary (Merge, AdjustHSV, Transform, \
                          FileIn…) and the float linear pipeline follow the same model. The \
                          data model uses a Tools / Inputs / SourceOp-style layout, studied in \
                          shipped text resources from a commercial compositor.\n\nNo code from \
@@ -6829,6 +7400,7 @@ impl SlateApp {
                     ("K", "key selected parameters"),
                     ("Delete", "remove selected node"),
                     ("Double-click node", "send to viewer"),
+                    ("V / V2…V9", "send the selected node to Viewer 1, 2…9"),
                     ("1 - 9", "show / create that Viewer node from the selection"),
                     ("Wheel", "zoom the node view or the viewer"),
                     ("Middle-drag / Space-drag", "pan the node view"),
@@ -7180,6 +7752,12 @@ impl SlateApp {
         ctx.request_repaint();
     }
 
+    fn render_progress(&self) -> Option<(String, usize, usize)> {
+        self.range
+            .as_ref()
+            .map(|r| (r.title.clone(), r.done, r.total))
+    }
+
     fn poll_range(&mut self, ctx: &egui::Context) {
         let events: Vec<RenderEvent> = match self.range.as_mut() {
             Some(r) => {
@@ -7196,7 +7774,6 @@ impl SlateApp {
         };
 
         let mut finished = None;
-        let mut scaled = 0usize;
         for event in events {
             match event {
                 RenderEvent::Frame {
@@ -7204,9 +7781,7 @@ impl SlateApp {
                     done,
                     total,
                     path,
-                    scaled: frame_scaled,
                 } => {
-                    scaled += usize::from(frame_scaled);
                     if let Some(r) = self.range.as_mut() {
                         r.done = done;
                         r.total = total.max(r.total);
@@ -7222,30 +7797,25 @@ impl SlateApp {
                     written,
                     failed,
                     cancelled,
-                } => finished = Some((written, failed, cancelled)),
+                    status,
+                } => finished = Some((written, failed, cancelled, status)),
             }
         }
 
-        if let Some((written, failed, cancelled)) = finished {
+        if let Some((written, failed, cancelled, status)) = finished {
             let handle = self.range.as_mut().and_then(|r| r.join.take());
             if let Some(h) = handle {
                 let _ = h.join();
             }
             let total = self.range.as_ref().map(|r| r.total).unwrap_or(0);
             self.range = None;
-            let note = if scaled > 0 {
-                format!(" · {scaled} frame(s) fitted to the project format")
-            } else {
-                String::new()
-            };
-            self.status = if cancelled {
-                format!("range render cancelled: {}/{} written{}", written, total, note)
-            } else {
-                format!(
-                    "range render complete: {} written, {} failed{}",
-                    written, failed, note
-                )
-            };
+            self.status = status.unwrap_or_else(|| {
+                if cancelled {
+                    format!("range render cancelled: {}/{} written", written, total)
+                } else {
+                    format!("range render complete: {} written, {} failed", written, failed)
+                }
+            });
             ctx.request_repaint();
         }
     }
@@ -7253,7 +7823,11 @@ impl SlateApp {
     /// Render one frame. The inspector passes the FileOut it is editing so
     /// the button cannot write a different output node; the Render menu uses
     /// the first FileOut as before.
-    fn render_output(&mut self, node_hint: Option<NodeId>) {
+    fn render_output(&mut self, node_hint: Option<NodeId>, ctx: &egui::Context) {
+        if self.range.is_some() {
+            self.status = "a render is already running".into();
+            return;
+        }
         let frame = self.project.current_frame;
         let out = match node_hint {
             Some(id) => self
@@ -7261,79 +7835,125 @@ impl SlateApp {
                 .graph
                 .node(id)
                 .filter(|n| n.kind.is_output())
-                .map(|n| (n.id, n.t("path"), n.e("format"))),
+                .map(|n| (n.id, n.t("path"), n.e("format"), n.f("fps"))),
             None => self
                 .project
                 .graph
                 .nodes
                 .iter()
                 .find(|n| n.kind.is_output())
-                .map(|n| (n.id, n.t("path"), n.e("format"))),
+                .map(|n| (n.id, n.t("path"), n.e("format"), n.f("fps"))),
         };
-        let Some((id, path, fmt_index)) = out else {
+        let Some((id, path, fmt_index, fps)) = out else {
             self.status = "no FileOut node in the tree".into();
             return;
         };
         let format = OutputFormat::from_index(fmt_index);
         // A one-frame movie used to overwrite the complete range render at
-        // the same path, which looked exactly like the button doing nothing.
-        // Write a numbered PNG beside the movie instead.
-        let (target, write_format, preview) = if format.is_movie() {
+        // the same path. Keep it separate with a numbered name, but still
+        // write the selected codec: a PNG preview here was reported as
+        // "FileOut only writes PNG" when a movie format was chosen.
+        let (target, preview) = if format.is_movie() {
             (
-                engine::output::movie_preview_path(&path, frame),
-                OutputFormat::Png8,
+                engine::output::movie_preview_path(&path, frame, format),
                 true,
             )
         } else {
-            (frame_path(&path, frame, format), format, false)
+            (frame_path(&path, frame, format), false)
         };
         let fmt = self.project.format.clone();
-        if let Some(img) = self.renderer.render(&self.project.graph, id, frame, &fmt) {
-            // Write through the same display transform the viewer uses, so the
-            // file matches the picture the artist approved.
-            let display = self.display_encode();
-            let (fitted, scaled) = engine::output::fit_to_format(&img, &fmt);
-            match engine::output::write_still_display(&fitted, &target, write_format, 0.0, &display)
-            {
-                Ok(_) => {
-                    let note = if scaled {
-                        format!(" · scaled from {}x{}", img.w, img.h)
+        let graph = self.project.graph.clone();
+        let display = self.display_encode();
+        let colour_config = self.project.colour.config().ok();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let (tx, rx) = channel();
+        let join = thread::spawn(move || {
+            let mut renderer = Renderer::new();
+            renderer.set_colour_config(colour_config);
+            let result = renderer
+                .render(&graph, id, frame, &fmt)
+                .ok_or_else(|| "render failed".to_string())
+                .and_then(|img| {
+                    let (w, h) = (img.w, img.h);
+                    let written = if format.is_movie() {
+                        MovieWriter::new(&target, format, img.w, img.h, fps).and_then(|mut writer| {
+                            writer.write_frame_display(&img, 0.0, &display)?;
+                            writer.finish()
+                        })
                     } else {
-                        String::new()
+                        engine::output::write_still_display(&img, &target, format, 0.0, &display)
                     };
-                    self.status = if preview {
-                        format!(
-                            "wrote preview still {target}  ({}x{}){note} · use Range to write a movie",
-                            fitted.w, fitted.h
-                        )
-                    } else {
-                        format!(
-                            "wrote {target}  ({}x{}, {}){note}",
-                            fitted.w,
-                            fitted.h,
-                            write_format.label()
-                        )
-                    };
+                    written.map(|_| {
+                        if preview {
+                            format!(
+                                "wrote single-frame {} {target}  ({w}x{h}, {:.3} fps) · use Range for the full movie",
+                                format.label(),
+                                fps
+                            )
+                        } else {
+                            format!("wrote {target}  ({w}x{h}, {})", format.label())
+                        }
+                    })
+                });
+            match result {
+                Ok(status) => {
+                    let _ = tx.send(RenderEvent::Frame {
+                        frame,
+                        done: 1,
+                        total: 1,
+                        path: target.clone(),
+                    });
+                    let _ = tx.send(RenderEvent::Finished {
+                        written: 1,
+                        failed: 0,
+                        cancelled: false,
+                        status: Some(status),
+                    });
                 }
-                Err(e) => self.status = format!("write failed: {}", e),
+                Err(error) => {
+                    let _ = tx.send(RenderEvent::Error { frame, error });
+                    let _ = tx.send(RenderEvent::Finished {
+                        written: 0,
+                        failed: 1,
+                        cancelled: worker_cancel.load(Ordering::Relaxed),
+                        status: Some("render failed".into()),
+                    });
+                }
             }
-        } else {
-            self.status = "render failed".into();
-        }
+        });
+        self.range = Some(RangeRender {
+            join: Some(join),
+            rx,
+            cancel,
+            done: 0,
+            total: 1,
+            title: "FILE OUT Rendering".into(),
+        });
+        self.status = format!("rendering frame {}…", frame);
+        ctx.request_repaint();
     }
 
-    fn start_range(&mut self) {
+    fn start_range(&mut self, node_hint: Option<NodeId>, ctx: &egui::Context) {
         if self.range.is_some() {
             self.status = "a range render is already running".into();
             return;
         }
-        let out = self
-            .project
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.kind.is_output())
-            .map(|n| (n.id, n.t("path"), n.e("format"), n.f("fps")));
+        let out = match node_hint {
+            Some(id) => self
+                .project
+                .graph
+                .node(id)
+                .filter(|n| n.kind.is_output())
+                .map(|n| (n.id, n.t("path"), n.e("format"), n.f("fps"))),
+            None => self
+                .project
+                .graph
+                .nodes
+                .iter()
+                .find(|n| n.kind.is_output())
+                .map(|n| (n.id, n.t("path"), n.e("format"), n.f("fps"))),
+        };
         let Some((id, path, fmt_index, fps)) = out else {
             self.status = "no FileOut node in the tree".into();
             return;
@@ -7345,8 +7965,15 @@ impl SlateApp {
             path.clone()
         };
 
-        let (render_start, render_end) = self.project.render_bounds();
-        let frames: Vec<i32> = (render_start..=render_end).collect();
+        // The green in point and red out point on the Timeline are the range
+        // artists expect Range to write, not `project.render_range` (B).
+        let selection = self.timeline.selection(&self.project.format);
+        let frames = render_frames_for_selection(&self.project.format, selection);
+        let Some((render_start, render_end)) = frames.first().zip(frames.last()) else {
+            self.status = "empty Timeline selection".into();
+            return;
+        };
+        let (render_start, render_end) = (*render_start, *render_end);
         let total = frames.len();
         let graph = self.project.graph.clone();
         let fmt = self.project.format.clone();
@@ -7364,58 +7991,46 @@ impl SlateApp {
             renderer.set_colour_config(colour_config);
             let mut written = 0usize;
             let mut failed = 0usize;
-
-            // One encoder process for the whole movie, not one per frame.
-            let mut writer = if format.is_movie() {
-                match MovieWriter::new(
-                    &movie_out,
-                    format,
-                    fmt.width as usize,
-                    fmt.height as usize,
-                    fps,
-                ) {
-                    Ok(w) => Some(w),
-                    Err(e) => {
-                        let _ = tx.send(RenderEvent::Error { frame: 0, error: e });
-                        let _ = tx.send(RenderEvent::Finished {
-                            written: 0,
-                            failed: 1,
-                            cancelled: false,
-                        });
-                        return;
-                    }
-                }
-            } else {
-                None
-            };
+            // Opened lazily on the first rendered frame so the movie inherits
+            // the incoming image's resolution instead of the project format.
+            let mut writer: Option<MovieWriter> = None;
 
             for (i, f) in frames.iter().enumerate() {
                 if worker_cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let rendered = renderer
-                    .render(&graph, id, *f, &fmt)
-                    .ok_or_else(|| "render failed".to_string());
-                let mut scaled = false;
-                let result = match (rendered, writer.as_mut()) {
-                    (Err(e), _) => Err(e),
-                    (Ok(img), Some(w)) => {
-                        let (fitted, did_scale) = engine::output::fit_to_format(&img, &fmt);
-                        scaled = did_scale;
-                        w.write_frame_display(&fitted, 0.0, &display)
+                let Some(img) = renderer.render(&graph, id, *f, &fmt) else {
+                    failed += 1;
+                    let _ = tx.send(RenderEvent::Error {
+                        frame: *f,
+                        error: "render failed".into(),
+                    });
+                    continue;
+                };
+                let result = if format.is_movie() {
+                    if writer.is_none() {
+                        match MovieWriter::new(&movie_out, format, img.w, img.h, fps) {
+                            Ok(w) => writer = Some(w),
+                            Err(e) => {
+                                failed += 1;
+                                let _ = tx.send(RenderEvent::Error { frame: *f, error: e });
+                                continue;
+                            }
+                        }
                     }
-                    (Ok(img), None) => {
-                        let (fitted, did_scale) = engine::output::fit_to_format(&img, &fmt);
-                        scaled = did_scale;
-                        let p = frame_path(&path, *f, format);
-                        engine::output::write_still_display(&fitted, &p, format, 0.0, &display)
-                            .map(|_| ())
+                    match writer.as_mut() {
+                        Some(w) => w.write_frame_display(&img, 0.0, &display),
+                        None => Err("movie writer unavailable".to_string()),
                     }
+                } else {
+                    let p = frame_path(&path, *f, format);
+                    engine::output::write_still_display(&img, &p, format, 0.0, &display)
+                        .map(|_| ())
                 };
                 match result {
                     Ok(_) => {
                         written += 1;
-                        let _ = tx.send(                        RenderEvent::Frame {
+                        let _ = tx.send(RenderEvent::Frame {
                             frame: *f,
                             done: i + 1,
                             total,
@@ -7424,7 +8039,6 @@ impl SlateApp {
                             } else {
                                 frame_path(&path, *f, format)
                             },
-                            scaled,
                         });
                     }
                     Err(e) => {
@@ -7444,6 +8058,7 @@ impl SlateApp {
                 written,
                 failed,
                 cancelled: worker_cancel.load(Ordering::Relaxed),
+                status: None,
             });
         });
 
@@ -7453,11 +8068,13 @@ impl SlateApp {
             cancel,
             done: 0,
             total,
+            title: "FILE OUT Rendering".into(),
         });
         self.status = format!(
             "rendering frames {}-{} ({} frames) in background…",
             render_start, render_end, total
         );
+        ctx.request_repaint();
     }
 
     /// Offer to turn a numbered still into a full image sequence. Returns true
@@ -7513,6 +8130,18 @@ impl SlateApp {
             "loaded {} images · {}–{} frames · step {}",
             sequence.count, start, end, sequence.step
         );
+        let Some(node) = self.project.graph.node(node).cloned() else {
+            return;
+        };
+        if node.b("proxy") && !engine::video::is_video(&node.t("path")) {
+            let folder = node.t("proxy_folder");
+            let paths: Vec<PathBuf> = (sequence.first..=sequence.last)
+                .step_by(sequence.step.max(1) as usize)
+                .map(|f| PathBuf::from(engine::file_in_path(&node, f)))
+                .filter(|p| p.is_file())
+                .collect();
+            self.spawn_proxy_build(node.id, paths, folder, false);
+        }
     }
 
     fn sequence_window(&mut self, ctx: &egui::Context) {
@@ -7578,6 +8207,156 @@ impl SlateApp {
         }
     }
 
+    /// Collect proxy build results on the UI thread. A build only writes PNG
+    /// files, so the decode can run off-thread without touching the graph.
+    fn poll_proxy_jobs(&mut self, ctx: &egui::Context) {
+        let mut finished = Vec::new();
+        self.proxy_jobs.retain(|job| match job.rx.try_recv() {
+            Ok(result) => {
+                finished.push((job.node, job.source.clone(), result));
+                false
+            }
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+        });
+        for (node, source, result) in finished {
+            let name = self.project.node_name(Some(node));
+            match result {
+                Ok(proxies) => {
+                    self.status = format!(
+                        "{}: built {} proxies for {} (1/2, 1/4, 1/8)",
+                        name,
+                        proxies.len(),
+                        source.display()
+                    );
+                    self.dirty = true;
+                }
+                Err(error) => {
+                    self.status = format!("{}: proxy build failed: {error}", name);
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    /// Queue a proxy build for one or more concrete still paths. Explicit
+    /// Build clicks force generation; import generation respects the large-
+    /// source threshold in `engine::file_proxy`.
+    fn spawn_proxy_build(
+        &mut self,
+        id: NodeId,
+        paths: Vec<PathBuf>,
+        folder: String,
+        force: bool,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let duplicate = self
+            .proxy_jobs
+            .iter()
+            .any(|job| job.node == id && job.source == paths[0]);
+        if duplicate {
+            return;
+        }
+        let (tx, rx) = channel();
+        let first = paths[0].clone();
+        let join = thread::spawn(move || {
+            let mut results = Vec::new();
+            let mut first_error = None;
+            for path in paths {
+                match engine::file_proxy::generate_all(&path, &folder, force) {
+                    Ok(made) => results.extend(made),
+                    Err(error) if first_error.is_none() => first_error = Some(error),
+                    Err(_) => {}
+                }
+            }
+            let _ = tx.send(match first_error {
+                Some(error) => Err(error),
+                None => Ok(results),
+            });
+        });
+        self.proxy_jobs.push(ProxyJob {
+            _join: join,
+            rx,
+            node: id,
+            source: first.clone(),
+        });
+        self.status = format!("building proxies for {}", first.display());
+    }
+
+    /// Auto-build proxies when a large still is imported. Movies and small
+    /// images leave no files behind.
+    fn auto_build_file_proxies(&mut self, id: NodeId, path: &Path) {
+        if engine::video::is_video(path) || !path.is_file() {
+            return;
+        }
+        let Some(node) = self.project.graph.node(id) else {
+            return;
+        };
+        if node.kind != NodeKind::FileIn || !node.b("proxy") {
+            return;
+        }
+        let folder = node.t("proxy_folder");
+        self.spawn_proxy_build(id, vec![path.to_path_buf()], folder, false);
+    }
+
+    /// Inspector Build button: regenerate all three sizes even for smaller
+    /// stills, so the artist can force proxies for any source.
+    fn build_file_proxies(&mut self, id: NodeId) {
+        let Some(node) = self.project.graph.node(id).cloned() else {
+            return;
+        };
+        if node.kind != NodeKind::FileIn {
+            return;
+        }
+        let frame = self.project.current_frame;
+        let path = PathBuf::from(engine::file_in_path(&node, frame));
+        if engine::video::is_video(&path) {
+            self.status = "proxy: movies are streamed, not copied into still proxies".into();
+            return;
+        }
+        let folder = node.t("proxy_folder");
+        self.spawn_proxy_build(id, vec![path], folder, true);
+    }
+
+    /// FileIn nodes that opt into proxies but have no proxy file yet. Opening
+    /// a comp used to leave `proxy=True` nodes pointing at full-resolution
+    /// media, so every scrub decoded the originals. Rebuild those files in the
+    /// background, just like the explicit inspector Build button.
+    fn missing_proxy_sources(project: &Project, frame: i32) -> Vec<(NodeId, PathBuf, String)> {
+        let mut pending = Vec::new();
+        for node in &project.graph.nodes {
+            if node.kind != NodeKind::FileIn || !node.b("proxy") {
+                continue;
+            }
+            let Some(divisor) = engine::file_proxy::divisor_for_index(node.e("proxy_scale")) else {
+                continue;
+            };
+            let source = PathBuf::from(engine::file_in_path(node, frame));
+            if source.as_os_str().is_empty()
+                || !source.is_file()
+                || engine::video::is_video(&source)
+            {
+                continue;
+            }
+            let proxy =
+                engine::file_proxy::proxy_path(&source, divisor, &node.t("proxy_folder"));
+            if proxy.is_file() {
+                continue;
+            }
+            pending.push((node.id, source, node.t("proxy_folder")));
+        }
+        pending
+    }
+
+    fn build_missing_project_proxies(&mut self) {
+        let frame = self.project.current_frame;
+        for (id, source, folder) in Self::missing_proxy_sources(&self.project, frame) {
+            self.spawn_proxy_build(id, vec![source], folder, true);
+        }
+    }
+
     /// Write a media path into a FileIn and adopt movie timing. This is the
     /// non-interactive part shared by the browser and OS file drops.
     fn set_file_in_path(&mut self, id: NodeId, path: &Path) {
@@ -7590,6 +8369,7 @@ impl SlateApp {
         }
         self.renderer.clear_files();
         self.dirty = true;
+        self.auto_build_file_proxies(id, path);
         if engine::video::is_video(path) {
             match engine::video::probe(path) {
                 Ok(info) => {
@@ -7787,7 +8567,7 @@ impl SlateApp {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter(
                 "Noda project",
-                &["noda", "slt", "slate", "shk", "cfp", "json"],
+                &["noda"],
             )
             .pick_file()
         {
@@ -7840,6 +8620,7 @@ impl SlateApp {
                 self.renderer.clear_files();
                 self.graph.needs_fit = true;
                 self.dirty = true;
+                self.build_missing_project_proxies();
                 crash::set_project(self.path.as_deref());
             }
             Err(e) => self.status = format!("open failed: {}", e),
@@ -7907,7 +8688,7 @@ impl SlateApp {
         }
         .or_else(|| {
             rfd::FileDialog::new()
-                .add_filter("Noda project", &["noda", "slt"])
+                .add_filter("Noda project", &["noda"])
                 .set_file_name("project.noda")
                 .save_file()
         });
@@ -7978,6 +8759,7 @@ impl eframe::App for SlateApp {
             self.history.begin_frame(self.snapshot());
         }
         self.handle_dropped_files(ctx);
+        self.poll_proxy_jobs(ctx);
         if self.color_picker.is_some() || self.crypto_picker.is_some() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.color_picker = None;
@@ -8476,6 +9258,7 @@ fn viewer_branch_ids(graph: &Graph, viewer: Option<NodeId>) -> HashSet<NodeId> {
 fn render_signatures(
     project: &Project,
     viewer: Option<NodeId>,
+    extra_sources: &[NodeId],
 ) -> (String, HashMap<NodeId, String>) {
     #[derive(serde::Serialize)]
     struct GlobalSig<'a> {
@@ -8483,9 +9266,16 @@ fn render_signatures(
         colour: &'a engine::ocio::ColourSettings,
         viewer_branch: Vec<NodeId>,
     }
-    let branch = viewer_branch_ids(&project.graph, viewer);
+    let mut branch = viewer_branch_ids(&project.graph, viewer);
+    // Extra Viewer panes watch their own node. Their upstream chains must be
+    // signed too, or an edit outside the main Viewer branch would leave a
+    // cached pane picture stale until an unrelated change cleared the cache.
+    for source in extra_sources {
+        branch.extend(viewer_branch_ids(&project.graph, Some(*source)));
+    }
     let mut viewer_branch: Vec<NodeId> = branch.iter().copied().collect();
     viewer_branch.sort_unstable();
+    viewer_branch.dedup();
     let global = serde_json::to_string(&GlobalSig {
         format: &project.format,
         colour: &project.colour,
@@ -8623,6 +9413,17 @@ fn upstream_of_kind(g: &Graph, from: NodeId, kind: NodeKind) -> Option<NodeId> {
     None
 }
 
+/// Nodes whose own parameters define the size of the raster they output.
+///
+/// A FileIn found beyond one of these describes the input pixels, not the
+/// frame the viewer is showing. ContactSheet is the important case: three
+/// 640 px columns and one row per three tiles can be far taller than the
+/// source plate, so inheriting the plate size squashes every tile. Reformat
+/// declares Width/Height for the same reason.
+fn owns_output_size(kind: NodeKind) -> bool {
+    matches!(kind, NodeKind::ContactSheet | NodeKind::Reformat)
+}
+
 /// The FileIn that actually supplies the raster the viewer is showing, found
 /// walking upstream from `from`.
 ///
@@ -8630,8 +9431,9 @@ fn upstream_of_kind(g: &Graph, from: NodeId, kind: NodeKind) -> Option<NodeId> {
 /// 3D Projector carry an IMG socket that is a viewing plate, not the image
 /// being composited. Walking through them made a 1920x1080 3D Scene report the
 /// 864x648 still wired into its camera, in the viewer header and in the mask
-/// edit space. Those sockets are skipped here, so the answer is the plate of
-/// the chain — or nothing, which leaves the caller with the rendered size.
+/// edit space. Nodes that author their own output size are boundaries too, so
+/// the answer is only the plate whose geometry the rendered frame inherits —
+/// or nothing, which leaves the caller with the rendered size.
 fn upstream_file_in(g: &Graph, from: NodeId) -> Option<NodeId> {
     let mut seen = std::collections::HashSet::new();
     let mut queue = std::collections::VecDeque::new();
@@ -8644,7 +9446,9 @@ fn upstream_file_in(g: &Graph, from: NodeId) -> Option<NodeId> {
         if n.kind == NodeKind::FileIn {
             return Some(id);
         }
-        if matches!(n.kind, NodeKind::Camera3D | NodeKind::Projector3D) {
+        if owns_output_size(n.kind)
+            || matches!(n.kind, NodeKind::Camera3D | NodeKind::Projector3D)
+        {
             continue;
         }
         for slot in &n.inputs {
@@ -8705,6 +9509,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn graph_tab_tool_menu_follows_the_pointer_over_the_canvas() {
+        let mut graph = graphview::GraphViewState::default();
+        graph.canvas = Rect::from_min_size(Pos2::new(100.0, 80.0), egui::vec2(600.0, 400.0));
+        let inside = Pos2::new(240.0, 180.0);
+        let outside = Pos2::new(40.0, 20.0);
+
+        assert_eq!(
+            SlateApp::graph_tab_menu_point(Some(inside), &graph),
+            Some(inside)
+        );
+        assert_eq!(SlateApp::graph_tab_menu_point(Some(outside), &graph), None);
+
+        // An open tool menu (or an in-place rename) owns Tab for its text
+        // field; the shortcut must not recursively reopen the menu.
+        graph.add_menu = Some(inside);
+        assert_eq!(
+            SlateApp::graph_tab_menu_point(Some(inside), &graph),
+            None
+        );
+    }
+
+    #[test]
     fn recent_menu_renders_every_branch_without_a_click() {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
@@ -8751,6 +9577,34 @@ mod tests {
         // A path with no file name (a drive root) falls back to its display
         // form rather than producing an empty menu row.
         assert_eq!(recent_label(Path::new("C:/")), "C:/");
+    }
+
+    #[test]
+    fn file_out_range_frames_come_from_the_timeline_selection() {
+        let fmt = Format {
+            width: 1920,
+            height: 1080,
+            fps: 24.0,
+            start: 0,
+            end: 100,
+        };
+        // This is the separate project render range (B), which must not drive
+        // the File Out inspector's Range button.
+        let project_render_range = (90, 95);
+        let timeline_in_out = (12, 18);
+
+        let frames = render_frames_for_selection(&fmt, timeline_in_out);
+        assert_eq!(frames, (12..=18).collect::<Vec<_>>());
+        assert_ne!(frames, (90..=95).collect::<Vec<_>>());
+
+        // Marker positions outside the composition are clamped, and an
+        // inverted pair produces no frames rather than a reversed movie.
+        assert_eq!(
+            render_frames_for_selection(&fmt, (-5, 250)),
+            (0..=100).collect::<Vec<_>>()
+        );
+        assert!(render_frames_for_selection(&fmt, (200, -10)).is_empty());
+        assert_eq!(project_render_range, (90, 95));
     }
 
     #[test]
@@ -8816,6 +9670,31 @@ mod tests {
         let viewer = g.add_node(NodeKind::Viewer, [0.0, 0.0]);
         g.connect(file, viewer, 0).unwrap();
         assert_eq!(upstream_file_in(&g, viewer), Some(file));
+    }
+
+    #[test]
+    fn authored_output_sizes_are_not_inherited_from_an_upstream_plate() {
+        // Viewer <- Grade <- ContactSheet <- FileIn. The contact sheet's
+        // resolution is its own grid, not the 1920x1080 plate geometry. The
+        // viewer must therefore fall back to the rendered image dimensions.
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        let sheet = g.add_node(NodeKind::ContactSheet, [0.0, 0.0]);
+        let grade = g.add_node(NodeKind::Grade, [0.0, 0.0]);
+        let viewer = g.add_node(NodeKind::Viewer, [0.0, 0.0]);
+        g.connect(file, sheet, 0).unwrap();
+        g.connect(sheet, grade, 0).unwrap();
+        g.connect(grade, viewer, 0).unwrap();
+        assert_eq!(upstream_file_in(&g, viewer), None);
+
+        // Reformat declares Width/Height in the same way.
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        let reformat = g.add_node(NodeKind::Reformat, [0.0, 0.0]);
+        let viewer = g.add_node(NodeKind::Viewer, [0.0, 0.0]);
+        g.connect(file, reformat, 0).unwrap();
+        g.connect(reformat, viewer, 0).unwrap();
+        assert_eq!(upstream_file_in(&g, viewer), None);
     }
 
     #[test]
@@ -8900,30 +9779,30 @@ mod tests {
         let a = project.graph.add_node(NodeKind::Background, [10.0, 20.0]);
         let b = project.graph.add_node(NodeKind::Blur, [30.0, 40.0]);
         project.graph.node_mut(b).unwrap().inputs[0] = Some(a);
-        let (global, nodes) = render_signatures(&project, None);
+        let (global, nodes) = render_signatures(&project, None, &[]);
 
         project.graph.node_mut(a).unwrap().pos = [900.0, 700.0];
         project.graph.node_mut(a).unwrap().collapsed = true;
         project.graph.node_mut(a).unwrap().preview_collapsed = true;
         project.graph.node_mut(a).unwrap().members = vec![b];
-        let (global_after_layout, nodes_after_layout) = render_signatures(&project, None);
+        let (global_after_layout, nodes_after_layout) = render_signatures(&project, None, &[]);
         assert_eq!(global, global_after_layout);
         assert_eq!(nodes, nodes_after_layout);
 
         project.graph.node_mut(b).unwrap().set_f("radius", 12.0);
-        let (_, nodes_after_param) = render_signatures(&project, None);
+        let (_, nodes_after_param) = render_signatures(&project, None, &[]);
         assert_ne!(nodes, nodes_after_param);
 
         project.graph.node_mut(b).unwrap().inputs[0] = None;
-        let (_, nodes_after_unlink) = render_signatures(&project, None);
+        let (_, nodes_after_unlink) = render_signatures(&project, None, &[]);
         assert_ne!(nodes_after_param, nodes_after_unlink);
 
         project.graph.node_mut(b).unwrap().bypass = true;
-        let (_, nodes_after_bypass) = render_signatures(&project, None);
+        let (_, nodes_after_bypass) = render_signatures(&project, None, &[]);
         assert_ne!(nodes_after_unlink, nodes_after_bypass);
 
         project.colour.view = "Other view".into();
-        let (global_after_colour, _) = render_signatures(&project, None);
+        let (global_after_colour, _) = render_signatures(&project, None, &[]);
         assert_ne!(global, global_after_colour);
     }
 
@@ -8935,7 +9814,7 @@ mod tests {
         let viewer = project.graph.add_node(NodeKind::Viewer, [50.0, 60.0]);
         project.graph.node_mut(viewer).unwrap().inputs[0] = Some(source);
 
-        let (global, nodes) = render_signatures(&project, Some(viewer));
+        let (global, nodes) = render_signatures(&project, Some(viewer), &[]);
         assert!(nodes.contains_key(&viewer));
         assert!(nodes.contains_key(&source));
         assert!(!nodes.contains_key(&offline));
@@ -8943,17 +9822,45 @@ mod tests {
         // A Roto/3D branch edit cannot affect the 2D Viewer image.
         project.graph.node_mut(offline).unwrap().set_f("radius", 44.0);
         let (global_after_offline, nodes_after_offline) =
-            render_signatures(&project, Some(viewer));
+            render_signatures(&project, Some(viewer), &[]);
         assert_eq!(global, global_after_offline);
         assert_eq!(nodes, nodes_after_offline);
 
         // Rewiring changes what the cache may hold, so the global signature
         // must force one deliberate clear.
         project.graph.node_mut(viewer).unwrap().inputs[0] = Some(offline);
-        let (global_after_rewire, nodes_after_rewire) = render_signatures(&project, Some(viewer));
+        let (global_after_rewire, nodes_after_rewire) = render_signatures(&project, Some(viewer), &[]);
         assert_ne!(global, global_after_rewire);
         assert!(nodes_after_rewire.contains_key(&offline));
         assert!(!nodes_after_rewire.contains_key(&source));
+    }
+
+    #[test]
+    fn extra_pane_sources_keep_their_upstream_cache_valid() {
+        let mut project = Project::default();
+        let main_source = project.graph.add_node(NodeKind::Background, [10.0, 20.0]);
+        let viewer = project.graph.add_node(NodeKind::Viewer, [50.0, 60.0]);
+        project.graph.node_mut(viewer).unwrap().inputs[0] = Some(main_source);
+        let pane_upstream = project.graph.add_node(NodeKind::Blur, [30.0, 40.0]);
+        let pane_source = project.graph.add_node(NodeKind::Blur, [70.0, 80.0]);
+        project.graph.node_mut(pane_source).unwrap().inputs[0] = Some(pane_upstream);
+
+        let (global, nodes) = render_signatures(&project, Some(viewer), &[]);
+        assert!(!nodes.contains_key(&pane_source));
+        let (global_pane, nodes_pane) = render_signatures(&project, Some(viewer), &[pane_source]);
+        assert_ne!(global, global_pane);
+        assert!(nodes_pane.contains_key(&pane_source));
+        assert!(nodes_pane.contains_key(&pane_upstream));
+
+        project.graph.node_mut(pane_upstream).unwrap().set_f("radius", 21.0);
+        let (global_after, nodes_after) = render_signatures(&project, Some(viewer), &[]);
+        assert_eq!(global, global_after, "main viewer must not care about a pane upstream");
+        assert_eq!(nodes, nodes_after);
+
+        let (global_pane_after, nodes_pane_after) =
+            render_signatures(&project, Some(viewer), &[pane_source]);
+        assert_eq!(global_pane, global_pane_after, "rewiring did not change the branch set");
+        assert_ne!(nodes_pane, nodes_pane_after);
     }
 
     /// Render a real composition exactly the way the viewer does.
@@ -9389,6 +10296,60 @@ mod tests {
     }
 
     #[test]
+    fn graph_copy_paste_shortcuts_accept_ctrl_and_cmd_only() {
+        assert!(copy_nodes_shortcut(&key_input(
+            egui::Key::C,
+            egui::Modifiers::CTRL
+        )));
+        assert!(paste_nodes_shortcut(&key_input(
+            egui::Key::V,
+            egui::Modifiers::COMMAND
+        )));
+        assert!(!copy_nodes_shortcut(&key_input(
+            egui::Key::C,
+            egui::Modifiers::NONE
+        )));
+        assert!(!paste_nodes_shortcut(&key_input(
+            egui::Key::V,
+            egui::Modifiers::NONE
+        )));
+        assert!(!copy_nodes_shortcut(&key_input(
+            egui::Key::C,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT
+        )));
+        assert!(!paste_nodes_shortcut(&key_input(
+            egui::Key::V,
+            egui::Modifiers::CTRL | egui::Modifiers::ALT
+        )));
+    }
+
+    #[test]
+    fn graph_copy_paste_shortcuts_accept_egui_clipboard_events() {
+        // egui-winit never emits Key::C / Key::V for Ctrl+C / Ctrl+V: it
+        // pushes Event::Copy / Event::Paste instead. Both paths must work.
+        let mut copy = egui::InputState::default();
+        copy.modifiers = egui::Modifiers::CTRL;
+        copy.events.push(egui::Event::Copy);
+        assert!(copy_nodes_shortcut(&copy));
+
+        let mut paste = egui::InputState::default();
+        paste.modifiers = egui::Modifiers::CTRL;
+        paste.events
+            .push(egui::Event::Paste("Noda: 1 node(s)".into()));
+        assert!(paste_nodes_shortcut(&paste));
+
+        let mut bare_copy = egui::InputState::default();
+        bare_copy.events.push(egui::Event::Copy);
+        assert!(!copy_nodes_shortcut(&bare_copy));
+
+        let mut bare_paste = egui::InputState::default();
+        bare_paste
+            .events
+            .push(egui::Event::Paste("text".into()));
+        assert!(!paste_nodes_shortcut(&bare_paste));
+    }
+
+    #[test]
     fn alt_i_creates_an_instance_and_ctrl_alt_i_does_not() {
         assert!(instance_shortcut(&key_input(
             egui::Key::I,
@@ -9448,7 +10409,6 @@ mod tests {
     fn existing_plain_node_creation_shortcuts_are_unchanged() {
         let cases = [
             (egui::Key::M, NodeKind::Merge),
-            (egui::Key::V, NodeKind::Viewer),
             (egui::Key::O, NodeKind::Roto),
             (egui::Key::G, NodeKind::Grade),
         ];
@@ -9458,6 +10418,11 @@ mod tests {
                 Some(kind)
             );
         }
+        assert_eq!(
+            plain_create_node_kind(&key_input(egui::Key::V, egui::Modifiers::NONE)),
+            None,
+            "V now routes the selected node to a Viewer instead of creating one"
+        );
         assert_eq!(
             plain_create_node_kind(&key_input(egui::Key::O, egui::Modifiers::CTRL)),
             None
@@ -9746,6 +10711,22 @@ mod tests {
     }
 
     #[test]
+    fn selected_corner_pin_gets_a_viewer_gizmo_role() {
+        let mut graph = Graph::new();
+        let plate = graph.add_node(NodeKind::Background, [0.0, 0.0]);
+        let corner = graph.add_node(NodeKind::CornerPin, [120.0, 0.0]);
+        graph.connect(plate, corner, 0).unwrap();
+        assert_eq!(
+            viewer_edit_role(&graph, Some(corner)),
+            Some((corner, "corner_pin"))
+        );
+
+        let crop = graph.add_node(NodeKind::Crop, [240.0, 0.0]);
+        graph.connect(corner, crop, 0).unwrap();
+        assert_eq!(viewer_edit_role(&graph, Some(crop)), Some((crop, "crop")));
+    }
+
+    #[test]
     fn scaled_format_never_produces_zero_dimensions() {
         let fmt = Format {
             width: 2,
@@ -9906,6 +10887,19 @@ mod tests {
     #[test]
     fn picked_viewer_colours_write_and_clamp_the_target_grade_swatch() {
         let mut node = Node::new(1, NodeKind::Grade, "Grade1".into(), [0.0, 0.0]);
+        // Black Point is the reported case: a mid-grey viewer sample must be
+        // stored as straight scene-linear RGB, not collapsed to black.
+        let label = apply_picked_color(
+            &mut node,
+            "black_point",
+            [0.2, 0.5, 0.9, 1.0],
+            1,
+            false,
+        )
+        .unwrap();
+        assert_eq!(label, "Black Point");
+        assert_eq!(node.c("black_point"), [0.2, 0.5, 0.9, 1.0]);
+
         let label = apply_picked_color(&mut node, "lift", [10.0, -10.0, 0.5, 1.0], 1, false)
             .unwrap();
         assert_eq!(label, "Lift");
@@ -10311,6 +11305,63 @@ mod tests {
     }
 
     #[test]
+    fn edit_space_map_honours_custom_roto_format() {
+        let mut project = Project::default();
+        project.format = Format {
+            width: 1920,
+            height: 1080,
+            ..Format::default()
+        };
+        let roto = project.graph.add_node(NodeKind::Roto, [0.0, 0.0]);
+        {
+            let node = project.graph.node_mut(roto).unwrap();
+            node.param_mut("output_format").unwrap().value =
+                Value::Enum(engine::roto::OUTPUT_FORMAT_CUSTOM);
+            node.param_mut("output_width").unwrap().value = Value::Int(3840);
+            node.param_mut("output_height").unwrap().value = Value::Int(2160);
+        }
+        let file = project.graph.add_node(NodeKind::FileIn, [200.0, 0.0]);
+        let viewer = project.graph.add_node(NodeKind::Viewer, [400.0, 0.0]);
+        // The Roto drives FileIn's Mask socket, exactly like ProbRoto.noda.
+        project.graph.connect(roto, file, 0).unwrap();
+        project.graph.connect(file, viewer, 0).unwrap();
+        project.viewer = Some(viewer);
+
+        let map = SlateApp::edit_space_map(&project, roto, [3840, 2160]);
+        assert!(map.is_identity(), "UHD Roto over a UHD plate must stay registered: {map:?}");
+        let screen = map.to_viewer([0.63, 0.35]);
+        assert!((screen[0] - 0.63).abs() < 1e-6);
+        assert!((screen[1] - 0.35).abs() < 1e-6);
+    }
+
+    #[test]
+    fn edit_space_map_uses_masked_node_format_for_project_roto() {
+        let mut project = Project::default();
+        project.format = Format {
+            width: 1920,
+            height: 1080,
+            ..Format::default()
+        };
+        let roto = project.graph.add_node(NodeKind::Roto, [0.0, 0.0]);
+        let file = project.graph.add_node(NodeKind::FileIn, [200.0, 0.0]);
+        let viewer = project.graph.add_node(NodeKind::Viewer, [400.0, 0.0]);
+        // ProbRoto2.noda: Project-format Roto on a UHD plate's Mask socket.
+        // apply_mask rasterises it at the plate size, not the project size.
+        project.graph.connect(roto, file, 0).unwrap();
+        project.graph.connect(file, viewer, 0).unwrap();
+        project.viewer = Some(viewer);
+
+        let map = SlateApp::edit_space_map(&project, roto, [3840, 2160]);
+        assert!(
+            map.is_identity(),
+            "project Roto used as a UHD plate mask must stay registered: {map:?}"
+        );
+        let screen = map.to_viewer([0.63, 0.35]);
+        assert!((screen[0] - 0.63).abs() < 1e-6);
+        assert!((screen[1] - 0.35).abs() < 1e-6);
+    }
+
+    #[test]
     fn camera_solve_snapshot_copies_only_solved_channels() {
         let mut graph = Graph::new();
         let camera = graph.add_node_named(NodeKind::Camera3D, "Cam", [0.0, 0.0]);
@@ -10442,5 +11493,43 @@ mod tests {
             None,
             "without any FileIn target the drop must create a new reader"
         );
+    }
+
+    #[test]
+    fn opening_a_project_queues_only_missing_file_proxies() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("noda-load-proxies-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("plate.png");
+        std::fs::write(&source, b"not-a-real-image").unwrap();
+
+        let mut project = Project::default();
+        let id = project.graph.add_node(NodeKind::FileIn, [10.0, 20.0]);
+        {
+            let node = project.graph.node_mut(id).unwrap();
+            node.set_text("path", &source.to_string_lossy());
+            node.param_mut("proxy").unwrap().value = Value::Bool(true);
+            node.param_mut("proxy_scale").unwrap().value = Value::Enum(1);
+        }
+        let pending = SlateApp::missing_proxy_sources(&project, 0);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].0, id);
+        assert_eq!(pending[0].1, source);
+
+        let proxy = engine::file_proxy::proxy_path(&source, 2, "");
+        std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+        std::fs::write(&proxy, b"already-built").unwrap();
+        assert!(SlateApp::missing_proxy_sources(&project, 0).is_empty());
+
+        project.graph.node_mut(id).unwrap().param_mut("proxy_scale").unwrap().value = Value::Enum(0);
+        assert!(
+            SlateApp::missing_proxy_sources(&project, 0).is_empty(),
+            "Full proxy scale must not create proxy files"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

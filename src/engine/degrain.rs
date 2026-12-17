@@ -18,6 +18,17 @@ pub struct DegrainParams {
     pub motion_threshold: f32,
     pub edge_threshold: f32,
     pub mix: f32,
+    /// Multiplier on the automatically estimated noise level. 0 disables
+    /// profile-derived thresholds and falls back to the legacy edge protection.
+    pub profile_gain: f32,
+    /// Spatial reduction applied to chrominance detail. Luma keeps the older
+    /// `spatial_amount` control so existing comps retain their look.
+    pub chroma_amount: f32,
+    /// Fraction of whole-frame brightness drift removed before temporal
+    /// comparison. 1 removes all measured global flicker.
+    pub flicker_amount: f32,
+    /// Conservative unsharp mask applied after denoising.
+    pub sharpen_amount: f32,
 }
 
 impl Default for DegrainParams {
@@ -31,6 +42,10 @@ impl Default for DegrainParams {
             motion_threshold: 0.08,
             edge_threshold: 0.12,
             mix: 1.0,
+            profile_gain: 1.0,
+            chroma_amount: 0.55,
+            flicker_amount: 0.25,
+            sharpen_amount: 0.0,
         }
     }
 }
@@ -66,6 +81,76 @@ fn motion(current: [f32; 4], other: [f32; 4]) -> f32 {
     m
 }
 
+/// Estimate per-channel noise amplitude from high-frequency residuals in
+/// locally flat parts of the frame. The estimate is deliberately conservative:
+/// it is a threshold hint, not a copy of any vendor profile format.
+fn noise_profile(img: &Image) -> [f32; 3] {
+    let len = img.px.len();
+    if len == 0 {
+        return [0.01, 0.01, 0.01];
+    }
+    let planes = [
+        depth_map::box_blur(
+            &img.px.iter().map(|p| finite_or(p[0], 0.0)).collect::<Vec<_>>(),
+            img.w,
+            img.h,
+            1,
+        ),
+        depth_map::box_blur(
+            &img.px.iter().map(|p| finite_or(p[1], 0.0)).collect::<Vec<_>>(),
+            img.w,
+            img.h,
+            1,
+        ),
+        depth_map::box_blur(
+            &img.px.iter().map(|p| finite_or(p[2], 0.0)).collect::<Vec<_>>(),
+            img.w,
+            img.h,
+            1,
+        ),
+    ];
+    let luma: Vec<f32> = img
+        .px
+        .iter()
+        .map(|p| ops::luma([p[0], p[1], p[2], p[3]]))
+        .collect();
+    let mut flat_sum = [0.0f32; 3];
+    let mut flat_count = 0usize;
+    let mut all_sum = [0.0f32; 3];
+    for i in 0..len {
+        let x = i % img.w;
+        let y = i / img.w;
+        let x0 = x.saturating_sub(1);
+        let x1 = (x + 1).min(img.w - 1);
+        let y0 = y.saturating_sub(1);
+        let y1 = (y + 1).min(img.h - 1);
+        let grad = (luma[y * img.w + x1] - luma[y * img.w + x0])
+            .abs()
+            .max((luma[y1 * img.w + x] - luma[y0 * img.w + x]).abs());
+        let flat = grad < 0.04;
+        for k in 0..3 {
+            let residual = (finite_or(img.px[i][k], 0.0) - planes[k][i]).abs();
+            all_sum[k] += residual;
+            if flat {
+                flat_sum[k] += residual;
+            }
+        }
+        if flat {
+            flat_count += 1;
+        }
+    }
+    let denom_flat = flat_count.max(1) as f32;
+    let denom_all = len as f32;
+    let mut out = [0.01f32; 3];
+    for k in 0..3 {
+        let flat = flat_sum[k] / denom_flat;
+        let all = all_sum[k] / denom_all;
+        let value = if flat_count >= len / 20 { flat } else { all };
+        out[k] = value.max(0.001).min(0.5);
+    }
+    out
+}
+
 /// Signed frame offset for a neighbour slot. Slots are ordered oldest to
 /// newest with the current frame omitted.
 fn neighbour_offset(slot: usize, radius: usize) -> i32 {
@@ -76,12 +161,24 @@ fn neighbour_offset(slot: usize, radius: usize) -> i32 {
     }
 }
 
+fn mean_luma(img: &Image) -> f32 {
+    if img.px.is_empty() {
+        return 0.0;
+    }
+    img.px
+        .iter()
+        .map(|p| ops::luma([p[0], p[1], p[2], p[3]]))
+        .sum::<f32>()
+        / img.px.len() as f32
+}
+
 fn temporal_stage(
     current: &Image,
     neighbours: &[Option<&Image>],
     radius: usize,
     amount: f32,
     threshold: f32,
+    flicker_amount: f32,
 ) -> Vec<[f32; 4]> {
     let len = current.px.len();
     let mut result: Vec<[f32; 4]> = current.px.iter().copied().map(clean_px).collect();
@@ -99,6 +196,10 @@ fn temporal_stage(
         }
         let offset = neighbour_offset(slot, radius);
         let time_weight = 1.0 / (offset.abs() + 1) as f32;
+        // Whole-frame brightness drift is not noise. Removing a fraction of
+        // it before comparison stops flicker from being averaged into moving
+        // detail as if it were camera noise.
+        let flicker_delta = (mean_luma(img) - mean_luma(current)) * flicker_amount;
         // One neighbour at a time keeps the temporal accumulation order
         // identical; pixels inside that neighbour are independent.
         sums.par_iter_mut()
@@ -115,8 +216,9 @@ fn temporal_stage(
                     return;
                 }
                 *weight_out += weight;
-                let px = clean_px(*other_px);
+                let mut px = clean_px(*other_px);
                 for k in 0..3 {
+                    px[k] -= flicker_delta;
                     sum[k] += px[k] * weight;
                 }
             });
@@ -141,12 +243,17 @@ fn spatial_stage(
     radius: usize,
     amount: f32,
     edge_threshold: f32,
+    profile: [f32; 3],
+    profile_gain: f32,
+    chroma_amount: f32,
+    sharpen_amount: f32,
 ) -> Vec<[f32; 4]> {
     let len = stage.len();
     let mut result = stage.to_vec();
-    if amount <= 0.0 || radius == 0 || len == 0 {
+    if len == 0 || (amount <= 0.0 && sharpen_amount <= 0.0) {
         return result;
     }
+    let radius = if radius == 0 { 1 } else { radius };
 
     let mut planes = [Vec::new(), Vec::new(), Vec::new()];
     for k in 0..3 {
@@ -156,6 +263,12 @@ fn spatial_stage(
         depth_map::box_blur(&planes[0], w, h, radius),
         depth_map::box_blur(&planes[1], w, h, radius),
         depth_map::box_blur(&planes[2], w, h, radius),
+    ];
+    let broad_radius = radius.saturating_mul(2).max(1);
+    let broad = [
+        depth_map::box_blur(&planes[0], w, h, broad_radius),
+        depth_map::box_blur(&planes[1], w, h, broad_radius),
+        depth_map::box_blur(&planes[2], w, h, broad_radius),
     ];
     let luma: Vec<f32> = stage
         .par_iter()
@@ -181,10 +294,55 @@ fn spatial_stage(
                 .abs()
                 .max((luma[yb * w + x] - luma[ya * w + x]).abs());
             let edge = g1.min(g2);
-            let protect = 1.0 - ops::smoothstep(edge_threshold, edge_hi, edge);
-            let t = amount * protect.clamp(0.0, 1.0);
+            let edge_protect = (1.0 - ops::smoothstep(edge_threshold, edge_hi, edge)).clamp(0.0, 1.0);
+            let thresholds = [
+                profile[0] * profile_gain.max(0.0),
+                profile[1] * profile_gain.max(0.0),
+                profile[2] * profile_gain.max(0.0),
+            ];
+            let luma_residual = (luma[i]
+                - ops::luma([
+                    blurred[0][i],
+                    blurred[1][i],
+                    blurred[2][i],
+                    stage[i][3],
+                ]))
+            .abs();
+            let luma_profile = if thresholds[0] > 0.0 {
+                1.0 - ops::smoothstep(thresholds[0] * 0.5, thresholds[0] * 1.5, luma_residual)
+            } else {
+                1.0
+            };
+            let weights = [0.2126f32, 0.7152f32, 0.0722f32];
             for k in 0..3 {
-                out_row[x][k] = stage[i][k] + (blurred[k][i] - stage[i][k]) * t;
+                let residual = (stage[i][k] - blurred[k][i]).abs();
+                let profile_protect = if thresholds[k] > 0.0 {
+                    1.0 - ops::smoothstep(thresholds[k] * 0.5, thresholds[k] * 1.5, residual)
+                } else {
+                    1.0
+                };
+                let band_protect = if thresholds[k] > 0.0 {
+                    1.0 - ops::smoothstep(
+                        thresholds[k] * 1.5,
+                        thresholds[k] * 3.0,
+                        (blurred[k][i] - broad[k][i]).abs(),
+                    )
+                } else {
+                    1.0
+                };
+                let luma_mix = amount * edge_protect * luma_profile.max(profile_protect);
+                let chroma_mix = chroma_amount.max(0.0).min(1.0)
+                    * edge_protect
+                    * profile_protect
+                    * (1.0 - weights[k]);
+                let t = (luma_mix * weights[k] + chroma_mix)
+                    * if thresholds[k] > 0.0 { band_protect.max(0.25) } else { 1.0 };
+                let mut filtered = stage[i][k] + (blurred[k][i] - stage[i][k]) * t.clamp(0.0, 1.0);
+                if sharpen_amount > 0.0 {
+                    let detail = filtered - broad[k][i];
+                    filtered += detail * sharpen_amount.max(0.0).min(0.5) * edge_protect;
+                }
+                out_row[x][k] = filtered;
             }
             out_row[x][3] = stage[i][3];
         }
@@ -218,6 +376,15 @@ pub fn render(current: &Image, neighbours: &[Option<&Image>], p: &DegrainParams)
     let spatial_amount = clamp01(p.spatial_amount);
     let motion_threshold = clamp01(p.motion_threshold);
     let edge_threshold = clamp01(p.edge_threshold);
+    let profile_gain = if p.profile_gain.is_finite() {
+        p.profile_gain.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
+    let chroma_amount = clamp01(p.chroma_amount);
+    let flicker_amount = clamp01(p.flicker_amount);
+    let sharpen_amount = clamp01(p.sharpen_amount).min(0.5);
+    let profile = noise_profile(current);
 
     let temporal = if method == 2 {
         out.px.iter().copied().map(clean_px).collect()
@@ -228,6 +395,7 @@ pub fn render(current: &Image, neighbours: &[Option<&Image>], p: &DegrainParams)
             radius,
             temporal_amount,
             motion_threshold,
+            flicker_amount,
         )
     };
     let filtered = if method == 1 {
@@ -240,6 +408,10 @@ pub fn render(current: &Image, neighbours: &[Option<&Image>], p: &DegrainParams)
             spatial_radius,
             spatial_amount,
             edge_threshold,
+            profile,
+            profile_gain,
+            chroma_amount,
+            sharpen_amount,
         )
     };
 
@@ -314,12 +486,40 @@ mod tests {
     }
 
     #[test]
+    fn flicker_reduction_suppresses_whole_frame_brightness_steps() {
+        let current = flat(8, 8, 0.0);
+        let neighbour = flat(8, 8, 0.5);
+        let neighbours = [Some(&neighbour), Some(&neighbour)];
+
+        let mut legacy = DegrainParams::default();
+        legacy.method = 1;
+        legacy.temporal_amount = 1.0;
+        legacy.spatial_amount = 0.0;
+        legacy.motion_threshold = 1.0;
+        legacy.flicker_amount = 0.0;
+        let without = render(&current, &neighbours, &legacy);
+
+        let mut compensated = legacy.clone();
+        compensated.flicker_amount = 0.25;
+        let with = render(&current, &neighbours, &compensated);
+
+        assert!((without.px[0][0] - 0.5).abs() < 1e-5, "{:?}", without.px[0]);
+        assert!(
+            (with.px[0][0] - 0.375).abs() < 1e-5,
+            "global brightness step should be treated as flicker: {:?}",
+            with.px[0]
+        );
+    }
+
+    #[test]
     fn spatial_stage_removes_impulse_but_keeps_sustained_edges() {
         let mut impulse = flat(9, 9, 0.0);
         impulse.px[4 * 9 + 4][0] = 1.0;
         let mut p = DegrainParams::default();
         p.method = 2;
         p.spatial_amount = 1.0;
+        p.chroma_amount = 1.0;
+        p.profile_gain = 0.0; // legacy impulse-removal path
         p.edge_threshold = 0.0;
         let smoothed = render(&impulse, &[], &p);
         assert!(smoothed.px[4 * 9 + 4][0] < 0.25);

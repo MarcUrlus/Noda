@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 0.22. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.1. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -10,8 +10,8 @@ Noda est un compositeur nodal en Rust. Il importe des images fixes, des
 séquences et des vidéos, applique des opérateurs 2D et 3D, puis écrit le
 résultat vers le viewer ou vers le disque. Le projet est un fichier JSON
 `.noda` : il contient le graphe, les paramètres, les clés d’animation, les
-expressions et les réglages de couleur. Les anciens projets `.slt`, `.slate`,
-`.shk`, `.cfp` et `.json` peuvent encore être ouverts.
+expressions et les réglages de couleur. Les anciens fichiers de projet peuvent
+encore être ouverts.
 
 Master laisse volontairement deux chantiers de côté : **VDB Volume** et **3D
 Camera Tracker**. Leurs nodes se chargent encore depuis les
@@ -23,7 +23,9 @@ constante correspondante dans `src/model/node.rs`.
 La distribution portable Windows fonctionne sans installation ni droits
 administrateur. `noda.exe --selftest` rend une image de référence et permet de
 vérifier rapidement une installation. Le moteur lit les EXR multicanaux, les
-séquences DPX/TIFF et, avec FFmpeg, les films et les codecs de sortie.
+séquences DPX/TIFF et, avec FFmpeg, les films et les codecs de sortie. Le ZIP
+portable Windows contient FFmpeg dans `ffmpeg/bin` ; Noda le trouve aussi à
+côté de `noda.exe`, dans le `PATH`, ou via `FFMPEG` / `FFPROBE`.
 
 ## 2. Principes fondamentaux
 
@@ -32,8 +34,19 @@ séquences DPX/TIFF et, avec FFmpeg, les films et les codecs de sortie.
 Un node est un opérateur ; une liaison (« noodle ») transmet une image ou des
 données. L’évaluation est *pull-based* : le viewer ou le FileOut demande une
 frame à son entrée, chaque node ne calcule que ce dont il a besoin, et un cache
-LRU borné évite de recalculer les branches inchangées. Le cache est indexé par
+LRU évite de recalculer les branches inchangées. Le cache garde jusqu’à 1 Gio
+d’images calculées et 512 Mio de sources décodées, assez pour conserver les
+intermédiaires d’un comp 4K ramifié pendant une manipulation. Il est indexé par
 `(node, frame, largeur, hauteur)`.
+
+Un `Reformat` ou un `Merge` sert aussi de **point de reprise** : lorsque tout ce
+qui l’alimente est indépendant du temps, son dernier résultat est conservé comme
+instantané et réutilisé aux frames suivantes. Le comp amont n’est donc pas
+recalculé à chaque frame. L’instantané est abandonné dès qu’un node en amont
+change (paramètre, liaison, bypass), dès que le format ou la configuration
+couleur change, ou dès qu’une source animée (vidéo, séquence, keyframe) entre
+dans la branche. Le cache d’instantanés utilise au plus la moitié du budget du
+cache de rendu.
 
 Il n’existe pas de « scène 3D » séparée : une scène est une **lecture du
 graphe**. `Scanline Render` consulte un `3D Scene`, lequel rassemble caméra,
@@ -71,8 +84,10 @@ Les ports sont disposés pour une lecture verticale : l’entrée principale
 (**Input**, **Source**, **Background/B**) est en haut, le premier plan
 (**Foreground/A**) à gauche, le masque à droite, la sortie en bas. Les noodles
 partent du bas et aimantent l’entrée compatible la plus proche dans un rayon
-de 28 px. Le code couleur distingue les types de sockets : image, matte et
-données (tracks, scène, matériau, caméra).
+de 28 px. Les noodles sont toujours gris : leur couleur ne signale aucune
+erreur. Le code couleur ne s’applique qu’aux pastilles des ports, pour
+distinguer les types de sockets : image, matte et données (tracks, scène,
+matériau, caméra).
 
 Un `Ctrl`+clic sur un noodle insère un `Null`. Glisser un node existant sur un
 noodle l’insère entre les deux extrémités. `Alt`+clic sur un port ou un noodle
@@ -102,6 +117,18 @@ Un paramètre peut aussi porter une expression native ou Python. La console
 (« class name »), par exemple `Blur1.radius`. Les expressions sont évaluées
 avant les clés et partagent le même cache de rendu.
 
+Tous les nodes peuvent maintenant être renommés depuis le panneau **Paramètres**
+ainsi que depuis le Graph Editor. Le nom du node en haut de l’inspecteur est un
+champ éditable : Entrée ou clic ailleurs valide, Échap annule. Il utilise les
+mêmes règles de noms uniques et réécrit les références d’expressions natives ou
+Python exactement comme un renommage sur le canvas, afin que les liens
+d’animation et les appels `node("Name")` continuent de fonctionner.
+
+L’en-tête de chaque node contient aussi un bouton **Info**. Il ouvre une
+fenêtre flottante avec la description de l’outil, les notes de workflow et les
+explications longues ; ces textes ne sont plus écrits directement dans le
+panneau Paramètres. Fermez la fenêtre avec son bouton **Close** ou son ×.
+
 ### 2.6 Couleur et display
 
 Noda intègre son propre moteur compatible OpenColorIO. La configuration ACES
@@ -118,9 +145,14 @@ le rendu. Le node `ColorSpace` convertit entre espaces nommés de la config.
 
 `FileOut` est un sink terminal : une seule entrée image, ni Masque ni sortie.
 Son inspecteur propose **Render** pour la frame courante et **Range** pour la
-plage de rendu. Avant l’écriture, l’image est ajustée au format du projet ; un
-plate 4K dans un projet 1080p est donc redimensionné et l’opération est
-signalée dans la barre d’état.
+sélection Timeline entre le point d’entrée vert et le point de sortie rouge, et
+non pour la plage de rendu du projet (B). Les deux boutons rendent en tâche de
+fond et affichent une carte `FILE OUT Rendering` sur le viewer. La sortie garde
+la résolution de l’image entrante : un plate 4K dans un projet 1080p exporte en
+4K. Insérez `Reformat` avant FileOut si vous voulez un livrable au format du
+projet. Le Format choisi commande l’encodage et l’extension : Render écrit aussi
+ce format, avec un film d’une frame numéroté pour les formats film afin de ne
+pas écraser le clip Range.
 
 Les formats disponibles incluent PNG 8/16 bits, TIFF 8/16 bits, TGA, EXR
 half/float, DPX, MP4 H.264/H.265, MOV ProRes 422 LT/HQ, ProRes 4444, DNxHD et
@@ -143,10 +175,16 @@ viewer ne consomment pas d’historique.
 | --- | --- |
 | Menu haut | File, Edit, Tools, Viewers, Render, Workspace, Help. |
 | Node View | Graphe, Dope Sheet et Curve Editor. Clic ou drag dans le vide désélectionne ; `F` cadre ; `J` ouvre les bookmarks, `Ctrl+J` en ajoute un. |
-| Viewer | Image, alpha, LUT, exposition, gamma, vue OCIO, zoom/pan, sonde de pixel. Les onglets 3D proposent 1, 2 ou 4 vues et des gizmos. |
-| Tools | Tablette à neuf catégories : Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX. Clic droit dans le graphe ouvre la même liste dans un menu cherchant et groupé par catégorie. |
-| Parameters | Inspecteur du node sélectionné : Controls, sections propres, Mask, Inputs, Strength. Onglets Script, Project et Info. |
+| Viewer | RGB/RGBA et canaux R/G/B/A séparés, alpha, LUT, exposition, gamma, vue OCIO, zoom/pan, sonde de pixel. Le menu Layout de l’en-tête — ainsi que le clic droit sur l’image et sur chaque vue 3D — propose 1, 2 ou 4 vues pour les panneaux image comme 3D, avec des gizmos. En mode 2 ou 4 vues, chaque panneau image secondaire a son menu `Source` : choisissez n’importe quel node du graphe ou `Follow Viewer` ; chaque panneau garde son image, son zoom et son fit. Revenir à `1` rend la main au Viewer principal d’édition. |
+| Tools | Tablette à neuf catégories : Image, Color, Filter, Key, Layer, Transform, 3D, Other, OFX. `Tab` dans le graphe ouvre la même liste dans un menu cherchant et groupé par catégorie ; le clic droit n’ouvre que le menu contextuel du node / du backdrop. |
+| Parameters | Inspecteur du node sélectionné : nom du node éditable dans l’en-tête, Controls, sections propres, Mask, Inputs, Strength. Onglets Script, Project et Info. |
 | Timeline | Transport, frame courante, règle, marqueurs In/Out, progression de rendu. `B` sans sélection ouvre les réglages projet. |
+
+Le menu de canaux du Viewer distingue **RGB** (opaque, alpha ignoré) de
+**RGBA** (alpha conservé). Les deux vues respectent l’état alpha stocké dans
+l’image : un RGB prémultiplié est divisé par l’alpha, alors qu’un RGB droit ou
+opaque est affiché tel quel. Les vues **R**, **G** et **B** montrent toujours
+des valeurs de canal droites.
 
 Quatre workspaces sont disponibles via le menu **Workspace**. Chaque panneau
 peut être détaché dans une vraie fenêtre Windows, redimensionné, maximisé puis
@@ -191,10 +229,13 @@ est partagée par tous les projets.
 | `F` | Cadrer la sélection, ou tous les nodes, ou la plage de la timeline |
 | `A` | Basculer Graph ↔ éditeur d’animation |
 | `K` | Keyer tous les paramètres du node sélectionné |
-| `M` / `V` / `O` / `G` / `T` | Ajouter Merge / Viewer / Roto / Grade / Transform |
+| `M` / `O` / `G` / `T` | Ajouter Merge / Roto / Grade / Transform |
+| `V` | Connecter le node sélectionné au Viewer 1, en le créant si besoin |
+| `V` puis `2`–`9` (`V2`…`V9`) | Rediriger cette sélection vers le Viewer numéroté correspondant |
 | `1`–`9` | Afficher le Viewer correspondant |
-| `Shift+X` | Inverser Foreground et Background d’un Merge/Under/ZCompose/Lightwrap |
+| `Shift+X` | Inverser Foreground et Background d’un Merge/ZCompose/Lightwrap |
 | `Ctrl+click` noodle | Insérer un Null |
+| `Ctrl+click` node | Retirer un node de la sélection (ou le rajouter) |
 | `Alt+click` port | Déconnecter |
 
 La liste complète et maintenue des raccourcis est
@@ -240,10 +281,12 @@ Sur `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model` et
 Le tiroir Scale — ou Size pour 3D Card — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
-**3D Model** ajoute aussi **Unify XYZ** à côté de Lock Scale : une fois cochée,
-toute modification de Scale X/Y/Z, y compris le glissement du gizmo 3D
-correspondant, écrit la même valeur sur les trois axes. Les autres nodes 3D
-gardent des axes indépendants.
+**3D Model** ajoute aussi **Uniform Scale** à côté de Lock Scale, dans le tiroir
+Scale comme dans la barre d’outils de la vue 3D : une fois cochée, toute
+modification de Scale X/Y/Z, y compris le glissement d’une poignée d’axe du
+gizmo 3D, écrit la même valeur sur les trois axes. La poignée carrée au centre
+du gizmo met toujours l’échelle uniformément. Les autres nodes 3D gardent des
+axes indépendants.
 
 La vue 3D propose **Textured** et **Lit**. Les plans et les modèles montrent
 leur plaque de couleur, et les lumières de la scène colorent et atténuent les
@@ -278,14 +321,25 @@ haut.
 
 - **Rôle :** Lire une image fixe, une vidéo ou un jeu complet de canaux EXR depuis le disque.
 - **Connecteurs :** `Mask`
-- **Réglages :** `File`, `Premultiply`, `Input Space`, `Sequence › Image Sequence`, `Sequence › First File`, `Sequence › Last File`, `Sequence › Frame Step`, `Sequence › Timeline Start`.
+- **Réglages :** `File`, `Premultiply`, `Input Space`, `Sequence › Image Sequence`, `Sequence › First File`, `Sequence › Last File`, `Sequence › Frame Step`, `Sequence › Timeline Start`, `Proxy › Build / Use Proxies`, `Proxy › Proxy Scale`, `Proxy › Proxy Folder`.
+- **Proxies :** une image fixe dont le plus grand côté mesure au moins 4096 px génère automatiquement des PNG 1/2, 1/4 et 1/8 dans un dossier `NodaProxies` à côté du média. L’interaction lit **Proxy Scale** (1/4 par défaut) et le redimensionne à la taille d’interaction normale ; les rendus complets et les exports lisent toujours le fichier original. Le bouton **Proxy** à côté de **File** force la génération pour n’importe quelle image fixe. **Proxy Folder** change le dossier de sortie ; **Full** arrête la lecture des proxies sans supprimer les fichiers. À l’ouverture d’un projet, Noda reconstruit en arrière-plan les proxies manquants des `FileIn` dont **Use Proxies** est actif et dont **Proxy Scale** n’est pas **Full**, pour la frame courante. Les vidéos ne sont jamais copiées en proxies fixes.
 - **Glisser-déposer :** faites glisser des images ou des vidéos depuis l’Explorateur/Finder. Déposez sur un `FileIn` sous le curseur, ou sur le `FileIn` sélectionné, pour remplir ce node ; déposez ailleurs pour créer un nouveau `FileIn` à cet endroit. Les images numérotées sont immédiatement chargées en séquence avec la plage du projet, et les vidéos adoptent leur format, leur FPS et leur plage. Plusieurs fichiers sans lien créent un node chacun ; plusieurs frames d’une même série sont regroupées en une seule séquence. Les fichiers non média sont ignorés.
+- **Si FFmpeg manque :** la barre d’état indique que `ffmpeg.exe` / `ffprobe.exe` doivent être placés à côté de `noda.exe` ou dans `ffmpeg/bin`, ou que `FFMPEG` / `FFPROBE` doivent pointer vers eux. Aucun droit administrateur n’est nécessaire pour le dossier portable.
 
 #### `FileOut`
 
 - **Rôle :** Écrire le résultat de l’arbre sur le disque.
 - **Connecteurs :** `Input`
 - **Réglages :** `File`, `Format`, `Frame Rate`.
+- **Render / Range :** les deux agissent sur ce FileOut. Render écrit la frame
+  courante ; Range écrit la sélection Timeline vert → rouge. Une carte
+  `FILE OUT Rendering` affiche la progression sur le viewer pendant le rendu.
+- **Format :** les deux boutons écrivent le format sélectionné. Pour un format
+  film, Render produit un clip d’une frame numéroté à la frame rate du node
+  (`Test.0018.mp4`) sans écraser le clip Range. Le format remplace aussi
+  l’extension du chemin : `out.png` devient `out.0001.exr` si EXR est choisi.
+- **Résolution :** les images fixes et les films héritent de la taille de
+  l’image entrante, indépendamment du format du projet.
 
 #### `Background`
 
@@ -321,7 +375,7 @@ haut.
 
 - **Rôle :** Formes de rotoscopie en calques, style Natron, avec plume et transformation.
 - **Connecteurs :** `Source` · `Mask`
-- **Réglages :** `Items › Shapes`, `Items › Layers`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Tracker Node`.
+- **Réglages :** `Format`, `Format › Width`, `Format › Height`, `Items › Shapes`, `Items › Layers`, `Items › Active Shape`, `Active Shape › Shape`, `Active Shape › Enable Feather`, `Active Shape › Feather`, `Active Shape › Invert`, `Active Shape › Points`, `Output › Components`, `Output › Mix`, `Motion Blur › Motion Blur`, `Motion Blur › Shutter`, `Motion Blur › Shutter Offset`, `Viewer › Overlay Color`, `Paint › Paint Tool`, `Paint › Size`, `Paint › Hardness`, `Paint › Spacing`, `Paint › Opacity`, `Paint › Edge Snap`, `Paint › Build Up`, `Paint › Pressure Opacity`, `Paint › Pressure Size`, `Paint › Pressure Hardness`, `Clone › Time Offset`, `Clone › Translate`, `Clone › Rotate`, `Clone › Scale`, `Clone › Center`, `Clone › Filter`, `Clone › Black Outside`, `Planar Track › Track Paint`, `Planar Track › Auto Tracker`, `Planar Track › Tracker Node`.
 
   Les calques restent des conteneurs plats : le parentage se règle sur les
   lignes de formes. Chaque ligne Bezier, Rectangle ou Circle propose un menu
@@ -329,14 +383,54 @@ haut.
   et lui fait hériter de la chaîne de transformations des formes parentes.
   L’ordre des lignes continue de décider du mélange : un enfant ne change pas
   de place dans la pile. Les traits Brush, Clone et Reveal ne peuvent pas être
-  parents. Les cycles, les liens entre calques et les références invalides sont
+  parents. Un swatch de couleur compact se trouve à droite du menu **Parent**
+  sur les lignes de formes : il ne modifie que la teinte RVB de l’item et ne
+  change jamais l’alpha du matte. Choisir une couleur passe **Components** en
+  `RGBA` pour rendre la teinte visible ; revenir à `Alpha` redonne un matte blanc.
+  Les cycles, les liens entre calques et les références invalides sont
   rejetés ; renommer un parent met à jour ses enfants. Le **TF** d’un calque
   transforme toujours tous ses items. Les items Rectangle, Ellipse et Bezier
   fermés affichent un gizmo central à trois poignées : le cercle bleu tourne,
   le carré doré met à l’échelle uniformément et le losange vert situé sous le
   centre déplace toute la forme via ses paramètres Translate. Déplacer un parent
-  avec cette poignée entraîne ses enfants. Rectangle et Ellipse utilisent tous
-  les points transformés et ne se déforment plus en rotation ou en scale non uniforme.
+  avec cette poignée entraîne ses enfants. Chaque forme visible affiche aussi un
+  petit **point mauve plein** à son vrai pivot, y compris après les
+  transformations du parent et du calque ; le point de l’item actif est légèrement
+  plus grand. La croix du gizmo marque le centre de la boîte englobante : le
+  point mauve est donc la référence pour voir le pivot stocké. Rectangle et
+  Ellipse utilisent tous les points transformés et ne se déforment plus en
+  rotation ou en scale non uniforme.
+
+  Le premier réglage de l’inspecteur est **Format**. **Project** conserve le
+  comportement historique au format du projet. **Input** utilise la taille
+  exacte du clip connecté à Source : un roto 8K reste donc 8K dans une comp
+  2K. **Custom** affiche **W** et **H** (1 à 16384) et ajuste Source, ainsi
+  que les frames décalées de Clone/Reveal, à ce format ; le mapping du tracker
+  planaire est évalué à la même taille de sortie. Ce réglage appartient au
+  node et est conservé après rechargement. L’overlay du Viewer et les éditions
+  à la souris utilisent ce même format : un roto Custom UHD reste aligné sur
+  une source UHD même si le format du projet est FHD. Lorsqu’un roto réglé sur
+  **Project** alimente le socket Mask d’un node, la matte est rasterisée à la
+  taille de sortie du node masqué ; l’overlay du Viewer et les éditions à la
+  souris suivent alors le format de cette source et non celui du projet. Une
+  comp FHD peut donc masquer une source UHD sans désaligner les formes.
+
+#### `WizaM`
+
+- **Rôle :** Outil Image d’extraction de matte par pinceau et segmentation classique par graphe.
+- **Connecteurs :** `Source` · `Mask`
+- **Réglages :** `Brush › Paint`, `Brush › Size`, `Brush › Hardness`, `Brush › Spacing`, `Segmentation › Iterations`, `Segmentation › Working Size`, `Segmentation › Foreground Balance`, `Segmentation › Edge Detail`, `Matte › Feather`, `Matte › Matte Gamma`, `Temporal › Propagate`, `Temporal › Source Frame`, `Temporal › Search Radius`, `Temporal › Block Size`, `Temporal › Block Step`.
+
+  Sélectionnez le node et peignez directement dans le viewer. Les traits verts
+  imposent le premier plan, les traits rouges l’arrière-plan ; chaque frame
+  conserve ses propres contraintes. `Clear frame` supprime les traits de la
+  frame courante et `Clear all` supprime toutes les frames. La matte est calculée
+  localement : modèles de couleur gaussiens, coupe de graphe, puis postérieurs de
+  couleur et filtre guidé respectant les contours. La V1 ne télécharge rien et
+  n’utilise aucun modèle IA. Pour un plan peint une seule fois, activez
+  **Propagate** et réglez **Source Frame** avec `Source = current` : les frames
+  sans traits empruntent une matte recalée par blocs, puis la recoupent sur leurs
+  propres pixels.
 
 #### `Text`
 
@@ -355,10 +449,11 @@ haut.
 - **Rôle :** Disposer des clips ou des plages de frames en grille de contact.
 - **Connecteurs :** `Input 1`
 - **Réglages :** `Grid › Resolution`, `Grid › Columns / Rows`, `Grid › Gap`, `Grid › Center in Cell`, `Grid › Row Order`, `Grid › Column Order`, `Frames › Frame Range`, `Frames › Absolute Frame Range`, `Selection › Enable Selection`, `Selection › Selection Input`, `Selection › Selection Frame`.
+- Le viewer utilise la `Resolution` propre à la grille : un `File In` en amont n’écrase plus les vignettes dans le format de la source.
 
 #### `Precomp`
 
-- **Rôle :** Rendre un projet .slt référencé ou ses frames pré-rendues.
+- **Rôle :** Rendre un projet .noda référencé ou ses frames pré-rendues.
 - **Connecteurs :** aucun
 - **Réglages :** `Project › Project File`, `Project › Output Node`, `Pre-render › Write Node`, `Pre-render › Pre-Render`, `Pre-render › Rendered Sequence`, `Pre-render › First Frame`, `Pre-render › Last Frame`, `Pre-render › On Error`.
 
@@ -414,9 +509,9 @@ haut.
 
 #### `Fade`
 
-- **Rôle :** Mettre l’opacité à l’échelle.
+- **Rôle :** Mélanger les RGB vers une couleur ; l’alpha entrant est conservé.
 - **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Opacity`, `Fade To`.
+- **Réglages :** `Amount`, `Fade To`.
 
 #### `Expand`
 
@@ -438,21 +533,15 @@ haut.
 
 #### `AdjustHSV`
 
-- **Rôle :** Décaler teinte, saturation et valeur.
+- **Rôle :** Décaler teinte, saturation et valeur. Les anciens nodes `HueCurves` migrent ici au chargement.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Hue`, `Saturation`, `Value`.
-
-#### `HueCurves`
-
-- **Rôle :** Rotation de teinte, saturation et gain.
-- **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Hue Rotate`, `Saturation`, `Gain`, `Mix`.
 
 #### `ColorCorrect`
 
 - **Rôle :** Étalonnage lift / gamma / gain.
 - **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Lift / Gamma / Gain › Lift`, `Lift / Gamma / Gain › Gamma`, `Lift / Gamma / Gain › Gain`, `Global › Saturation`, `Global › Mix`.
+- **Réglages :** `Lift / Gamma / Gain › Lift`, `Lift / Gamma / Gain › Gamma`, `Lift / Gamma / Gain › Gain`, `Global › Saturation`, ainsi que le `Strength` universel.
 
 #### `ColorSpace`
 
@@ -462,21 +551,25 @@ haut.
 
 #### `ColorLookup`
 
-- **Rôle :** Courbe de lookup noir / mi-blanc / blanc paramétrable par canal.
+- **Rôle :** Courbe de lookup noir / mi-blanc / blanc paramétrable par canal. Les deux points extrêmes se déplacent en Source et en Target ; un point extrême déplacé écrête la courbe hors de sa nouvelle plage source.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Curves › Master Curve`, `Curves › Red Curve`, `Curves › Green Curve`, `Curves › Blue Curve`, `Curves › Alpha Curve`, `Channels › Master`, `Channels › R`, `Channels › G`, `Channels › B`, `Channels › A`, `Curve › Range min`, `Curve › Range max`, `Curve › Display`, `Options › Master Curve Mode`, `Options › Luminance Math`, `Options › Clamp Black`, `Options › Clamp White`, `Options › (Un)premultiply`, `Options › Mix`.
 
 #### `Grade`
 
-- **Rôle :** Étalonnage point noir, point blanc et gamma.
+- **Rôle :** Étalonnage point noir, point blanc et gamma sur RGB uniquement ; l’alpha passe sans changement.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Range › Black Point`, `Range › White Point`, `Grade › Lift`, `Grade › Gain`, `Grade › Multiply`, `Grade › Offset`, `Grade › Gamma`, `Options › Reverse`, `Options › Clamp Black`, `Options › Clamp White`, `Options › Mix`.
+- **Picker :** stocke le RGB linéaire direct du viewer. Le swatch prévisualise cette valeur avec le transfert d’affichage sRGB : les demi-tons échantillonnés restent des gris visibles, et les valeurs HDR ne sont écrêtées que pour cet aperçu.
+- **Sélecteur de couleur :** tous les swatches, y compris ceux de Grade, ouvrent le même panneau : molette de teinte et triangle saturation/valeur, onglets RGB/HSV/Hex, champs et curseurs R/G/B/A, boutons `Add`/`Clear` et une grille de 20 couleurs enregistrées. Les valeurs linéaires HDR de Grade restent saisissables directement dans les champs RGB ; la molette et le Hex travaillent en 0–1 d’affichage. Les presets sont partagés par tous les nodes et conservés dans les préférences. Le panneau est compact ; `Échap` ou le bouton `×` le ferme.
 
 #### `ChannelsManager`
 
 - **Rôle :** Réorganiser les canaux RGBA ou sélectionner une couche EXR entière.
 - **Connecteurs :** `A` · `B` · `Mask`
-- **Réglages :** `Output › Output Layer`, `Output › UV Mapping`, `Channels › R`, `Channels › G`, `Channels › B`, `Channels › A`, `Channels › Set GBA From R`, `Output › Output Components`, `Options › Unpremultiply Output`.
+- **Réglages :** `Output › Output Layer`, `Output › UV Mapping`, `Channels › R`, `Channels › G`, `Channels › B`, `Channels › A`, `Channels › Set GBA From R`, `Output › Output Components`, `Output › Output Alpha State`.
+- **Output Alpha State :** `Premultiplied` (défaut), `Straight` ou `Opaque`. Noda suit la convention Natron : l’état voyage avec l’image et le Viewer ne divise le RGB par l’alpha que pour une image prémultipliée. Choisissez `Straight` pour garder un RGB visible avec `A = Zero`, et `Opaque` pour forcer l’alpha à un.
+- Les nodes couleur, blur, warp et transform conservent automatiquement cet état. Merge, KeyMix et les autres nodes de composition convertissent les entrées droites en prémultipliées à leur frontière. **Premult** / **Unpremult** avec `By = None` changent seulement l’état enregistré, pas les pixels.
 
 #### `ColorSuppress`
 
@@ -495,6 +588,15 @@ haut.
 - **Rôle :** Relighting d’un beauty avec lampe mobile, carte normale et passe de profondeur.
 - **Connecteurs :** `Input` · `Normal` · `Z` · `Mask`
 - **Réglages :** `Light › Light X`, `Light › Light Y`, `Light › Light Height`, `Light › Light Colour`, `Light › Diffuse`, `Light › Exposure (EV)`, `Light › Specular`, `Light › Shininess`, `Normal › Normal is DirectX`, `Normal › Normal Strength`, `Depth › Depth From`, `Depth › Depth Influence`, `Output › Mix`.
+
+#### `Relight3D`
+
+- **Rôle :** Relighting de type Nuke à partir d’une caméra 3D et des passes Normal / Z / Position.
+- **Connecteurs :** `Input` · `Camera` · `Normal` · `Z` · `Position` · `Mask`
+- **Caméra :** Connectez une `3D Camera` ou une `3D Scene` contenant une caméra. `Auto Camera` prend la première caméra du graphe ; sinon indiquez `Camera Node`.
+- **Passes :** `Normal › Normal Pass`, `Normal › Normal is DirectX`, `Normal › Normal Strength`, `Position Pass`, `Depth From`, `Depth Units`, `Depth Far`. `World Signed` correspond à l’AOV Normal natif du raytrace ; si Position manque, elle est reconstruite depuis le rayon caméra et Z.
+- **Lumières :** Quatre groupes `Light 1` à `Light 4` avec Enable, Type (Point / Directional), position, direction, couleur, intensité et rayon d’atténuation.
+- **Shading / Sortie :** `Ambient`, `Use Image as Albedo`, `Diffuse`, `Specular`, `Roughness`, `Output` (Replace / Add), `Mix`, plus `Mask` et `Strength` universels.
 
 ### 5.3 Filter
 
@@ -563,12 +665,36 @@ haut.
 - **Rôle :** Déformer une image avec une grille éditable directement dans le viewer.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Grid › Columns`, `Grid › Rows`, `Grid › Grid Points`, `Options › Clamp Source`, `Options › Mix`.
+- Les pixels hors de la grille déformée deviennent transparents, même avec une
+  source JPG opaque. La couverture de la grille multiplie l'alpha source : un
+  **Channels Manager** en amont réglé sur `Alpha = Zero` donne donc un résultat
+  entièrement transparent. Utilisez `A.Color.A` ou `One` pour ce canal. À
+  `Mix = 0`, l'image d'entrée reste inchangée.
+- **Animation :** les points de grille peuvent être keyés ou pilotés par une
+  expression héritée. Les boutons de presets Wiggle et Wave ont été retirés :
+  les déformations procédurales sont désormais dans le node `Deform`, tandis que
+  GridWarp reste un maillage éditable à la main. Les points aberrants restent
+  écrêtés dans leur voisinage de cellule, et l’overlay du viewer, le rendu et le
+  chargement de projet appliquent le même écrêtage à 0,6 cellule. Le rendu
+  n'attribue de couverture que lorsque la résolution inverse ramène le pixel
+  dans la cellule déformée : le bord extérieur reste donc transparent au lieu
+  d'être étiré depuis un échantillon de bord.
 
 #### `HeatDistortion`
 
 - **Rôle :** Déplacer les pixels avec un bruit procédural animé.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Amplitude`, `Scale`, `Octaves`, `Seed`, `Animation › Evolution`, `Animation › Direction`, `Options › Clamp Source`, `Options › Mix`.
+
+#### `Deform`
+
+- **Rôle :** Appliquer l’un de quatre déformateurs procéduraux, chacun dans son onglet.
+- **Connecteurs :** `Input` · `UV` · `Mask`
+- **Réglages :** `Options › Deformer`, `Options › Clamp Source`, `Options › Black Outside`, `Options › Mix`.
+- **Onglet Heat :** `Heat › Amplitude`, `Heat › Scale`, `Heat › Octaves`, `Heat › Seed`, `Heat › Evolution`, `Heat › Direction`.
+- **Onglet IDistort :** `IDistort › U Channel`, `IDistort › V Channel`, `IDistort › Alpha Channel`, `IDistort › Unpremultiply UV`, `IDistort › UV Offset`, `IDistort › UV Scale`, `IDistort › Filter`, `IDistort › Unpremultiply`. L’image UV est lue depuis le connecteur `UV`.
+- **Onglet Wobble :** `Wobble › Jaggedness`, `Wobble › Phase`, `Wobble › X Scale`, `Wobble › Y Scale`, `Wobble › Random Seed`, `Wobble › Strength`, `Wobble › Wobble`, `Wobble › Speed`. C’est la déformation irrégulière et douce vue dans Fusion ; son Strength est distinct du Strength universel.
+- **Onglet Wave :** `Wave › Amplitude`, `Wave › Cycles`, `Wave › Speed`, `Wave › Phase`, `Wave › Shape`, `Wave › Axis`, `Wave › Centre`, `Wave › Wavelength`. Shape propose `Linear` ou `Circular` ; en mode linéaire, Axis agit sur Both, X ou Y.
 
 #### `LensDistorsion`
 
@@ -598,7 +724,8 @@ haut.
 
 - **Rôle :** Réduire le bruit par rejet des frames voisines et filtrage spatial sensible aux contours.
 - **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Method › Method`, `Temporal › Neighbour Frames`, `Temporal › Temporal Amount`, `Temporal › Motion Threshold`, `Spatial › Spatial Amount`, `Spatial › Radius (px)`, `Spatial › Edge Threshold`, `Options › Mix`.
+- **Réglages :** `Method › Method`, `Temporal › Neighbour Frames`, `Temporal › Temporal Amount`, `Temporal › Motion Threshold`, `Temporal › Flicker Reduction`, `Spatial › Spatial Amount`, `Spatial › Radius (px)`, `Spatial › Edge Threshold`, `Spatial › Chroma Amount`, `Profile › Noise Profile Gain`, `Options › Smart Sharpen`, `Options › Mix`.
+- `Noise Profile Gain` met à l’échelle une estimation automatique du bruit dans les zones plates ; `0` retrouve l’ancienne protection par contours seulement. `Flicker Reduction` retire une partie de la dérive globale de luminosité avant la moyenne temporelle. `Smart Sharpen` est une correction unsharp légère et désactivée par défaut.
 
 #### `Normalize`
 
@@ -619,6 +746,12 @@ haut.
 - **Rôle :** Créer un matte à partir de la distance chromatique.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Key Colour`, `Tolerance`, `Softness`, `Spill Suppress`.
+- **Fonctionnement :** la luminance RVB est retirée avant de mesurer la
+  distance, afin que les zones d’écran ombrées et les couleurs neutres ou
+  sombres du sujet ne soient pas détourées. Le résultat est un matte de premier
+  plan prémultiplié : la couleur clé devient transparente et le sujet reste
+  opaque. `Spill Suppress` retire l’excédent du canal dominant de la couleur
+  clé.
 
 #### `DiffKey`
 
@@ -628,9 +761,12 @@ haut.
 
 #### `Speck`
 
-- **Rôle :** Keyer à clean plate style PIK / IBK, avec despill et masques.
+- **Rôle :** Keyer à clean plate de type IBK de Nuke, implémenté avec les contrôles et les conventions PIK, avec despill et masques.
 - **Connecteurs :** `Fg` · `PFg` · `C` · `Bg` · `InM` · `OutM` · `Mask`
 - **Réglages :** `Key › Screen Type`, `Key › Screen Colour`, `Key › No Key`, `Key › Red Weight`, `Key › Blue/Green Weight`, `Key › Alpha Bias`, `Despill › Despill Bias`, `Despill › Use Alpha Bias for Despill`, `Despill › Screen Subtraction`, `Screen Matte › Clamp`, `Screen Matte › Clip Black`, `Screen Matte › Clip White`, `Replace › Screen Replace`, `Replace › Screen Replace Colour`, `Replace › Source Alpha`, `Replace › Inside Replace`, `Replace › Inside Replace Colour`, `Background › Use Bg Luminance`, `Background › Use Bg Chroma`, `Background › Colorspace`, `Output › Output Mode`.
+- **Screen Type `Pick`** utilise **Screen Colour** comme référence et ignore le clip `C`, comme PIK. La clé est un matte de premier plan (0 sur fond vert pur, 1 sur le sujet) : Combined Matte, Premultiplied et Composite gardent donc le sujet au lieu du fond. **Alpha Bias** est une référence grise divisée dans PFg et la couleur d’écran avant le key ; ajouter le même biais aux deux entrées ne l’annule plus.
+- **Screen Subtraction** soustrait `(1 - matte) × couleur d’écran / despill bias`. Les pixels de premier plan opaque gardent donc leurs couleurs d’origine ; le biais de despill n’est plus ajouté comme une constante magenta.
+- **Screen Replace** et **Inside Replace** n’agissent que sur la partie du matte réellement relevée par **Clip Black/White** ou par le masque intérieur. Un sujet déjà opaque garde donc sa couleur, même si ces réglages sont en `Soft Color`.
 
 #### `SpeckColor`
 
@@ -658,17 +794,24 @@ haut.
 - **Connecteurs :** `Foreground` · `Background` · `Mask`
 - **Réglages :** `Opacity`, `Blend`.
 
-#### `Under`
+#### `MultiMerge`
 
-- **Rôle :** Composer sous un fond.
-- **Connecteurs :** `Foreground` · `Background` · `Mask`
-- **Réglages :** `Opacity`.
+- **Rôle :** Composer jusqu’à dix premiers plans matés sur un fond, dans l’ordre.
+- **Connecteurs :** `Background` (en haut) · `FG0`…`FG9` (à gauche) ·
+  `Mask0`…`Mask9` (à droite)
+- **Réglages :** tiroirs `FG0`…`FG9`, chacun avec `Blend`, `Opacity`,
+  `Mask Channel` et `Invert Mask`.
 
-#### `Mix`
-
-- **Rôle :** Mélange linéaire de deux entrées.
-- **Connecteurs :** `A` · `B` · `Mask`
-- **Réglages :** `Mix`.
+  Le fond entre par le haut et chaque FG numéroté par la gauche, comme les
+  objets d’un `Scene 3D`. Les FG utilisent la couleur jaune de Merge et les
+  mattes sa couleur bleue. Chaque FG possède son propre matte à droite :
+  `Mask0` appartient à `FG0`, `Mask1` à `FG1`, et ainsi de suite. Il n’y a pas
+  de connecteur `Mask` global supplémentaire : le premier matte est déjà
+  `Mask0`. Brancher un FG laisse une nouvelle paire FG/Matte libre, jusqu’à
+  FG9. Chaque matte s’applique à son FG avant que FG0 ne soit composé sur le
+  fond, puis FG1 sur le résultat, et ainsi de suite. Les boutons `+ FG` / `− FG`
+  de l’inspecteur ajoutent ou retirent une paire complète et contrôlent le
+  nombre de tiroirs FG affichés.
 
 #### `KeyMix`
 
@@ -702,9 +845,9 @@ haut.
 
 #### `Switch`
 
-- **Rôle :** Sélectionner une entrée parmi dix à chaque frame.
-- **Connecteurs :** `Input 1` · `Input 2`
-- **Réglages :** `Input`.
+- **Rôle :** Sélectionner une entrée parmi un nombre illimité de sources à chaque frame.
+- **Connecteurs :** `Input 0` · `Input 1`, avec `+ Input` / `− Input` pour ajouter ou retirer des connecteurs sans limite haute.
+- **Réglages :** `Input` (index de source en base zéro, keyé par paliers).
 
 ### 5.6 Transform
 
@@ -719,6 +862,7 @@ haut.
 - **Rôle :** Modifier le timing d’un clip avec une vitesse et une courbe de warp.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Timing › Reverse Input`, `Timing › Speed`, `Warp › Warp Curve`, `Sampling › Filter`.
+- Les points de la courbe peuvent devenir Bezier avec des poignées tangentes comme en Roto.
 
 #### `Transform`
 
@@ -731,18 +875,21 @@ haut.
 - **Rôle :** Déformation perspective à quatre points.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Top Left`, `Top Right`, `Bottom Right`, `Bottom Left`.
+- La sélection du node affiche quatre poignées déplaçables sur le Viewer, sans grille. Les sliders ne servent qu’au réglage fin ; les points image sont le contrôle principal.
 
 #### `Crop`
 
 - **Rôle :** Rogner l’image à un rectangle et éventuellement recadrer le format de sortie.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Rectangle › Left`, `Rectangle › Top`, `Rectangle › Right`, `Rectangle › Bottom`, `Rectangle › Softness`, `Output › Reformat Output`, `Output › Black Outside`.
+- Pendant la modification des valeurs, un guide gris clair montre les nouvelles limites dans le Viewer ; il disparaît quand les réglages se stabilisent.
 
 #### `Reformat`
 
-- **Rôle :** Redimensionner l’image vers un autre format ou facteur d’échelle.
+- **Rôle :** Redimensionner l’image vers un format prédéfini ou personnalisé.
 - **Connecteurs :** `Input` · `Mask`
-- **Réglages :** `Format › Type`, `Format › Width`, `Format › Height`, `Scale › Scale X`, `Scale › Scale Y`, `Options › Force This Shape`, `Options › Center`, `Options › Black Outside`.
+- **Réglages :** `Format › Preset`, `Format › Width`, `Format › Height`, `Options › Force This Shape`, `Options › Center`, `Options › Black Outside`, `Type › Type`.
+- Les presets sont Custom, 480p, 576p, 720p, 1440p, FHD, 2K, UHD, 4K et 8K. Width/Height restent des champs numériques sans slider ; Scale et Scale X/Y ont été supprimés. Type arrive en dernier avec Project, Box, Width, Height, Fit, Fill et Distort.
 
 #### `Tracking2D`
 
@@ -750,11 +897,33 @@ haut.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Tracks`, `Active Track`, `Auto Track › Auto Tracks`, `Auto Track › Auto Separation (px)`, `Reference Frame`, `Output`, `Pattern Size (px)`, `Search Area (px)`, `Match Metric`, `Pre-Blur`, `Match Against`, `Prediction`, `Min Match`, `Match Margin`, `If Match Is Low`, `Transform Model`, `Jitter Period`.
 
+  Les images analysées reçoivent le même pré-flou que les motifs mémorisés.
+  Un candidat doit être confirmé par une recherche inverse dans l’image
+  précédente ; un pic vérifié proche de la prédiction peut départager une
+  égalité de score, sinon les autres pics distincts sont essayés avant
+  d’écrire un frame en hold. Les explications sont masquées derrière le bouton
+  **Info** de l’inspecteur et s’ouvrent dans une fenêtre flottante refermable.
+
 #### `PlanarTracker`
 
 - **Rôle :** Suivre un plan et produire un corner pin, une stabilisation ou une translation.
 - **Connecteurs :** `Input` · `Mask`
 - **Réglages :** `Corners`, `Reference Frame`, `Output`, `Patch Size (px)`, `Search Area (px)`, `Feature Grid`, `Min Match`.
+
+  Les nouveaux nodes utilisent **Track Only** par défaut : l’image n’est pas
+  déformée, mais l’homographie des coins pilote quand même le Track Paint de
+  Roto et les exports Transform. Choisissez **Corner Pin**, **Stabilize** ou
+  **Translate** seulement si le tracker doit déformer sa propre image. Les
+  projets sauvegardés conservent leur mode Output. En Stabilize l’image recule,
+  mais la peinture Roto suit toujours le mouvement de la surface référence →
+  courante.
+
+  La grille est ajustée en pixels avec une homographie RANSAC robuste. Les
+  points aberrants sont rejetés, le modèle dégrade vers la similarité ou la
+  translation si nécessaire, et un coin qui sauterait plus loin que la fenêtre
+  de recherche conserve le quad précédent au lieu d’écrire une clé bloquée à
+  la limite du format. Les explications sont masquées derrière le bouton
+  **Info** de l’inspecteur et s’ouvrent dans une fenêtre flottante refermable.
 
 #### `Move2D`
 
@@ -823,7 +992,7 @@ haut.
 
 - **Rôle :** Importer un modèle GLB, glTF, OBJ, FBX ou Alembic avec remplacement par un 3D Material.
 - **Connecteurs :** `Material`
-- **Réglages :** `Model › Geometry`, `Model › Model (glb/gltf/obj/fbx/abc)`, `Model › Size`, `Model › Detail`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Scale › Unify XYZ`, `Model › Visible`.
+- **Réglages :** `Model › Geometry`, `Model › Model (glb/gltf/obj/fbx/abc)`, `Model › Size`, `Model › Detail`, `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Scale › Scale X`, `Scale › Scale Y`, `Scale › Scale Z`, `Scale › Lock Scale`, `Scale › Uniform Scale`, `Model › Visible`.
 - **Primitives :** mettre `Geometry` sur `Plane`, `Cube` ou `Sphere` construit un maillage UV au lieu de lire un fichier. `Size` est la plus grande dimension et `Detail` règle les subdivisions du plan ou les segments de la sphère. Les primitives acceptent une image de matériau 3D, le déplacement, les plaques projectées et les ombres comme les maillages importés ; `File` conserve le chemin du modèle enregistré.
 
 #### `Material3D`
@@ -878,6 +1047,7 @@ haut.
 - **Rôle :** Cadre graphique qui regroupe des nodes avec une étiquette et une couleur.
 - **Connecteurs :** aucun
 - **Réglages :** `Label`, `Colour`, `Width`, `Height`.
+- **Interaction graphe :** un Backdrop ouvert se sélectionne et se déplace uniquement par sa barre de titre ; son corps reste du canevas, donc un marquee tracé à l’intérieur sélectionne les nodes qu’il contient. Le coin inférieur droit sert au redimensionnement.
 
 ### 5.9 OFX
 
@@ -885,7 +1055,8 @@ haut.
 
 - **Rôle :** Exécuter un plugin OpenFX installé sur le système.
 - **Connecteurs :** `Source` · `Mask`
-- **Réglages :** `OFX Plugin`.
+- **Réglages :** `OFX Plugin` et les paramètres découverts dans le plugin. Les paramètres de type bouton poussoir OFX sont dessinés comme des boutons et envoient l’action utilisateur au plugin ; un plugin peut s’en servir pour ouvrir sa propre fenêtre.
+- L’hôte fournit l’InteractSuite OFX et crée/détruit les interacts de paramètres personnalisés, mais ne dessine pas les widgets OpenGL du plugin dans le panneau de paramètres de Noda.
 
 
 ## 6. Limites connues
@@ -903,3 +1074,10 @@ haut.
   dédiée.
 * Aucun plugin OFX n’est livré avec Noda : les effets doivent être installés
   séparément dans des bundles `.ofx`.
+
+## 7. Pont MCP optionnel en lecture seule
+
+Les builds normaux n’ont pas de serveur MCP. Un build fait avec
+`cargo build --features mcp` peut lancer `noda --mcp <projet>` et répondre
+uniquement à `noda.ping`, `noda.get_project`, `noda.list_nodes` et
+`noda.get_node` via stdio. Il ne peut rien modifier, sauvegarder ni exécuter.

@@ -18,6 +18,9 @@ pub const CURVE_KEYS: [&str; 5] = [
 ];
 pub const CURVE_LABELS: [&str; 5] = ["master", "red", "green", "blue", "alpha"];
 pub const IDENTITY_JSON: &str = r#"[[0.0,0.0,"bezier"],[1.0,1.0,"bezier"]]"#;
+/// Minimum source-space separation kept between neighbouring curve points.
+/// Endpoints use the same rule, so moving one cannot cross its neighbour.
+pub const CURVE_POINT_GAP: f32 = 1e-3;
 
 /// Interpolation from a curve point towards the next one.
 /// Legacy two-number JSON is read as `Bezier`, so old projects become smooth
@@ -93,17 +96,45 @@ impl Curve {
             return Self::identity();
         }
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
-        points.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-5);
+        points.dedup_by(|a, b| (a.0 - b.0).abs() < CURVE_POINT_GAP);
         if points.len() < 2 {
             return Self::identity();
         }
-        // Endpoints must stay on the range borders so the LUT always covers
-        // the full source domain.
-        let first = points.first_mut().unwrap();
-        first.0 = 0.0;
-        let last = points.last_mut().unwrap();
-        last.0 = 1.0;
+        // Source positions are part of the curve: an endpoint moved towards
+        // the middle clips the LUT outside its domain instead of snapping back
+        // to the border. Only ordering and the 0..1 domain are enforced.
         Curve { points }
+    }
+
+    /// Source-coordinate limits for a point, keeping it inside the domain and
+    /// clear of its neighbours. Both endpoints are movable; interior points
+    /// stay between the two adjacent ones.
+    pub fn point_x_bounds(&self, index: usize) -> (f32, f32) {
+        if index >= self.points.len() {
+            return (0.0, 1.0);
+        }
+        let lo = if index == 0 {
+            0.0
+        } else {
+            self.points[index - 1].0 + CURVE_POINT_GAP
+        };
+        let hi = if index + 1 == self.points.len() {
+            1.0
+        } else {
+            self.points[index + 1].0 - CURVE_POINT_GAP
+        };
+        if lo <= hi {
+            (lo, hi)
+        } else {
+            let mid = (lo + hi) * 0.5;
+            (mid, mid)
+        }
+    }
+
+    /// Clamp a proposed source coordinate to the point's allowed range.
+    pub fn clamp_point_x(&self, index: usize, x: f32) -> f32 {
+        let (lo, hi) = self.point_x_bounds(index);
+        x.clamp(lo, hi)
     }
 
     pub fn from_json(text: &str) -> Self {
@@ -472,5 +503,45 @@ mod tests {
             (out.px[0][0] - 1.0).abs() < 1e-3,
             "curve target 0.5 maps back to 1.0 in a 0..2 range"
         );
+    }
+
+    #[test]
+    fn endpoint_source_positions_survive_json_round_trip() {
+        let curve = Curve::from_points(vec![
+            CurvePoint::new(0.15, 0.1),
+            CurvePoint::new(0.5, 0.8),
+            CurvePoint::new(0.85, 0.9),
+        ]);
+        assert_eq!(curve.points()[0].0, 0.15);
+        assert_eq!(curve.points().last().unwrap().0, 0.85);
+        assert_eq!(Curve::from_json(&curve.to_json()), curve);
+    }
+
+    #[test]
+    fn moved_endpoints_clip_the_curve_outside_their_domain() {
+        let curve = Curve::from_points(vec![
+            CurvePoint::new(0.2, 0.25),
+            CurvePoint::new(0.8, 0.75),
+        ]);
+        assert!((curve.eval(0.0) - 0.25).abs() < 1e-5);
+        assert!((curve.eval(0.2) - 0.25).abs() < 1e-5);
+        assert!((curve.eval(0.8) - 0.75).abs() < 1e-5);
+        assert!((curve.eval(0.95) - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn endpoint_moves_cannot_cross_their_neighbours() {
+        let curve = Curve::from_points(vec![
+            CurvePoint::new(0.0, 0.0),
+            CurvePoint::new(0.4, 0.5),
+            CurvePoint::new(1.0, 1.0),
+        ]);
+        assert_eq!(curve.clamp_point_x(0, 0.9), 0.4 - CURVE_POINT_GAP);
+        assert_eq!(curve.clamp_point_x(2, 0.1), 0.4 + CURVE_POINT_GAP);
+        assert_eq!(curve.clamp_point_x(0, -1.0), 0.0);
+        assert_eq!(curve.clamp_point_x(2, 2.0), 1.0);
+        let mut moved = curve.clone();
+        moved.points_mut()[2].0 = moved.clamp_point_x(2, 0.65);
+        assert!(moved.points().windows(2).all(|p| p[0].0 < p[1].0));
     }
 }

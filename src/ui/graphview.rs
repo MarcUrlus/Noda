@@ -9,8 +9,9 @@ use egui::{
 use crate::model::custools;
 use crate::model::graph::NULL_NODE_SIZE;
 use crate::model::{
-    Category, Graph, Node, NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT,
-    MATERIAL_HEIGHT_SLOT, MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT,
+    multimerge_fg_mask_slot, multimerge_foreground_count, Category, Graph, Node,
+    NodeId, NodeKind, MATERIAL_COLOR_SLOT, MATERIAL_CUTOFF_SLOT, MATERIAL_HEIGHT_SLOT,
+    MATERIAL_METAL_SLOT, MATERIAL_ROUGH_SLOT,
 };
 use crate::ui::{grouping, theme, Action};
 
@@ -18,6 +19,18 @@ use crate::ui::{grouping, theme, Action};
 /// Alt+click means unlink. Elsewhere a stuck Alt must not freeze the canvas.
 fn can_start_node_drag(space: bool, alt: bool, over_port: bool, ctrl: bool) -> bool {
     !space && !(alt && over_port) && !ctrl
+}
+
+/// Toggle one node in a multi-selection: adds it when absent, removes it when
+/// present (Ctrl/Cmd-click or Shift-click). Returns true while the selection
+/// remains non-empty.
+fn toggle_node_selection(selection: &mut Vec<NodeId>, id: NodeId) -> bool {
+    if let Some(pos) = selection.iter().position(|x| *x == id) {
+        selection.remove(pos);
+    } else {
+        selection.push(id);
+    }
+    !selection.is_empty()
 }
 
 /// The app owns selection. GraphView historically kept a second private copy
@@ -132,7 +145,7 @@ fn shake_detected(samples: &[(f64, Vec2)]) -> bool {
 }
 
 /// A saved graph location. Bookmarks are session UI state, like the workspace
-/// choice, and are deliberately not written into `.slt` projects.
+/// choice, and are deliberately not written into `.noda` projects.
 #[derive(Clone, Debug, PartialEq)]
 struct GraphBookmark {
     name: String,
@@ -317,6 +330,13 @@ impl GraphViewState {
             || self.link.is_some()
             || self.rev_link.is_some()
             || self.resize.is_some()
+    }
+
+    /// True while an in-graph text editor owns keyboard input. The app uses
+    /// this before consuming Tab so the tool menu does not steal focus from a
+    /// node rename or its own search field.
+    pub fn is_text_entry_active(&self) -> bool {
+        self.rename.is_some() || self.add_menu.is_some()
     }
 }
 
@@ -639,41 +659,6 @@ fn null_radius(r: Rect) -> f32 {
     (r.width() * 0.43).max(3.0)
 }
 
-/// Send-to-viewer control on the left of a node's title bar. It shares the
-/// header geometry used by the painter, so hit testing stays pixel-aligned.
-fn viewer_button_rect(n: &Node, r: Rect, zoom: f32) -> Option<Rect> {
-    if !n.kind.can_send_to_viewer()
-        || n.kind == NodeKind::Backdrop
-        || n.kind == NodeKind::Null
-        || zoom <= 0.42
-    {
-        return None;
-    }
-    let hh = clamp_header_height(header_height_world(n) * zoom, r.height());
-    let size = (12.0 * zoom).clamp(7.0, 12.0);
-    let center = Pos2::new(r.left() + 3.0 * zoom + size * 0.5, r.top() + hh * 0.5);
-    Some(Rect::from_center_size(center, Vec2::splat(size)))
-}
-
-fn hit_viewer_button(
-    graph: &Graph,
-    hidden: &HashSet<NodeId>,
-    p: Pos2,
-    rect: Rect,
-    zoom: f32,
-    pan: Vec2,
-) -> Option<NodeId> {
-    graph.nodes.iter().rev().find_map(|n| {
-        if hidden.contains(&n.id) {
-            return None;
-        }
-        let r = sr(world_rect(n), rect, zoom, pan);
-        viewer_button_rect(n, r, zoom)
-            .filter(|b| b.contains(p))
-            .map(|_| n.id)
-    })
-}
-
 /// The thick open/close arrow lives in the title strip of every Backdrop: the
 /// frame's own header while it is open, the group tile's header once closed.
 fn hit_group_arrow(
@@ -784,7 +769,18 @@ fn input_port(n: &Node, i: usize) -> (PortSide, Pos2) {
     // Switch fans its numbered inputs across the top so up to ten of them
     // stay distinguishable without stacking on one edge.
     let side_of = |l: &str| {
-        if matches!(n.kind, NodeKind::Switch | NodeKind::Viewer | NodeKind::ContactSheet) {
+        if n.kind == NodeKind::MultiMerge {
+            if l == "Background" {
+                PortSide::Top
+            } else if l.starts_with("Mask") {
+                PortSide::Right
+            } else {
+                PortSide::Left
+            }
+        } else if matches!(
+            n.kind,
+            NodeKind::Switch | NodeKind::Viewer | NodeKind::ContactSheet
+        ) {
             PortSide::Top
         } else {
             input_side(l)
@@ -831,6 +827,16 @@ fn port_out_world(n: &Node) -> Pos2 {
 }
 
 fn port_caption(n: &Node, i: usize) -> String {
+    if n.kind == NodeKind::MultiMerge {
+        return match n.input_labels().get(i).map(String::as_str) {
+            Some("Background") => "BG".into(),
+            Some(label) if label.starts_with("Mask") => {
+                format!("M{}", label.trim_start_matches("Mask"))
+            }
+            Some(label) => label.to_string(),
+            None => "IN".into(),
+        };
+    }
     // Speck, SpeckColor and 3D Material have many differently named inputs.
     // Their captions must name the actual socket; collapsing them all to "IN"
     // makes the node impossible to wire correctly.
@@ -943,6 +949,34 @@ fn hit_backdrop(
         .map(|n| n.id)
 }
 
+/// An open Backdrop is selected (click or drag) only through its title bar.
+/// Its body stays canvas so a marquee drawn inside the frame selects the nodes
+/// it holds; the bottom-right corner remains reserved for resizing.
+fn hit_backdrop_title(
+    graph: &Graph,
+    hidden: &HashSet<NodeId>,
+    p: Pos2,
+    rect: Rect,
+    zoom: f32,
+    pan: Vec2,
+) -> Option<NodeId> {
+    graph
+        .nodes
+        .iter()
+        .rev()
+        .filter(|n| !hidden.contains(&n.id))
+        .find(|n| {
+            n.kind == NodeKind::Backdrop
+                && !n.collapsed
+                && grouping::frame_header_rect(
+                    sr(world_rect(n), rect, zoom, pan),
+                    zoom,
+                )
+                .contains(p)
+        })
+        .map(|n| n.id)
+}
+
 fn hit_backdrop_resize(
     graph: &Graph,
     hidden: &HashSet<NodeId>,
@@ -963,6 +997,12 @@ fn hit_backdrop_resize(
     None
 }
 
+/// Original dots were `(4 * zoom).clamp(2.5, 5.0)`. Show 1.5x that size so
+/// ports stay easy to see without the oversized 2x dots from the last pass.
+fn port_dot_radius(zoom: f32) -> f32 {
+    (6.0 * zoom).clamp(3.75, 7.5)
+}
+
 fn hit_port(
     graph: &Graph,
     hidden: &HashSet<NodeId>,
@@ -979,7 +1019,7 @@ fn hit_port(
             !n.kind.is_output()
                 && n.kind != NodeKind::Backdrop
                 && !hidden.contains(&n.id)
-                && ts(port_out_world(n), rect, zoom, pan).distance(p) <= 12.0
+                && ts(port_out_world(n), rect, zoom, pan).distance(p) <= 18.0
         })
         .map(|n| n.id)
 }
@@ -991,9 +1031,9 @@ fn input_hit_radius(n: &Node, slot: usize) -> f32 {
     let labels = n.input_labels();
     let label = labels.get(slot).map(String::as_str).unwrap_or("");
     if matches!(label, "Mask" | "Matte") {
-        16.0
+        24.0
     } else {
-        11.0
+        17.0
     }
 }
 
@@ -1167,10 +1207,20 @@ fn mask_drop_target(
         return None;
     }
     let target = graph.node(to)?;
-    let slot = target.kind.mask_slot();
-    if slot == usize::MAX || slot >= target.inputs.len() {
-        return None;
-    }
+    let slot = if target.kind == NodeKind::MultiMerge {
+        // MultiMerge has one matte per FG. Dropping a Roto on the tile body
+        // fills the first free numbered matte rather than a removed global one.
+        let pairs = multimerge_foreground_count(target.inputs.len());
+        (0..pairs)
+            .map(multimerge_fg_mask_slot)
+            .find(|slot| target.inputs.get(*slot).copied().flatten().is_none())?
+    } else {
+        let slot = target.kind.mask_slot();
+        if slot == usize::MAX || slot >= target.inputs.len() {
+            return None;
+        }
+        slot
+    };
     let sp = ts(port_in_world(target, slot), rect, zoom, pan);
     Some((to, slot, sp))
 }
@@ -1231,7 +1281,21 @@ fn nodes_in_backdrop(graph: &Graph, backdrop: NodeId) -> Vec<NodeId> {
 
 fn port_color(node: &Node, slot: usize) -> Color32 {
     let labels = node.input_labels();
-    match labels.get(slot).map(String::as_str).unwrap_or("") {
+    let label = labels.get(slot).map(String::as_str).unwrap_or("");
+    // MultiMerge has numbered FG/Mask pairs instead of Merge's named sockets.
+    // Reuse Merge's colours so an FG always reads yellow and a matte blue.
+    if node.kind == NodeKind::MultiMerge {
+        return if label.starts_with("Mask") {
+            theme::PORT_MASK
+        } else if label.starts_with("FG") {
+            theme::PORT_FOREGROUND
+        } else if label == "Background" {
+            theme::PORT_BACKGROUND
+        } else {
+            theme::PORT
+        };
+    }
+    match label {
         "Foreground" | "A" | "Source" => theme::PORT_FOREGROUND,
         "Background" | "B" => theme::PORT_BACKGROUND,
         "Mask" | "Matte" => theme::PORT_MASK,
@@ -1239,6 +1303,13 @@ fn port_color(node: &Node, slot: usize) -> Color32 {
         "CAM" => Color32::from_rgb(255, 214, 92),
         _ => theme::PORT,
     }
+}
+
+/// Established noodles are deliberately neutral grey. Socket roles stay on
+/// the port dots, so a wire entering a red Background socket cannot be
+/// mistaken for an error indicator.
+fn noodle_color(_node: &Node, _slot: usize) -> Color32 {
+    theme::PORT
 }
 
 pub fn show(
@@ -1304,9 +1375,18 @@ pub fn show(
     let finder_hit = finder_visible
         && pointer.map_or(false, |p| finder.is_some_and(|f| f.panel.contains(p)));
 
-    // J opens the bookmark menu; Ctrl/Cmd+J saves the current view. A focused
-    // text field keeps 'j' as text instead of opening the menu.
+    // The app consumes Tab before the menu bar so a button there cannot keep
+    // focus and steal the key. This is the in-canvas fallback for contexts
+    // that draw the graph without going through the main shortcuts pass.
+    // J opens the bookmark menu; Ctrl/Cmd+J saves the current view.
     let focused = ui.ctx().memory(|m| m.focused().is_some());
+    let tab_key = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+    if tab_key {
+        let at = pointer
+            .filter(|p| rect.contains(*p) && !finder_hit)
+            .unwrap_or_else(|| Pos2::new(rect.center().x, rect.top() + 120.0));
+        open_add_tool_menu(st, at);
+    }
     let bookmark_key = ui.input(|i| i.key_pressed(egui::Key::J));
     if !focused && bookmark_key {
         let command = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -1425,6 +1505,12 @@ pub fn show(
         && can_start_node_drag(space, alt, over_port, ctrl)
         && !finder_start_hit
     {
+        // A text field in the inspector keeps keyboard focus after an edit.
+        // Clicking the canvas must give it back, otherwise the global
+        // shortcuts (including Ctrl+C / Ctrl+V) all early-out on focus.
+        if let Some(focused) = ui.memory(|m| m.focused()) {
+            ui.memory_mut(|m| m.surrender_focus(focused));
+        }
         st.drag_link = None;
         st.shake = None;
         if let Some(p) = drag_origin {
@@ -1440,8 +1526,7 @@ pub fn show(
                 hit_backdrop_resize(graph, &hidden, p, rect, zoom, pan)
             {
                 st.resize = Some((id, off));
-            } else if hit_viewer_button(graph, &hidden, p, rect, zoom, pan).is_some()
-                || hit_group_arrow(graph, &hidden, p, rect, zoom, pan).is_some()
+            } else if hit_group_arrow(graph, &hidden, p, rect, zoom, pan).is_some()
                 || hit_preview_arrow(graph, &hidden, p, rect, zoom, pan).is_some()
             {
                 // These act on click; pressing them must not drag the node.
@@ -1477,9 +1562,9 @@ pub fn show(
                 } else {
                     actions.push(Action::Select(id));
                 }
-            } else if let Some(id) = hit_backdrop(graph, &hidden, p, rect, zoom, pan) {
-                // Empty space inside a Backdrop grabs the frame and everything
-                // it contains; real nodes still take priority above.
+            } else if let Some(id) = hit_backdrop_title(graph, &hidden, p, rect, zoom, pan) {
+                // The title bar grabs the frame and everything it contains;
+                // the body stays canvas for marquee selection of its nodes.
                 let mut ids = vec![id];
                 ids.extend(nodes_in_backdrop(graph, id));
                 st.drag = Some(drag_offsets(graph, &ids, p, rect, zoom, pan));
@@ -1614,6 +1699,12 @@ pub fn show(
                 if hidden.contains(&n.id) {
                     continue;
                 }
+                // An open Backdrop is a frame, not a node: a marquee drawn
+                // inside it selects the nodes it holds, never the frame
+                // itself, which is only picked through its title bar.
+                if n.kind == NodeKind::Backdrop && !n.collapsed {
+                    continue;
+                }
                 let nr = sr(world_rect(n), rect, zoom, pan);
                 if box_rect.intersects(nr) && !ids.contains(&n.id) {
                     ids.push(n.id);
@@ -1661,9 +1752,6 @@ pub fn show(
         {
             let collapsed = graph.node(id).map(|n| n.preview_collapsed).unwrap_or(false);
             actions.push(Action::SetPreviewCollapsed(id, !collapsed));
-        } else if let Some(id) = pointer.and_then(|p| hit_viewer_button(graph, &hidden, p, rect, zoom, pan))
-        {
-            actions.push(Action::SendToViewer(id));
         } else if let Some(p) = pointer {
             let alt = ui.input(|i| i.modifiers.alt);
             let mut unlinked = false;
@@ -1696,16 +1784,14 @@ pub fn show(
             }
             if !unlinked {
                 let shift = ui.input(|i| i.modifiers.shift);
+                let toggle = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
                 match hit_node(graph, &hidden, p, rect, zoom, pan) {
                     Some(id) => {
-                        if shift {
-                            if let Some(pos) = st.selection.iter().position(|x| *x == id) {
-                                st.selection.remove(pos);
-                            } else {
-                                st.selection.push(id);
-                            }
-                            if !st.selection.is_empty() {
+                        if shift || toggle {
+                            if toggle_node_selection(&mut st.selection, id) {
                                 actions.push(Action::SelectMany(st.selection.clone()));
+                            } else {
+                                actions.push(Action::DeselectAll);
                             }
                         } else {
                             st.selection.clear();
@@ -1715,12 +1801,7 @@ pub fn show(
                             let on_header = pointer
                                 .and_then(|p| hit_header(graph, &hidden, p, rect, zoom, pan))
                                 == Some(id);
-                            let on_viewer_button = pointer
-                                .and_then(|p| {
-                                    hit_viewer_button(graph, &hidden, p, rect, zoom, pan)
-                                })
-                                .is_some();
-                            if on_header && !on_viewer_button {
+                            if on_header {
                                 st.rename = graph
                                     .node(id)
                                     .map(|n| (id, n.name.clone()));
@@ -1733,11 +1814,19 @@ pub fn show(
                         }
                     }
                     None => {
-                        st.selection.clear();
-                        st.menu = None;
-                        // Match the app on an empty-space click too; otherwise
-                        // the next frame restores the old selected node.
-                        actions.push(Action::DeselectAll);
+                        if let Some(id) =
+                            hit_backdrop_title(graph, &hidden, p, rect, zoom, pan)
+                        {
+                            st.selection.clear();
+                            st.selection.push(id);
+                            actions.push(Action::Select(id));
+                        } else {
+                            st.selection.clear();
+                            st.menu = None;
+                            // Match the app on an empty-space click too; otherwise
+                            // the next frame restores the old selected node.
+                            actions.push(Action::DeselectAll);
+                        }
                     }
                 }
             }
@@ -1827,40 +1916,31 @@ pub fn show(
             }
             let Some(from) = slot else { continue };
             let p1 = ts(port_in_world(n, i), rect, zoom, pan);
-            let (p0, hot) = if hidden.contains(from) {
+            let p0 = if hidden.contains(from) {
                 let Some(port) = boundary.output_port(*from) else { continue };
-                let owner = boundary.owner_of(*from);
-                let hot = selected == Some(n.id)
-                    || selection.contains(&n.id)
-                    || owner.is_some_and(|g| selected == Some(g) || selection.contains(&g));
-                (ts(port, rect, zoom, pan), hot)
+                ts(port, rect, zoom, pan)
             } else {
                 let Some(f) = graph.node(*from) else { continue };
-                let hot = selected == Some(n.id)
-                    || selected == Some(f.id)
-                    || selection.contains(&n.id)
-                    || selection.contains(&f.id);
-                (ts(port_out_world(f), rect, zoom, pan), hot)
+                ts(port_out_world(f), rect, zoom, pan)
             };
             draw_noodle(
                 &painter,
                 p0,
                 p1,
-                if hot { theme::ACCENT } else { port_color(n, i) },
+                noodle_color(n, i),
                 zoom,
                 st.noodle_style,
             );
         }
     }
     for g in &boundary.groups {
-        let hot = selected == Some(g.id) || selection.contains(&g.id);
         for (source, port) in &g.inputs {
             let Some(f) = graph.node(*source) else { continue };
             draw_noodle(
                 &painter,
                 ts(port_out_world(f), rect, zoom, pan),
                 ts(*port, rect, zoom, pan),
-                if hot { theme::ACCENT } else { theme::PORT },
+                theme::PORT,
                 zoom,
                 st.noodle_style,
             );
@@ -1875,10 +1955,6 @@ pub fn show(
     }
 
     // ---- nodes ----------------------------------------------------------
-    let viewer_source = viewer
-        .and_then(|id| graph.node(id))
-        .filter(|n| n.kind == NodeKind::Viewer)
-        .and_then(|n| n.inputs.first().copied().flatten());
     for n in &graph.nodes {
         if hidden.contains(&n.id) {
             continue;
@@ -1975,42 +2051,6 @@ pub fn show(
                 );
             }
 
-            if let Some(button) = viewer_button_rect(n, r, zoom) {
-                let active = viewer == Some(n.id) || viewer_source == Some(n.id);
-                painter.rect_filled(
-                    button,
-                    Rounding::same(2.0),
-                    if active {
-                        Color32::from_rgb(44, 106, 68)
-                    } else {
-                        Color32::from_black_alpha(110)
-                    },
-                );
-                painter.rect_stroke(
-                    button,
-                    Rounding::same(2.0),
-                    Stroke::new(
-                        1.0_f32,
-                        if active {
-                            theme::GOOD
-                        } else {
-                            Color32::from_rgb(150, 150, 150)
-                        },
-                    ),
-                );
-                painter.text(
-                    button.center(),
-                    Align2::CENTER_CENTER,
-                    "▸",
-                    FontId::proportional(theme::scaled((9.0 * zoom).clamp(6.0, 9.0))),
-                    if active {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_rgb(205, 205, 215)
-                    },
-                );
-            }
-
             if zoom > 0.42 {
                 if two_line {
                     let mut lines = n.name.split('\n');
@@ -2082,7 +2122,7 @@ pub fn show(
         } else {
             Color32::from_rgb(150, 150, 150)
         };
-        let pr = (4.0 * zoom).clamp(2.5, 5.0);
+        let pr = port_dot_radius(zoom);
         for i in 0..n.inputs.len() {
             if !viewer_port_visible(n, i) {
                 continue;
@@ -2092,10 +2132,11 @@ pub fn show(
             painter.circle_filled(p, pr, port_color(n, i));
             painter.circle_stroke(p, pr, Stroke::new(1.0_f32, Color32::from_rgb(30, 30, 30)));
             if zoom > 0.55 {
+                let gap = pr + if dense_ports { 7.0 } else { 4.0 };
                 let offset = match side {
-                    PortSide::Top => Vec2::new(0.0, -9.0),
-                    PortSide::Left => Vec2::new(if dense_ports { -12.0 } else { -8.0 }, 0.0),
-                    PortSide::Right => Vec2::new(if dense_ports { 12.0 } else { 8.0 }, 0.0),
+                    PortSide::Top => Vec2::new(0.0, -gap),
+                    PortSide::Left => Vec2::new(-gap, 0.0),
+                    PortSide::Right => Vec2::new(gap, 0.0),
                 };
                 painter.text(
                     p + offset,
@@ -2112,7 +2153,7 @@ pub fn show(
             painter.circle_stroke(op, pr, Stroke::new(1.0_f32, Color32::from_rgb(30, 30, 30)));
             if zoom > 0.55 {
                 painter.text(
-                    op + Vec2::new(0.0, if dense_ports { 11.0 } else { 9.0 }),
+                    op + Vec2::new(0.0, pr + if dense_ports { 7.0 } else { 4.0 }),
                     Align2::CENTER_CENTER,
                     "OUT",
                     FontId::proportional(theme::scaled(caption_size)),
@@ -2141,7 +2182,7 @@ pub fn show(
     // Small dots on a closed group's edges, so the tile reads as a wired node
     // rather than a box with noodles floating at it. They are drawn after the
     // nodes so they are never hidden by a neighbouring tile.
-    let port_radius = (4.0 * zoom).clamp(2.5, 5.0);
+    let port_radius = (8.0 * zoom).clamp(5.0, 10.0);
     for g in &boundary.groups {
         for (_, port) in &g.inputs {
             let p = ts(*port, rect, zoom, pan);
@@ -2224,7 +2265,7 @@ pub fn show(
     painter.text(
         rect.left_bottom() + Vec2::new(7.0, -5.0),
         Align2::LEFT_BOTTOM,
-        "▸ on an image node sends it to Viewer · drag nodes/selection · Ctrl+C / Ctrl+V copy / paste · Alt+I create instance · drop a node on a noodle to insert it · drag a backdrop to move its group · drag its corner to resize · right-click to Backdrop Selection · F frames selection · drag output or mask dot to connect · Ctrl+click noodle to add Null · Alt+click port to unlink · J bookmarks · Ctrl+J add bookmark · wheel zoom",
+        "Tab adds a tool · ▸ on an image node sends it to Viewer · drag nodes/selection · Ctrl+C / Ctrl+V copy / paste · Alt+I create instance · drop a node on a noodle to insert it · drag a backdrop to move its group · drag its corner to resize · right-click a node for its menu · F frames selection · drag output or mask dot to connect · Ctrl+click noodle to add Null · Alt+click port to unlink · J bookmarks · Ctrl+J add bookmark · wheel zoom",
         FontId::proportional(theme::scaled(9.0)),
         Color32::from_rgb(92, 92, 92),
     );
@@ -2407,9 +2448,9 @@ fn draw_rename_editor(
     }
 }
 
-/// Pick the context menu a secondary click opens: the node menu when a node is
-/// under the pointer, otherwise the add-tool menu at that point. Only one can
-/// be open at a time.
+/// A secondary click only opens the node/backdrop menu. The tool list moved to
+/// Tab, matching other compositing applications; empty canvas right-click no
+/// longer turns into an Add Tool menu.
 fn open_context_menu(
     st: &mut GraphViewState,
     graph: &Graph,
@@ -2419,22 +2460,20 @@ fn open_context_menu(
     zoom: f32,
     pan: Vec2,
 ) {
-    // Each opening starts with an empty filter so a previous search cannot
-    // hide tools the next time the menu appears.
-    st.add_menu_search.clear();
     let target = hit_node(graph, hidden, p, rect, zoom, pan)
         .or_else(|| hit_backdrop(graph, hidden, p, rect, zoom, pan));
-    match target {
-        Some(id) => {
-            st.menu = Some((id, p));
-            st.add_menu = None;
-        }
-        None => {
-            st.menu = None;
-            st.add_menu = Some(p);
-            st.add_menu_epoch = st.add_menu_epoch.wrapping_add(1);
-        }
-    }
+    st.menu = target.map(|id| (id, p));
+    st.add_menu = None;
+}
+
+/// Open the compositing-style Add Tool menu at a screen position. Each opening
+/// starts with an empty filter and a new popup epoch so egui cannot reuse a
+/// stale popup size from the last search.
+pub fn open_add_tool_menu(st: &mut GraphViewState, p: Pos2) {
+    st.add_menu_search.clear();
+    st.menu = None;
+    st.add_menu = Some(p);
+    st.add_menu_epoch = st.add_menu_epoch.wrapping_add(1);
 }
 
 /// The Add Tool menu's sections: one dim category header followed by its
@@ -2505,9 +2544,9 @@ fn add_menu_row(
     .inner
 }
 
-/// Right-click menu on empty canvas: every tool the shelf offers in one
-/// scrollable column, with a search field, dim category headers and indented
-/// tool rows. The node lands where the user pointed.
+/// Tab menu over the Node Graph: every tool the shelf offers in one scrollable
+/// column, with a search field, dim category headers and indented tool rows.
+/// The node lands where the user pointed or where Tab was pressed.
 fn add_tool_menu(
     ui: &mut egui::Ui,
     menu_id: egui::Id,
@@ -2876,6 +2915,7 @@ fn noodle_distance(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::multimerge_fg_slot;
 
     /// No closed groups: every node is on the canvas.
     fn none() -> HashSet<NodeId> {
@@ -2924,18 +2964,6 @@ mod tests {
         state.needs_fit = false;
         pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.0, vec![]);
         assert_eq!(state.zoom, 0.18);
-    }
-
-    #[test]
-    fn viewer_button_header_survives_a_node_shorter_than_twelve_pixels() {
-        let mut graph = Graph::new();
-        let id = graph.add_node(NodeKind::Switch, [0.0, 0.0]);
-        let node = graph.node(id).expect("node was just added");
-        let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(180.0, 6.12));
-        let button = viewer_button_rect(node, r, 0.5).expect("Switch has a viewer button");
-        assert!(button.height().is_finite());
-        assert!(button.center().y >= r.top());
-        assert!(button.center().y <= r.bottom());
     }
 
     #[test]
@@ -3073,7 +3101,7 @@ mod tests {
     }
 
     #[test]
-    fn secondary_click_picks_the_node_menu_or_the_add_tool_menu() {
+    fn secondary_click_only_opens_the_node_menu() {
         let mut graph = Graph::new();
         let node = graph.add_node(NodeKind::Background, [50.0, 50.0]);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0));
@@ -3089,14 +3117,25 @@ mod tests {
         assert!(st.add_menu.is_none());
         assert_eq!(st.add_menu_epoch, epoch);
 
-        // Empty canvas: the add-tool menu at that point, and no node menu.
-        st.add_menu_search = "blur".to_owned();
+        // Empty canvas right-click no longer opens the tool list.
+        st.menu = Some((node, on_node));
         let empty = Pos2::new(700.0, 500.0);
         open_context_menu(&mut st, &graph, &none(), empty, rect, zoom, pan);
         assert!(st.menu.is_none());
-        assert_eq!(st.add_menu, Some(empty));
+        assert!(st.add_menu.is_none());
+        assert_eq!(st.add_menu_epoch, epoch);
+    }
+
+    #[test]
+    fn tab_opens_the_add_tool_menu_with_a_fresh_filter() {
+        let mut st = GraphViewState::default();
+        let epoch = st.add_menu_epoch;
+        st.add_menu_search = "blur".to_owned();
+        let at = Pos2::new(220.0, 180.0);
+        open_add_tool_menu(&mut st, at);
+        assert!(st.menu.is_none());
+        assert_eq!(st.add_menu, Some(at));
         assert_eq!(st.add_menu_search, "");
-        // A fresh Area id prevents egui from reusing the filtered menu's size.
         assert_eq!(st.add_menu_epoch, epoch + 1);
         assert_ne!(add_menu_id(epoch), add_menu_id(st.add_menu_epoch));
     }
@@ -3133,30 +3172,6 @@ mod tests {
                 kind
             );
         }
-    }
-
-    #[test]
-    fn viewer_button_hits_only_the_header_icon() {
-        let mut graph = Graph::new();
-        let blur = graph.add_node_named(NodeKind::Blur, "Blur", [0.0, 0.0]);
-        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
-        let (zoom, pan) = (1.0, Vec2::ZERO);
-        let r = sr(world_rect(graph.node(blur).unwrap()), rect, zoom, pan);
-        let button = viewer_button_rect(graph.node(blur).unwrap(), r, zoom).unwrap();
-        assert_eq!(
-            hit_viewer_button(&graph, &none(), button.center(), rect, zoom, pan),
-            Some(blur)
-        );
-        assert_eq!(hit_viewer_button(&graph, &none(), r.center(), rect, zoom, pan), None);
-
-        // FileOut is a writer, not an image: no header icon and no hit.
-        let file_out = graph.add_node_named(NodeKind::FileOut, "FileOut", [0.0, 100.0]);
-        let fr = sr(world_rect(graph.node(file_out).unwrap()), rect, zoom, pan);
-        assert_eq!(viewer_button_rect(graph.node(file_out).unwrap(), fr, zoom), None);
-        assert_eq!(
-            hit_viewer_button(&graph, &none(), fr.center(), rect, zoom, pan),
-            None
-        );
     }
 
     #[test]
@@ -3237,6 +3252,66 @@ mod tests {
     }
 
     #[test]
+    fn port_dots_are_one_and_a_half_times_the_original_size() {
+        assert!((port_dot_radius(1.0) - 6.0).abs() < 1e-6);
+        assert!((port_dot_radius(0.25) - 3.75).abs() < 1e-6);
+        assert!((port_dot_radius(4.0) - 7.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn noodles_are_one_neutral_grey_for_every_socket() {
+        for kind in [NodeKind::Merge, NodeKind::MultiMerge, NodeKind::Viewer] {
+            let node = Node::new(1, kind, "N".into(), [0.0, 0.0]);
+            for slot in 0..node.inputs.len() {
+                assert_eq!(
+                    noodle_color(&node, slot),
+                    theme::PORT,
+                    "{kind:?} socket {slot} must not tint the wire"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn multimerge_uses_merge_port_colours_and_numbered_pairs() {
+        let mut node = Node::new(1, NodeKind::MultiMerge, "MultiMerge1".into(), [0.0, 0.0]);
+        assert_eq!(node.input_labels(), vec!["Background", "FG0", "Mask0"]);
+        assert_eq!(port_caption(&node, 0), "BG");
+        assert_eq!(port_caption(&node, 1), "FG0");
+        assert_eq!(port_caption(&node, 2), "M0");
+        assert_eq!(input_port(&node, 0).0, PortSide::Top);
+        assert_eq!(input_port(&node, 1).0, PortSide::Left);
+        assert_eq!(input_port(&node, 2).0, PortSide::Right);
+
+        // Exact Merge port-dot colours: yellow FGs, blue mattes, red BG.
+        // Wires themselves stay neutral grey (see the test above).
+        assert_eq!(port_color(&node, 0), theme::PORT_BACKGROUND);
+        assert_eq!(port_color(&node, 1), theme::PORT_FOREGROUND);
+        assert_eq!(port_color(&node, 2), theme::PORT_MASK);
+
+        assert!(node.set_multimerge_inputs(12));
+        assert_eq!(port_caption(&node, 19), "FG9");
+        assert_eq!(port_caption(&node, 20), "M9");
+        assert_eq!(port_color(&node, 19), theme::PORT_FOREGROUND);
+        assert_eq!(port_color(&node, 20), theme::PORT_MASK);
+        assert_eq!(node.size()[1], 200.0);
+        let foreground_ys: Vec<f32> = (0..10)
+            .map(|i| input_port(&node, multimerge_fg_slot(i)).1.y)
+            .collect();
+        assert!(foreground_ys.windows(2).all(|w| w[1] > w[0]));
+        assert!(foreground_ys.iter().all(|y| *y > 0.0 && *y <= 200.0));
+        let matte_ys: Vec<f32> = (0..10)
+            .map(|i| input_port(&node, multimerge_fg_mask_slot(i)).1.y)
+            .collect();
+        assert!(matte_ys.windows(2).all(|w| w[1] > w[0]));
+        assert!(matte_ys.iter().all(|y| *y > 0.0 && *y <= 200.0));
+        assert_eq!(
+            multimerge_foreground_count(node.inputs.len()),
+            crate::model::MULTIMERGE_MAX_FOREGROUNDS
+        );
+    }
+
+    #[test]
     fn scene_3d_header_and_object_ports_follow_the_growing_tile() {
         let mut node = Node::new(1, NodeKind::Scene3D, "Scene3D1".into(), [0.0, 0.0]);
         let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
@@ -3257,6 +3332,19 @@ mod tests {
         let ys: Vec<f32> = (1..6).map(|i| input_port(&node, i).1.y).collect();
         assert_eq!(ys, vec![20.0, 40.0, 60.0, 80.0, 100.0]);
         assert!(ys.iter().all(|y| *y >= 0.0 && *y <= 120.0));
+    }
+
+    #[test]
+    fn toggle_node_selection_adds_and_removes_members() {
+        let mut selection = vec![1, 2, 3];
+        assert!(toggle_node_selection(&mut selection, 2));
+        assert_eq!(selection, vec![1, 3]);
+        assert!(toggle_node_selection(&mut selection, 2));
+        assert_eq!(selection, vec![1, 3, 2]);
+        assert!(toggle_node_selection(&mut selection, 1));
+        assert!(toggle_node_selection(&mut selection, 3));
+        assert!(!toggle_node_selection(&mut selection, 2));
+        assert!(selection.is_empty());
     }
 
     #[test]
@@ -3647,6 +3735,55 @@ mod tests {
     }
 
     #[test]
+    fn backdrop_body_starts_a_marquee_while_the_title_bar_selects_and_drags() {
+        let ctx = egui::Context::default();
+        let mut graph = Graph::new();
+        let frame = graph.add_node(NodeKind::Backdrop, [0.0, 0.0]);
+        graph.node_mut(frame).unwrap().set_f("width", 600.0);
+        graph.node_mut(frame).unwrap().set_f("height", 400.0);
+        let inside = graph.add_node(NodeKind::Blur, [120.0, 120.0]);
+        let mut state = GraphViewState {
+            zoom: 1.0, pan: Vec2::ZERO, needs_fit: false,
+            ..Default::default()
+        };
+        let mut selected = None;
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.0, vec![]);
+
+        // Drag inside the body: a marquee starts, selects the node it holds
+        // and leaves the frame where it was.
+        let start = ts(Pos2::new(20.0, 80.0), state.canvas, state.zoom, state.pan);
+        let end = ts(Pos2::new(520.0, 380.0), state.canvas, state.zoom, state.pan);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.02,
+            vec![egui::Event::PointerMoved(start)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.04,
+            vec![mouse_button(start, true)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.06,
+            vec![egui::Event::PointerMoved(end)]);
+        assert!(state.marquee.is_some(), "the backdrop body must start a marquee");
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.08,
+            vec![mouse_button(end, false)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.10, vec![]);
+        assert_eq!(state.selection, vec![inside]);
+        assert_eq!(graph.node(frame).unwrap().pos, [0.0, 0.0]);
+
+        // Dragging the title bar still grabs the frame and its contents.
+        let title = ts(Pos2::new(60.0, 10.0), state.canvas, state.zoom, state.pan);
+        let moved = title + Vec2::new(30.0, 20.0);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.12,
+            vec![egui::Event::PointerMoved(title)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.14,
+            vec![mouse_button(title, true)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.16,
+            vec![egui::Event::PointerMoved(moved)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.18,
+            vec![mouse_button(moved, false)]);
+        pointer_frame(&ctx, &mut state, &mut graph, &mut selected, 0.20, vec![]);
+        assert_eq!(state.selection, vec![frame]);
+        assert_eq!(graph.node(frame).unwrap().pos, [30.0, 20.0]);
+        assert_eq!(graph.node(inside).unwrap().pos, [150.0, 140.0]);
+    }
+
+    #[test]
     fn primary_in_ports_are_on_top_for_every_node() {
         for (i, kind) in NodeKind::ALL.iter().enumerate() {
             let node = Node::new(i as NodeId + 1, *kind, format!("{kind:?}"), [0.0, 0.0]);
@@ -3909,9 +4046,20 @@ mod tests {
         assert_eq!(hit_node(&graph, &none(), inside_center, rect, zoom, pan), Some(inside));
         assert!(hit_backdrop(&graph, &none(), inside_center, rect, zoom, pan).is_some());
 
+        // Only the title bar picks an open frame; its body is canvas.
+        let frame_rect = world_rect(graph.node(frame).unwrap());
+        let header_pt = ts(frame_rect.min + Vec2::new(40.0, 8.0), rect, zoom, pan);
+        assert_eq!(
+            hit_backdrop_title(&graph, &none(), header_pt, rect, zoom, pan),
+            Some(frame)
+        );
+        assert_eq!(
+            hit_backdrop_title(&graph, &none(), inside_center, rect, zoom, pan),
+            None
+        );
+
         // A Backdrop has no output dot even though its rectangle has a bottom
         // edge, so noodles can never start from the frame itself.
-        let frame_rect = world_rect(graph.node(frame).unwrap());
         let bottom = Pos2::new(frame_rect.center().x, frame_rect.bottom());
         assert!(hit_port(&graph, &none(), ts(bottom, rect, zoom, pan), rect, zoom, pan).is_none());
     }

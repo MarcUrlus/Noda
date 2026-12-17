@@ -9,9 +9,8 @@ pub type NodeId = u64;
 /// Null nodes are deliberately compact routing markers, not regular node boxes.
 pub const NULL_NODE_SIZE: f32 = 21.0;
 
-/// A Switch starts with two inputs; users add more one at a time, up to ten.
+/// A Switch starts with two inputs. More can be added without an upper bound.
 pub const SWITCH_MIN_INPUTS: usize = 2;
-pub const SWITCH_MAX_INPUTS: usize = 10;
 
 /// A ContactSheet starts with one clip. Every completed connection leaves a
 /// fresh spare socket, so AOV clips can be added one at a time. The upper bound
@@ -30,6 +29,34 @@ pub const SCENE_MIN_INPUTS: usize = 2;
 pub const SCENE_MAX_INPUTS: usize = 16;
 pub const SCENE_CAM_SLOT: usize = 0;
 pub const SCENE_OBJECT_START: usize = 1;
+
+/// MultiMerge keeps BG at slot 0, then stores each foreground as a pair:
+/// FG0, Mask0, FG1, Mask1 … up to ten pairs. There is no separate global Mask;
+/// the first numbered matte is already Mask0. Growing the list appends a whole
+/// pair, so a matte can never be separated from its foreground.
+pub const MULTIMERGE_MIN_FOREGROUNDS: usize = 1;
+pub const MULTIMERGE_MAX_FOREGROUNDS: usize = 10;
+pub const MULTIMERGE_BG_SLOT: usize = 0;
+pub const MULTIMERGE_FG_START: usize = 1;
+pub const MULTIMERGE_PAIR_STRIDE: usize = 2;
+pub const MULTIMERGE_MIN_INPUTS: usize = MULTIMERGE_FG_START + MULTIMERGE_PAIR_STRIDE;
+pub const MULTIMERGE_MAX_INPUTS: usize =
+    MULTIMERGE_FG_START + MULTIMERGE_PAIR_STRIDE * MULTIMERGE_MAX_FOREGROUNDS;
+
+/// Slot of foreground `index`.
+pub fn multimerge_fg_slot(index: usize) -> usize {
+    MULTIMERGE_FG_START + index * MULTIMERGE_PAIR_STRIDE
+}
+
+/// Slot of the matte belonging to foreground `index`.
+pub fn multimerge_fg_mask_slot(index: usize) -> usize {
+    multimerge_fg_slot(index) + 1
+}
+
+/// Total slot count for a MultiMerge with `foregrounds` foreground pairs.
+pub fn multimerge_slot_count(foregrounds: usize) -> usize {
+    MULTIMERGE_FG_START + foregrounds * MULTIMERGE_PAIR_STRIDE
+}
 
 /// 3D Model has one data socket: the 3D Material used to override the GLB's
 /// own metallic/roughness material. Keeping the index named means the compiler
@@ -162,7 +189,7 @@ impl Node {
         out
     }
 
-    /// Natron's script names are accepted alongside Slate's snake_case keys.
+    /// Natron's script names are accepted alongside Noda's snake_case keys.
     /// This keeps translated projects and expression snippets readable while
     /// preserving the existing on-disk format.
     fn canonical_param_key(key: &str) -> &str {
@@ -250,14 +277,26 @@ impl Node {
         }
     }
 
-    /// Input captions in slot order. Switch, ContactSheet and 3D Scene
-    /// captions follow their live slot count; all other kinds use the static
-    /// definition.
+    /// Input captions in slot order. Switch, ContactSheet, MultiMerge and 3D
+    /// Scene captions follow their live slot count; all other kinds use the
+    /// static definition.
     pub fn input_labels(&self) -> Vec<String> {
         match self.kind {
-            NodeKind::Switch | NodeKind::ContactSheet => (0..self.inputs.len())
+            NodeKind::Switch => (0..self.inputs.len())
+                .map(|i| format!("Input {i}"))
+                .collect(),
+            NodeKind::ContactSheet => (0..self.inputs.len())
                 .map(|i| format!("Input {}", i + 1))
                 .collect(),
+            NodeKind::MultiMerge => {
+                let mut labels = vec!["Background".to_string()];
+                let foregrounds = crate::model::multimerge_foreground_count(self.inputs.len());
+                for i in 0..foregrounds {
+                    labels.push(format!("FG{i}"));
+                    labels.push(format!("Mask{i}"));
+                }
+                labels
+            }
             NodeKind::Scene3D => std::iter::once("CAM".to_string())
                 .chain(
                     (SCENE_OBJECT_START..self.inputs.len())
@@ -277,7 +316,7 @@ impl Node {
     /// range; 3D Scene and ContactSheet have no selector, only growing slots.
     fn set_variadic_inputs(&mut self, count: usize) -> bool {
         let (min, max) = match self.kind {
-            NodeKind::Switch => (SWITCH_MIN_INPUTS, SWITCH_MAX_INPUTS),
+            NodeKind::Switch => (SWITCH_MIN_INPUTS, usize::MAX),
             NodeKind::Scene3D => (SCENE_MIN_INPUTS, SCENE_MAX_INPUTS),
             NodeKind::ContactSheet => (CONTACT_MIN_INPUTS, CONTACT_MAX_INPUTS),
             _ => return false,
@@ -288,9 +327,8 @@ impl Node {
         }
         self.inputs.resize(wanted, None);
         if self.kind == NodeKind::Switch {
-            let last = wanted as i32 - 1;
+            let last = wanted.saturating_sub(1).min(i32::MAX as usize) as i32;
             if let Some(p) = self.param_mut("which") {
-                p.max = last as f32;
                 p.value = Value::Int(p.value.as_i32().clamp(0, last));
                 for k in &mut p.keys {
                     k.value = Value::Int(k.value.as_i32().clamp(0, last));
@@ -325,6 +363,21 @@ impl Node {
         self.set_variadic_inputs(count)
     }
 
+    /// Resize a MultiMerge's foreground list. `foregrounds` is the number of
+    /// FG/Mask pairs; BG always stays at slot 0.
+    pub fn set_multimerge_inputs(&mut self, foregrounds: usize) -> bool {
+        if self.kind != NodeKind::MultiMerge {
+            return false;
+        }
+        let wanted = foregrounds.clamp(MULTIMERGE_MIN_FOREGROUNDS, MULTIMERGE_MAX_FOREGROUNDS);
+        let count = multimerge_slot_count(wanted);
+        if count == self.inputs.len() {
+            return false;
+        }
+        self.inputs.resize(count, None);
+        true
+    }
+
     /// Size of the node box in graph space.
     pub fn size(&self) -> [f32; 2] {
         if self.kind == NodeKind::Null {
@@ -337,6 +390,12 @@ impl Node {
             [150.0, 120.0]
         } else if self.kind == NodeKind::SpeckColor {
             [150.0, 56.0]
+        } else if self.kind == NodeKind::MultiMerge {
+            // One graph row per foreground socket. BG enters from the top and
+            // the numbered mattes from the right, so neither needs a left-edge row.
+            let foregrounds = crate::model::multimerge_foreground_count(self.inputs.len())
+                .max(MULTIMERGE_MIN_FOREGROUNDS) as f32;
+            [150.0, (20.0 * foregrounds).max(34.0)]
         } else if self.kind == NodeKind::Scene3D {
             // One graph row per object socket plus the CAM row. A hub shrunk
             // to one object stays close to the old 34 px tile; every added
@@ -777,6 +836,16 @@ impl Graph {
             let next = target.inputs.len() + 1;
             target.set_contact_inputs(next);
         }
+        // Every completed foreground connection leaves a fresh spare FG/Mask
+        // pair behind. BG slot 0 and earlier pairs never move.
+        if target.kind == NodeKind::MultiMerge
+            && slot >= MULTIMERGE_FG_START
+            && (slot - MULTIMERGE_FG_START) % MULTIMERGE_PAIR_STRIDE == 0
+            && target.inputs.len() < MULTIMERGE_MAX_INPUTS
+        {
+            let pairs = crate::model::multimerge_foreground_count(target.inputs.len());
+            target.set_multimerge_inputs(pairs + 1);
+        }
         Ok(())
     }
 
@@ -784,6 +853,20 @@ impl Graph {
     /// drop onto the tile body means another object, not a new camera.
     pub fn free_input(&self, id: NodeId) -> usize {
         if let Some(n) = self.node(id) {
+            if n.kind == NodeKind::MultiMerge {
+                if n.inputs.get(MULTIMERGE_BG_SLOT).copied().flatten().is_none() {
+                    return MULTIMERGE_BG_SLOT;
+                }
+                let pairs = crate::model::multimerge_foreground_count(n.inputs.len());
+                for i in 0..pairs {
+                    let slot = crate::model::multimerge_fg_slot(i);
+                    if n.inputs[slot].is_none() {
+                        return slot;
+                    }
+                }
+                return crate::model::multimerge_fg_slot(pairs)
+                    .min(n.inputs.len().saturating_sub(1));
+            }
             if n.kind == NodeKind::Scene3D {
                 for i in SCENE_OBJECT_START..n.inputs.len() {
                     if n.inputs[i].is_none() {
@@ -871,6 +954,85 @@ mod tests {
 
         assert!(g.node(a).is_none());
         assert!(g.node(b).unwrap().inputs.iter().all(|s| s.is_none()));
+    }
+
+    #[test]
+    fn multimerge_grows_foregrounds_without_moving_bg_or_earlier_pairs() {
+        let mut g = Graph::new();
+        let bg = g.add_node(NodeKind::Ramp, [0.0, 0.0]);
+        let fg0 = g.add_node(NodeKind::Ramp, [0.0, 80.0]);
+        let fg1 = g.add_node(NodeKind::Ramp, [0.0, 160.0]);
+        let merge = g.add_node_named(NodeKind::MultiMerge, "MultiMerge1".into(), [200.0, 0.0]);
+
+        assert_eq!(
+            g.node(merge).unwrap().input_labels(),
+            vec!["Background", "FG0", "Mask0"]
+        );
+        g.connect(bg, merge, MULTIMERGE_BG_SLOT).unwrap();
+        g.connect(fg0, merge, multimerge_fg_slot(0)).unwrap();
+
+        // A completed FG connection appends a whole FG/Mask pair; BG and FG0
+        // never move, and there is no separate global Mask socket.
+        let node = g.node(merge).unwrap();
+        assert_eq!(node.inputs[MULTIMERGE_BG_SLOT], Some(bg));
+        assert_eq!(node.inputs[multimerge_fg_slot(0)], Some(fg0));
+        assert_eq!(node.inputs[multimerge_fg_mask_slot(0)], None);
+        assert_eq!(node.inputs.len(), multimerge_slot_count(2));
+        assert_eq!(
+            node.input_labels(),
+            vec!["Background", "FG0", "Mask0", "FG1", "Mask1"]
+        );
+
+        g.connect(fg1, merge, multimerge_fg_slot(1)).unwrap();
+        let node = g.node(merge).unwrap();
+        assert_eq!(node.inputs[multimerge_fg_slot(1)], Some(fg1));
+        assert_eq!(node.inputs.len(), multimerge_slot_count(3));
+        assert_eq!(
+            node.input_labels(),
+            vec![
+                "Background", "FG0", "Mask0", "FG1", "Mask1", "FG2", "Mask2"
+            ]
+        );
+    }
+
+    #[test]
+    fn multimerge_free_input_skips_the_numbered_matte_sockets() {
+        let mut g = Graph::new();
+        let merge = g.add_node(NodeKind::MultiMerge, [0.0, 0.0]);
+        assert_eq!(g.free_input(merge), MULTIMERGE_BG_SLOT);
+
+        let bg = g.add_node(NodeKind::Ramp, [0.0, 0.0]);
+        let fg0 = g.add_node(NodeKind::Ramp, [0.0, 80.0]);
+        let mask0 = g.add_node(NodeKind::Ramp, [0.0, 160.0]);
+        g.connect(bg, merge, MULTIMERGE_BG_SLOT).unwrap();
+        assert_eq!(g.free_input(merge), multimerge_fg_slot(0));
+
+        g.connect(fg0, merge, multimerge_fg_slot(0)).unwrap();
+        assert_eq!(g.free_input(merge), multimerge_fg_slot(1));
+
+        g.connect(mask0, merge, multimerge_fg_mask_slot(0)).unwrap();
+        assert_eq!(g.free_input(merge), multimerge_fg_slot(1));
+    }
+
+    #[test]
+    fn multimerge_caps_at_ten_foregrounds() {
+        let mut node = Node::new(
+            1,
+            NodeKind::MultiMerge,
+            "MultiMerge1".into(),
+            [0.0, 0.0],
+        );
+        assert!(node.set_multimerge_inputs(MULTIMERGE_MAX_FOREGROUNDS + 5));
+        assert_eq!(node.inputs.len(), MULTIMERGE_MAX_INPUTS);
+        assert_eq!(
+            node.inputs[multimerge_fg_slot(MULTIMERGE_MAX_FOREGROUNDS - 1)],
+            None
+        );
+        assert_eq!(
+            node.input_labels().last().map(String::as_str),
+            Some("Mask9")
+        );
+        assert!(!node.set_multimerge_inputs(MULTIMERGE_MAX_FOREGROUNDS));
     }
 
     #[test]
@@ -1148,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn natron_script_names_resolve_to_slate_parameters() {
+    fn natron_script_names_resolve_to_noda_parameters() {
         let mut node = Node::new(1, NodeKind::FrameHold, "FrameHold1".into(), [0.0, 0.0]);
         node.param_mut("firstFrame").unwrap().value = Value::Int(12);
         assert_eq!(node.i("frame"), 12);

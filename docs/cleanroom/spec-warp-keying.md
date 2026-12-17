@@ -246,18 +246,27 @@ pub fn speck_color(src: &Image, inside: Option<&Image>, p: &SpeckColorParams) ->
 - When a PFg clip is supplied, it supplies the colour used for screen-key
   measurement; Fg supplies the source pixel used for output and replacement.
   Without PFg, Fg supplies both roles.
-- Compute a screen matte from the clean-plate signature minus the keyed-source
-  signature. Green screen uses green minus red/blue; blue screen uses blue
-  minus red/green, weighted by `red_weight` and `complement_weight`.
-- Apply `alpha_bias` to both the keyed source and the clean plate before the
-  key, and `despill_bias` afterwards. When `use_alpha_bias_for_despill`, reuse
-  the alpha bias.
+- Compute the foreground key as `1 - source_key / screen_key`, following PIK.
+  Green screen uses green minus red/blue; blue screen uses blue minus
+  red/green, weighted by `red_weight` and `complement_weight`. A non-positive
+  source or screen key makes the pixel fully foreground. This key is 0 on a
+  pure screen and 1 on an opaque subject, and feeds Combined Matte directly.
+- Normalise `alpha_bias` to unit Rec. 709 luminance and divide both the keyed
+  source and the screen reference by it before the key. `despill_bias` is
+  applied afterwards; when `use_alpha_bias_for_despill`, reuse the alpha bias.
+  Screen Type `Pick` uses the Screen Colour parameter as the reference and
+  ignores the C clip, as PIK does.
 - `screen_subtraction` removes the residual screen colour; `clamp_alpha`
   clamps the matte; `clip_black` and `clip_white` snap low and high values.
-- `inside` and `outside` masks modulate the matte. `source_alpha` either
-  ignores source alpha or adds it to the inside mask.
+- `inside` and `outside` masks use PIK coverage semantics: the inside mask
+  fills holes in the key, the outside mask removes areas last, and an
+  unconnected inside mask is absent while an unconnected outside mask is
+  fully open. `source_alpha` either ignores source alpha or adds it to the
+  inside mask.
 - `screen_replace` and `inside_replace` choose None, source, hard colour or
-  soft colour replacement.
+  soft colour replacement, but apply only to the portion of the matte raised
+  by the screen clip or inside mask. They must never wash an already opaque
+  foreground towards the replace colour.
 - `output` selects Source, SourceAlpha, CleanPlate, ScreenMatte, InsideMask,
   OutsideMask, CombinedMatte, Status, Intermediate, Premultiplied,
   Unpremultiplied or Composite, preserving current index order.

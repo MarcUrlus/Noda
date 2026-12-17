@@ -10,7 +10,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use serde_json::Value;
 
-use super::{srgb_to_linear, Image};
+use super::{srgb_to_linear, AlphaState, Image};
 use crate::engine::output::{ffmpeg_exe, ffprobe_exe};
 
 /// Extensions offered in the import dialog and recognised by the renderer.
@@ -493,6 +493,11 @@ fn from_rgba(decoded: image::DynamicImage, premultiply: bool, force_linear: bool
     let raw = rgba.into_raw();
     let linear = force_linear || lower.ends_with(".hdr");
     let mut out = Image::new(w as usize, h as usize);
+    out.alpha_state = if premultiply {
+        AlphaState::Premultiplied
+    } else {
+        AlphaState::Straight
+    };
     let mut max_a = 0.0f32;
     for (i, px) in out.px.iter_mut().enumerate() {
         let a = raw[i * 4 + 3];
@@ -511,6 +516,7 @@ fn from_rgba(decoded: image::DynamicImage, premultiply: bool, force_linear: bool
             let (r, g, b) = (p[0], p[1], p[2]);
             *p = [r, g, b, 1.0];
         }
+        out.alpha_state = AlphaState::Opaque;
     }
     out
 }
@@ -567,7 +573,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_scaled_frames.mp4");
+        let path = dir.join("noda_scaled_frames.mp4");
         let mut writer =
             MovieWriter::new(path.to_str().unwrap(), OutputFormat::H264, 32, 18, 25.0).unwrap();
         for i in 0..6 {
@@ -607,7 +613,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_input.mp4");
+        let path = dir.join("noda_input.mp4");
         let img = Image::filled(32, 18, [0.1, 0.2, 0.3, 1.0]);
         let mut writer = MovieWriter::new(path.to_str().unwrap(), OutputFormat::H264, 32, 18, 25.0)
             .unwrap();
@@ -643,6 +649,47 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn probe_and_decode_generated_prores_422() {
+        if ffmpeg_exe().is_err() || ffprobe_exe().is_err() {
+            eprintln!("FFmpeg not available; skipping ProRes input test");
+            return;
+        }
+        use crate::engine::output::{MovieWriter, OutputFormat};
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        for (format, name) in [
+            (OutputFormat::ProRes422Lt, "noda_prores_lt_input.mov"),
+            (OutputFormat::ProRes422Hq, "noda_prores_hq_input.mov"),
+        ] {
+            let path = dir.join(name);
+            let mut writer =
+                MovieWriter::new(path.to_str().unwrap(), format, 64, 36, 25.0).unwrap();
+            for i in 0..3 {
+                let v = 0.1 + i as f32 * 0.2;
+                writer
+                    .write_frame(&Image::filled(64, 36, [v, v * 0.5, 0.2, 1.0]), 0.0, 1.0)
+                    .unwrap();
+            }
+            writer.finish().unwrap();
+
+            let info = probe(&path).unwrap_or_else(|e| panic!("{}: {}", name, e));
+            assert_eq!((info.width, info.height), (64, 36), "{}", name);
+            assert_eq!(info.frames, 3, "{}", name);
+            assert!((info.fps - 25.0).abs() < 0.1, "{} fps {}", name, info.fps);
+
+            let decoded = frame(&path, 1, true, false)
+                .unwrap_or_else(|e| panic!("{} frame 1: {}", name, e));
+            assert_eq!((decoded.w, decoded.h), (64, 36), "{}", name);
+            let p = decoded.pixel_at(32, 18);
+            assert!(p[0] > 0.05 && p[2] > 0.01, "{} decoded {:?}", name, p);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     /// FileIn playback streams native-resolution frames without a scale
     /// filter. They must still agree with the frame-exact decoder, or a clip
     /// would visibly change brightness when playback starts.
@@ -657,7 +704,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_playback.mp4");
+        let path = dir.join("noda_playback.mp4");
         let mut writer =
             MovieWriter::new(path.to_str().unwrap(), OutputFormat::H264, 32, 18, 25.0).unwrap();
         for i in 0..6 {

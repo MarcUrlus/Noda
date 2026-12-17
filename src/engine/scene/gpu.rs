@@ -3097,6 +3097,7 @@ mod tests {
             h: 1,
             px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
             channels: Default::default(),
+            alpha_state: crate::engine::AlphaState::Premultiplied,
         });
         let projector = ProjectorInstance::new(Camera::default(), Some(plate), 1.0);
         let image = gpu

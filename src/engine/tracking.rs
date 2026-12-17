@@ -78,7 +78,18 @@ pub const TRACK2D_ACTION_OPTIONS: &[&str] = &[
     "Stop",
 ];
 
-pub const PLANAR_MODE_OPTIONS: &[&str] = &["Corner Pin", "Stabilize", "Translate"];
+pub const PLANAR_MODE_OPTIONS: &[&str] =
+    &["Corner Pin", "Stabilize", "Translate", "Track Only"];
+
+/// `Track Only` is appended so previously saved mode indices keep their old
+/// meaning. New planar trackers default to it: they expose the homography to
+/// Roto and Transform exports without warping their own input by mistake.
+pub mod planar_mode {
+    pub const CORNER_PIN: usize = 0;
+    pub const STABILIZE: usize = 1;
+    pub const TRANSLATE: usize = 2;
+    pub const TRACK_ONLY: usize = 3;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackDirection {
@@ -398,15 +409,13 @@ fn pyramid_levels(radius: [usize; 2]) -> usize {
     }
 }
 
-fn extract_templates(
+fn extract_templates_from_image(
     img: &Image,
     points: &[[f32; 2]],
     radius: [usize; 2],
-    blur: f32,
     levels: usize,
 ) -> Vec<Vec<Patch>> {
-    let blurred = apply_blur(img, blur);
-    let pyramid = Pyramid::build(&blurred, levels);
+    let pyramid = Pyramid::build(img, levels);
     points
         .iter()
         .map(|p| {
@@ -421,6 +430,51 @@ fn extract_templates(
                 .collect()
         })
         .collect()
+}
+
+fn extract_templates(
+    img: &Image,
+    points: &[[f32; 2]],
+    radius: [usize; 2],
+    blur: f32,
+    levels: usize,
+) -> Vec<Vec<Patch>> {
+    let blurred = apply_blur(img, blur);
+    extract_templates_from_image(&blurred, points, radius, levels)
+}
+
+/// Confirm that a candidate patch in `current` really came from the tracked
+/// position in `previous`. A single correlation peak can land on repeated
+/// architecture or water texture and then drag the track away; a second,
+/// backwards match has to return to the previous position.
+fn verify_candidate(
+    current: &Image,
+    previous: &Image,
+    candidate_px: [f32; 2],
+    old_px: [f32; 2],
+    radius: [usize; 2],
+    mode: usize,
+    min_score: f32,
+    scratch: &mut Patch,
+) -> Option<f32> {
+    if current.w != previous.w || current.h != previous.h {
+        return None;
+    }
+    let candidate = Patch::extract(current, candidate_px, radius);
+    let base = radius[0].max(radius[1]);
+    let half = [
+        (base * 2 + 6).clamp(4, 18),
+        (base * 2 + 6).clamp(4, 18),
+    ];
+    let (score, pos) = search_level_best(&candidate, previous, old_px, half, radius, mode, scratch)?;
+    let dx = pos[0] as f32 - old_px[0];
+    let dy = pos[1] as f32 - old_px[1];
+    let tolerance = base as f32 * 0.75 + 2.0;
+    if score >= min_score * 0.5 && (dx * dx + dy * dy).sqrt() <= tolerance {
+        Some(score)
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +577,6 @@ pub struct PatternTracker {
     templates: Vec<Vec<Patch>>,
     live_templates: Vec<Vec<Patch>>,
     radius: [usize; 2],
-    blur: f32,
     levels: usize,
 }
 
@@ -540,7 +593,6 @@ impl PatternTracker {
             live_templates: templates.clone(),
             templates,
             radius,
-            blur: opts.blur,
             levels,
         }
     }
@@ -558,11 +610,20 @@ impl PatternTracker {
     }
 
     pub fn step(&mut self, previous: &Image, current: &Image, opts: PatternOptions) -> Vec<Match> {
-        let pyramid = Pyramid::build(current, self.levels);
+        // Templates are extracted from a blurred reference. The search frames
+        // must use the same blur, otherwise a 0.9 px pre-blur silently lowers
+        // every score and the tracker holds for long runs of frames.
+        let blurred_current = apply_blur(current, opts.blur);
+        let blurred_previous = apply_blur(previous, opts.blur);
+        let pyramid = Pyramid::build(&blurred_current, self.levels);
 
         if opts.ref_mode == 1 && previous.w == current.w && previous.h == current.h {
-            self.live_templates =
-                extract_templates(previous, &self.positions, self.radius, self.blur, self.levels);
+            self.live_templates = extract_templates_from_image(
+                &blurred_previous,
+                &self.positions,
+                self.radius,
+                self.levels,
+            );
         }
 
         // Every tracker owns its templates, prediction and acceptance test.
@@ -571,7 +632,15 @@ impl PatternTracker {
         // Collecting into a Vec preserves the authored point order exactly.
         let matches: Vec<(Match, [f32; 2])> = (0..self.positions.len())
             .into_par_iter()
-            .map(|i| self.match_one(i, current, &pyramid, opts))
+            .map(|i| {
+                self.match_one(
+                    i,
+                    &blurred_current,
+                    &blurred_previous,
+                    &pyramid,
+                    opts,
+                )
+            })
             .collect();
         let mut results = Vec::with_capacity(matches.len());
         for (i, (matched, velocity)) in matches.into_iter().enumerate() {
@@ -586,6 +655,7 @@ impl PatternTracker {
         &self,
         i: usize,
         current: &Image,
+        previous: &Image,
         pyramid: &Pyramid,
         opts: PatternOptions,
     ) -> (Match, [f32; 2]) {
@@ -609,164 +679,222 @@ impl PatternTracker {
         // cost more than the correlation itself.
         let mut scratch = Patch::empty();
         let mut candidates = Vec::new();
-            let predicted_px = [
-                old_px[0] + predict * velocity[0],
-                old_px[1] + predict * velocity[1],
-            ];
+        let predicted_px = [
+            old_px[0] + predict * velocity[0],
+            old_px[1] + predict * velocity[1],
+        ];
 
-            // Coarse levels narrow the centre; the final decision is always
-            // made at full resolution. Once a coarse pass succeeded, the
-            // full-resolution window only has to cover its quantisation error,
-            // not the entire user search area again.
-            let mut centre = predicted_px;
-            let mut coarse_ok = false;
-            for level in (1..self.levels).rev() {
-                if let Some(template) = levels.get(level) {
-                    let image = &pyramid.levels[level];
-                    let scale = (1usize << level) as f32;
+        // Coarse levels narrow the centre; the final decision is always
+        // made at full resolution. Once a coarse pass succeeded, the
+        // full-resolution window only has to cover its quantisation error,
+        // not the entire user search area again.
+        let mut centre = predicted_px;
+        let mut coarse_ok = false;
+        for level in (1..self.levels).rev() {
+            if let Some(template) = levels.get(level) {
+                let image = &pyramid.levels[level];
+                let scale = (1usize << level) as f32;
+                let half = [
+                    (opts.search_half[0] >> level).max(1),
+                    (opts.search_half[1] >> level).max(1),
+                ];
+                let coarse_centre = [centre[0] / scale, centre[1] / scale];
+                if let Some((_, pos)) = search_level_best(
+                    template,
+                    image,
+                    coarse_centre,
+                    half,
+                    level_radius(self.radius, level),
+                    mode,
+                    &mut scratch,
+                ) {
+                    centre = [pos[0] as f32 * scale, pos[1] as f32 * scale];
+                    coarse_ok = true;
+                }
+            }
+        }
+        let narrow_half = if coarse_ok {
+            [
+                (opts.search_half[0] / 4).clamp(2, opts.search_half[0].max(2)),
+                (opts.search_half[1] / 4).clamp(2, opts.search_half[1].max(2)),
+            ]
+        } else {
+            opts.search_half
+        };
+
+        let image = &pyramid.levels[0];
+        let template = &levels[0];
+        let search_centre = [centre[0].round() as i32, centre[1].round() as i32];
+        search_candidates(
+            template,
+            image,
+            search_centre,
+            narrow_half,
+            self.radius,
+            mode,
+            &mut candidates,
+            &mut scratch,
+        );
+        let (mut score, mut best_pos, mut second, mut has_second) =
+            best_two(&candidates, 2.0);
+
+        if score < opts.min_score || (has_second && score - second < opts.min_margin) {
+            let wide = [
+                opts.search_half[0].saturating_mul(4),
+                opts.search_half[1].saturating_mul(4),
+            ];
+            // A full-resolution ±4× search costs tens of millions of
+            // samples per track. Run the wide pass on the coarse level,
+            // then confirm with a medium full-resolution window. With no
+            // coarse level the original wide search is still required.
+            let mut retry_centre = predicted_px;
+            let mut retry_half = wide;
+            if self.levels > 1 {
+                if let Some(coarse_template) = levels.get(1) {
+                    let scale = 2.0f32;
                     let half = [
-                        (opts.search_half[0] >> level).max(1),
-                        (opts.search_half[1] >> level).max(1),
+                        (wide[0] >> 1).max(1),
+                        (wide[1] >> 1).max(1),
                     ];
-                    let coarse_centre = [centre[0] / scale, centre[1] / scale];
                     if let Some((_, pos)) = search_level_best(
-                        template,
-                        image,
-                        coarse_centre,
+                        coarse_template,
+                        &pyramid.levels[1],
+                        [predicted_px[0] / scale, predicted_px[1] / scale],
                         half,
-                        level_radius(self.radius, level),
+                        level_radius(self.radius, 1),
                         mode,
                         &mut scratch,
                     ) {
-                        centre = [pos[0] as f32 * scale, pos[1] as f32 * scale];
-                        coarse_ok = true;
+                        retry_centre = [pos[0] as f32 * scale, pos[1] as f32 * scale];
                     }
                 }
+                retry_half = [
+                    (opts.search_half[0] / 2).clamp(4, opts.search_half[0].max(4)),
+                    (opts.search_half[1] / 2).clamp(4, opts.search_half[1].max(4)),
+                ];
             }
-            let narrow_half = if coarse_ok {
-                [
-                    (opts.search_half[0] / 4).clamp(2, opts.search_half[0].max(2)),
-                    (opts.search_half[1] / 4).clamp(2, opts.search_half[1].max(2)),
-                ]
-            } else {
-                opts.search_half
-            };
-
-            let image = &pyramid.levels[0];
-            let template = &levels[0];
-            let search_centre = [
-                centre[0].round() as i32,
-                centre[1].round() as i32,
-            ];
             search_candidates(
                 template,
                 image,
-                search_centre,
-                narrow_half,
+                [retry_centre[0].round() as i32, retry_centre[1].round() as i32],
+                retry_half,
                 self.radius,
                 mode,
                 &mut candidates,
                 &mut scratch,
             );
-            let (mut score, mut best_pos, mut second, mut has_second) =
-                best_two(&candidates, 2.0);
-            let mut accepted = score >= opts.min_score
-                && (!has_second || score - second >= opts.min_margin);
+            let (s2, p2, sec2, has2) = best_two(&candidates, 2.0);
+            score = s2;
+            best_pos = p2;
+            second = sec2;
+            has_second = has2;
+        }
 
-            if !accepted {
-                let wide = [
-                    opts.search_half[0].saturating_mul(4),
-                    opts.search_half[1].saturating_mul(4),
-                ];
-                // A full-resolution ±4× search costs tens of millions of
-                // samples per track. Run the wide pass on the coarse level,
-                // then confirm with a medium full-resolution window. With no
-                // coarse level the original wide search is still required.
-                let mut retry_centre = predicted_px;
-                let mut retry_half = wide;
-                if self.levels > 1 {
-                    if let Some(coarse_template) = levels.get(1) {
-                        let scale = 2.0f32;
-                        let half = [
-                            (wide[0] >> 1).max(1),
-                            (wide[1] >> 1).max(1),
-                        ];
-                        if let Some((_, pos)) = search_level_best(
-                            coarse_template,
-                            &pyramid.levels[1],
-                            [predicted_px[0] / scale, predicted_px[1] / scale],
-                            half,
-                            level_radius(self.radius, 1),
-                            mode,
-                            &mut scratch,
-                        ) {
-                            retry_centre = [pos[0] as f32 * scale, pos[1] as f32 * scale];
-                        }
-                    }
-                    retry_half = [
-                        (opts.search_half[0] / 2).clamp(4, opts.search_half[0].max(4)),
-                        (opts.search_half[1] / 2).clamp(4, opts.search_half[1].max(4)),
-                    ];
+        let mut refined =
+            refine_peak(template, image, best_pos, self.radius, mode, &mut scratch);
+        let best_verified = verify_candidate(
+            current,
+            previous,
+            refined,
+            old_px,
+            self.radius,
+            mode,
+            opts.min_score,
+            &mut scratch,
+        )
+        .is_some();
+        let peak_dx = refined[0] - predicted_px[0];
+        let peak_dy = refined[1] - predicted_px[1];
+        let motion_slack = self.radius[0].min(self.radius[1]) as f32 * 0.75 + 3.0;
+        let motion_ok = (peak_dx * peak_dx + peak_dy * peak_dy).sqrt() <= motion_slack;
+        // A backwards-verified peak close to the prediction is trustworthy
+        // even when a clipped or repeated patch leaves a second similar
+        // score. The uniqueness margin still matters for unverified drift.
+        let margin_ok = score >= opts.min_score
+            && (!has_second
+                || score - second >= opts.min_margin
+                || (best_verified && motion_ok));
+        let mut accepted = margin_ok && best_verified;
+
+        // A high single-frame correlation is not enough: repeated windows and
+        // moving texture can produce a convincing decoy at the search edge.
+        // If the best peak fails the backwards check, try the next verified
+        // peaks before falling back to the low-confidence action. An ambiguous
+        // tie between equally good peaks is a reason to hold, not to choose
+        // whichever window happens to sort next.
+        if !accepted && !best_verified {
+            let mut ranked: Vec<&(f32, i32, i32)> = candidates.iter().collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for &(candidate_score, x, y) in ranked.into_iter().take(24) {
+                if candidate_score < opts.min_score {
+                    break;
                 }
-                search_candidates(
-                    template,
-                    image,
-                    [retry_centre[0].round() as i32, retry_centre[1].round() as i32],
-                    retry_half,
+                let dx = x - best_pos[0];
+                let dy = y - best_pos[1];
+                if (dx * dx + dy * dy) <= 4 {
+                    continue;
+                }
+                let candidate_refined =
+                    refine_peak(template, image, [x, y], self.radius, mode, &mut scratch);
+                if verify_candidate(
+                    current,
+                    previous,
+                    candidate_refined,
+                    old_px,
                     self.radius,
                     mode,
-                    &mut candidates,
+                    opts.min_score,
                     &mut scratch,
-                );
-                let (s2, p2, sec2, has2) = best_two(&candidates, 2.0);
-                score = s2;
-                best_pos = p2;
-                second = sec2;
-                has_second = has2;
-                accepted = score >= opts.min_score
-                    && (!has_second || score - second >= opts.min_margin);
-            }
-
-            let refined = refine_peak(template, image, best_pos, self.radius, mode, &mut scratch);
-            let mut position = clamp_track_position(px_to_norm(refined, dim));
-            let mut velocity_out = velocity;
-            let mut held = false;
-            let mut stop = false;
-
-            if accepted {
-                let now = norm_to_px(position, dim);
-                velocity_out = [now[0] - old_px[0], now[1] - old_px[1]];
-            } else {
-                match LowConfidenceAction::from_index(opts.action) {
-                    LowConfidenceAction::Hold => {
-                        position = old;
-                        held = true;
-                    }
-                    LowConfidenceAction::Continue => {
-                        position = clamp_track_position(px_to_norm(predicted_px, dim));
-                    }
-                    LowConfidenceAction::Adapt => {
-                        let plausible = score > 0.0 && score >= opts.min_score * 0.5;
-                        if plausible {
-                            let now = norm_to_px(position, dim);
-                            velocity_out = [now[0] - old_px[0], now[1] - old_px[1]];
-                        } else {
-                            position = old;
-                            held = true;
-                        }
-                    }
-                    LowConfidenceAction::Extrapolate => {
-                        let advance = [old_px[0] + velocity[0], old_px[1] + velocity[1]];
-                        position = clamp_track_position(px_to_norm(advance, dim));
-                        held = true;
-                    }
-                    LowConfidenceAction::Stop => {
-                        position = old;
-                        held = true;
-                        stop = true;
-                    }
+                )
+                .is_some()
+                {
+                    score = candidate_score;
+                    refined = candidate_refined;
+                    accepted = true;
+                    break;
                 }
             }
+        }
+
+        let mut position = clamp_track_position(px_to_norm(refined, dim));
+        let mut velocity_out = velocity;
+        let mut held = false;
+        let mut stop = false;
+
+        if accepted {
+            let now = norm_to_px(position, dim);
+            velocity_out = [now[0] - old_px[0], now[1] - old_px[1]];
+        } else {
+            match LowConfidenceAction::from_index(opts.action) {
+                LowConfidenceAction::Hold => {
+                    position = old;
+                    held = true;
+                }
+                LowConfidenceAction::Continue => {
+                    position = clamp_track_position(px_to_norm(predicted_px, dim));
+                }
+                LowConfidenceAction::Adapt => {
+                    let plausible = score > 0.0 && score >= opts.min_score * 0.5;
+                    if plausible {
+                        let now = norm_to_px(position, dim);
+                        velocity_out = [now[0] - old_px[0], now[1] - old_px[1]];
+                    } else {
+                        position = old;
+                        held = true;
+                    }
+                }
+                LowConfidenceAction::Extrapolate => {
+                    let advance = [old_px[0] + velocity[0], old_px[1] + velocity[1]];
+                    position = clamp_track_position(px_to_norm(advance, dim));
+                    held = true;
+                }
+                LowConfidenceAction::Stop => {
+                    position = old;
+                    held = true;
+                    stop = true;
+                }
+            }
+        }
 
         (
             Match {
@@ -1339,54 +1467,98 @@ pub fn fit_track_model(
     }
 }
 
+fn normalised_quad_step_ok(
+    corners: &[[f32; 2]; 4],
+    previous: &[[f32; 2]; 4],
+    max_step_px: f32,
+    dim: [usize; 2],
+) -> bool {
+    let sx = dim[0].saturating_sub(1).max(1) as f32;
+    let sy = dim[1].saturating_sub(1).max(1) as f32;
+    for i in 0..4 {
+        let c = corners[i];
+        if !c[0].is_finite() || !c[1].is_finite() {
+            return false;
+        }
+        // The file format permits [-1, 2], but a corner sitting exactly on
+        // the clamp boundary is a lost solve rather than real image motion.
+        if c[0] <= TRACK_COORD_MIN + 1e-3
+            || c[0] >= TRACK_COORD_MAX - 1e-3
+            || c[1] <= TRACK_COORD_MIN + 1e-3
+            || c[1] >= TRACK_COORD_MAX - 1e-3
+        {
+            return false;
+        }
+        let dx = (c[0] - previous[i][0]) * sx;
+        let dy = (c[1] - previous[i][1]) * sy;
+        if (dx * dx + dy * dy).sqrt() > max_step_px {
+            return false;
+        }
+    }
+    let mut area = 0.0f64;
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) % 4];
+        area += (a[0] as f64 * b[1] as f64) - (b[0] as f64 * a[1] as f64);
+    }
+    (area.abs() * sx as f64 * sy as f64) > 16.0
+}
+
 /// Warp a tracked grid onto its quad corners using only confident measurements.
+///
+/// Every accepted feature is treated as a suspect until a robust fit says
+/// otherwise. A least-squares homography over all grid points lets a handful
+/// of repeated-window matches tilt the plane by hundreds of pixels, so the
+/// fit is RANSAC-backed and the resulting corners are checked against the
+/// previous frame before they are written as keys.
 pub fn fit_planar(
     start_grid: &[[f32; 2]],
     matches: &[Match],
     start_quad: [[f32; 2]; 4],
+    previous_quad: [[f32; 2]; 4],
+    dim: [usize; 2],
+    search_half: [usize; 2],
     min_score: f32,
-) -> (Vec<[f32; 2]>, [[f32; 2]; 4]) {
-    let grid: Vec<[f32; 2]> = matches.iter().map(|m| clamp_track_position(m.pos)).collect();
-
+) -> [[f32; 2]; 4] {
+    let sx = dim[0].saturating_sub(1).max(1) as f32;
+    let sy = dim[1].saturating_sub(1).max(1) as f32;
     let mut src = Vec::new();
     let mut dst = Vec::new();
     for (i, m) in matches.iter().enumerate() {
-        if i >= start_grid.len() || m.held || m.stop || m.score < min_score {
+        if i >= start_grid.len() || m.held || m.stop || !m.pos[0].is_finite() || !m.pos[1].is_finite() {
             continue;
         }
-        src.push(start_grid[i]);
-        dst.push(clamp_track_position(m.pos));
+        if m.score < min_score {
+            continue;
+        }
+        src.push([start_grid[i][0] * sx, start_grid[i][1] * sy]);
+        dst.push([
+            clamp_track_position(m.pos)[0] * sx,
+            clamp_track_position(m.pos)[1] * sy,
+        ]);
     }
 
-    if src.is_empty() {
-        return (grid, start_quad);
+    let search_px = ((search_half[0] as f32).powi(2) + (search_half[1] as f32).powi(2)).sqrt();
+    let max_step_px = (search_px * 1.75 + 8.0).min(dim[0].min(dim[1]) as f32 * 0.2);
+
+    // Projective first, then degrade to similarity and translation if the
+    // projective solution is unstable. Holding the previous quad is always
+    // preferable to writing a runaway corner as a real key.
+    for model in [5usize, 3, 0] {
+        if src.len() < min_required(model) {
+            continue;
+        }
+        if let Some(model_fit) = fit_track_model(&src, &dst, dim, model) {
+            let quad_px = start_quad.map(|p| [p[0] * sx, p[1] * sy]);
+            let corners = quad_px
+                .map(|p| apply_homography(&model_fit.matrix, p))
+                .map(|p| clamp_track_position([p[0] / sx, p[1] / sy]));
+            if normalised_quad_step_ok(&corners, &previous_quad, max_step_px, dim) {
+                return corners;
+            }
+        }
     }
-
-    let mut model = if src.len() >= 4 {
-        5
-    } else if src.len() >= 3 {
-        4
-    } else if src.len() >= 2 {
-        3
-    } else {
-        0
-    };
-    let all: Vec<usize> = (0..src.len()).collect();
-    let fitted = loop {
-        if let Some(h) = fit_on_subset(model, &src, &dst, &all) {
-            break Some(h);
-        }
-        if model == 0 {
-            break None;
-        }
-        model -= 1;
-    };
-
-    let corners = match fitted {
-        Some(h) => start_quad.map(|p| clamp_track_position(apply_homography(&h, p))),
-        None => start_quad,
-    };
-    (grid, corners)
+    previous_quad
 }
 
 // ---------------------------------------------------------------------------
@@ -1951,7 +2123,9 @@ mod tests {
         let matches = tracker.step(&reference, &current, opts);
         let found = norm_to_px(matches[0].pos, dim);
         assert!(distance(found, [60.0, 60.0]) < 1.0, "found {:?}", found);
-        assert!(matches[0].held);
+        // A verified peak on the prediction wins an equal-score tie; that is
+        // a resolved match, not a low-confidence hold.
+        assert!(!matches[0].held);
     }
 
     #[test]
@@ -2149,6 +2323,103 @@ mod tests {
         quality.set_round_trip_errors(&[Some(8.0)]);
         let drifted = quality.relevance(8.0)[0];
         assert!(exact > drifted + 0.15, "exact {exact} vs drifted {drifted}");
+    }
+
+    #[test]
+    fn backwards_check_rejects_a_match_absent_from_the_previous_frame() {
+        let dim = [128usize, 128usize];
+        let mut reference = blank(dim[0], dim[1]);
+        textured_square(&mut reference, 60, 60, 8, 0.0);
+        // The previous frame has lost the feature entirely; the current frame
+        // still contains an exact copy of the reference patch far enough away
+        // to be a tempting false positive.
+        let previous = blank(dim[0], dim[1]);
+        let mut current = blank(dim[0], dim[1]);
+        textured_square(&mut current, 78, 60, 8, 0.0);
+
+        let mut opts = options();
+        opts.pattern_radius = [8, 8];
+        opts.search_half = [20, 20];
+        opts.min_score = 0.7;
+        opts.min_margin = 0.0;
+        opts.blur = 0.0;
+
+        let start = norm([60.0, 60.0], dim);
+        let mut tracker = PatternTracker::new(&reference, &[start], opts);
+        let matches = tracker.step(&previous, &current, opts);
+        assert!(matches[0].held, "unverified match should hold");
+        let got = norm_to_px(matches[0].pos, dim);
+        assert!(distance(got, [60.0, 60.0]) < 1.0, "moved to {got:?}");
+    }
+
+    #[test]
+    fn planar_fit_ignores_outlier_grid_matches() {
+        let dim = [1000usize, 1000usize];
+        let quad = [
+            [0.2, 0.2],
+            [0.8, 0.2],
+            [0.8, 0.8],
+            [0.2, 0.8],
+        ];
+        let grid = planar_grid(&quad, 4);
+        let shift = [0.04, 0.02];
+        let matches: Vec<Match> = grid
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let pos = if i == 5 {
+                    [0.95, 0.95]
+                } else {
+                    [p[0] + shift[0], p[1] + shift[1]]
+                };
+                Match {
+                    pos,
+                    score: 0.9,
+                    stop: false,
+                    held: false,
+                }
+            })
+            .collect();
+
+        let corners = fit_planar(&grid, &matches, quad, quad, dim, [16, 16], 0.5);
+        for i in 0..4 {
+            let dx = (corners[i][0] - (quad[i][0] + shift[0])) * dim[0] as f32;
+            let dy = (corners[i][1] - (quad[i][1] + shift[1])) * dim[1] as f32;
+            assert!(
+                dx.abs() < 24.0 && dy.abs() < 24.0,
+                "corner {i} escaped to {:?} (dx {dx}, dy {dy})",
+                corners[i]
+            );
+        }
+    }
+
+    #[test]
+    fn planar_fit_holds_the_previous_quad_without_confident_matches() {
+        let dim = [1000usize, 1000usize];
+        let quad = [
+            [0.2, 0.2],
+            [0.8, 0.2],
+            [0.8, 0.8],
+            [0.2, 0.8],
+        ];
+        let grid = planar_grid(&quad, 3);
+        let matches: Vec<Match> = grid
+            .iter()
+            .map(|_| Match {
+                pos: [0.5, 0.5],
+                score: 0.1,
+                stop: false,
+                held: true,
+            })
+            .collect();
+        let previous = [
+            [0.22, 0.21],
+            [0.82, 0.21],
+            [0.82, 0.81],
+            [0.22, 0.81],
+        ];
+        let corners = fit_planar(&grid, &matches, quad, previous, dim, [16, 16], 0.5);
+        assert_eq!(corners, previous);
     }
 
     /// Reproducible cost measurement for the supplied 4K tracking sequence.

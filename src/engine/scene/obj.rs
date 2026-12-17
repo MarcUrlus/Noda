@@ -71,6 +71,7 @@ fn load_texture(path: &str, base_dir: Option<&Path>) -> Option<std::sync::Arc<Im
         h,
         px,
         channels: Default::default(),
+        alpha_state: crate::engine::AlphaState::Premultiplied,
     }))
 }
 

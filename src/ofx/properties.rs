@@ -192,13 +192,13 @@ fn key_string(p: *const c_char) -> Option<String> {
 }
 
 fn trace_missing(handle: OfxPropertySetHandle, key: &str, op: &str) {
-    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+    if std::env::var_os("NODA_OFX_TRACE").is_some() {
         eprintln!("OFX {}(h={}, key={}) -> missing", op, handle as usize, key);
     }
 }
 
 fn trace_type_mismatch(handle: OfxPropertySetHandle, key: &str, op: &str) {
-    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+    if std::env::var_os("NODA_OFX_TRACE").is_some() {
         eprintln!(
             "OFX {}(h={}, key={}) -> type mismatch",
             op, handle as usize, key
@@ -419,7 +419,7 @@ unsafe fn get_from<T: Default + Copy>(
     let Some(key) = key_string(name) else {
         return kOfxStatErrBadHandle;
     };
-    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+    if std::env::var_os("NODA_OFX_TRACE").is_some() {
         eprintln!(
             "OFX propGet(h={}, key={}, idx={})",
             props as usize, key, index

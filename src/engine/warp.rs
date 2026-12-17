@@ -8,6 +8,7 @@
 use rayon::prelude::*;
 
 use super::{ops, Image};
+use crate::model::{node::clamp_grid_warp_points, MaskPoint};
 
 type Uv = [f32; 2];
 
@@ -260,10 +261,22 @@ pub fn grid_warp(
     if points.len() != cols * rows {
         return img.clone();
     }
+    // Animated points can be malformed or land far from their lattice cell.
+    // Use the same clamp as the viewer overlay and project loading so the
+    // rendered mesh is the one the artist sees.
+    let authored_points: Vec<MaskPoint> = points
+        .iter()
+        .map(|p| MaskPoint::new(*p, 0.0))
+        .collect();
+    let points: Vec<Uv> = clamp_grid_warp_points(&authored_points, cols, rows)
+        .into_iter()
+        .map(|p| p.pos)
+        .collect();
     let mix = mix.clamp(0.0, 1.0);
+    let pts = &points;
     let cells: Vec<(usize, usize, [f32; 4])> = (0..rows - 1)
         .flat_map(|r| {
-            (0..cols - 1).map(move |c| (c, r, cell_bbox(points, cols, rows, c, r)))
+            (0..cols - 1).map(move |c| (c, r, cell_bbox(pts, cols, rows, c, r)))
         })
         .collect();
 
@@ -271,36 +284,56 @@ pub fn grid_warp(
     let fw = ((img.w.max(1) as f32 * scale).ceil() as usize).max(2);
     let fh = ((img.h.max(1) as f32 * scale).ceil() as usize).max(2);
     let mut field = vec![[0.0_f32; 2]; fw * fh];
+    // Coverage follows the same low-resolution field as the UV map. A pixel
+    // with no inverted mesh cell is outside the warped surface and must
+    // become transparent even when the source plate is an opaque JPG.
+    let mut coverage = vec![0.0_f32; fw * fh];
+    // A pixel belongs to the warped surface only if the inverse solve lands
+    // back on it. Without this residual test a pixel outside the mesh still
+    // picks the nearest cell, gets that cell's clamped edge UV, and appears as
+    // a stretched border instead of transparency.
+    let field_dx = 1.0 / (fw - 1).max(1) as f32;
+    let field_dy = 1.0 / (fh - 1).max(1) as f32;
+    let hit_tolerance = 1.25 * (field_dx * field_dx + field_dy * field_dy).sqrt();
     field
-        .par_chunks_mut(fw)
+        .par_iter_mut()
+        .zip(coverage.par_iter_mut())
         .enumerate()
-        .for_each(|(fy, row)| {
+        .for_each(|(i, (source, covered))| {
+            let fy = i / fw;
+            let fx = i % fw;
             let py = fy as f32 / (fh - 1) as f32;
-            for (fx, source) in row.iter_mut().enumerate() {
-                let p = [fx as f32 / (fw - 1) as f32, py];
-                let mut best: Option<(f32, Uv)> = None;
-                for (c, r, bbox) in &cells {
-                    if p[0] < bbox[0]
-                        || p[0] > bbox[2]
-                        || p[1] < bbox[1]
-                        || p[1] > bbox[3]
-                    {
-                        continue;
-                    }
-                    let uv = inverse_surface(points, cols, rows, *c, *r, p);
-                    let hit = grid_surface(points, cols, rows, *c, *r, uv[0], uv[1]);
-                    let residual = (hit[0] - p[0]).powi(2) + (hit[1] - p[1]).powi(2);
-                    if best.map(|(err, _)| residual < err).unwrap_or(true) {
-                        best = Some((
-                            residual,
-                            [
-                                (*c as f32 + uv[0]) / (cols - 1) as f32,
-                                (*r as f32 + uv[1]) / (rows - 1) as f32,
-                            ],
-                        ));
-                    }
+            let p = [fx as f32 / (fw - 1) as f32, py];
+            let mut best: Option<(f32, Uv)> = None;
+            for (c, r, bbox) in &cells {
+                if p[0] < bbox[0] || p[0] > bbox[2] || p[1] < bbox[1] || p[1] > bbox[3] {
+                    continue;
                 }
-                *source = best.map(|(_, uv)| uv).unwrap_or(p);
+                let uv = inverse_surface(&points, cols, rows, *c, *r, p);
+                let hit = grid_surface(&points, cols, rows, *c, *r, uv[0], uv[1]);
+                let residual = (hit[0] - p[0]).powi(2) + (hit[1] - p[1]).powi(2);
+                if best.map(|(err, _)| residual < err).unwrap_or(true) {
+                    best = Some((
+                        residual,
+                        [
+                            (*c as f32 + uv[0]) / (cols - 1) as f32,
+                            (*r as f32 + uv[1]) / (rows - 1) as f32,
+                        ],
+                    ));
+                }
+            }
+            if let Some((residual, uv)) = best {
+                let distance = residual.sqrt();
+                let inner = hit_tolerance * 0.25;
+                *covered = if distance <= inner {
+                    1.0
+                } else {
+                    ((hit_tolerance - distance) / (hit_tolerance - inner)).clamp(0.0, 1.0)
+                };
+                *source = if *covered > 0.0 { uv } else { p };
+            } else {
+                *covered = 0.0;
+                *source = p;
             }
         });
 
@@ -328,11 +361,26 @@ pub fn grid_warp(
                     + (c[0] * (1.0 - tx) + d[0] * tx) * ty;
                 let mapped_v = (a[1] * (1.0 - tx) + b[1] * tx) * (1.0 - ty)
                     + (c[1] * (1.0 - tx) + d[1] * tx) * ty;
+                let cov_a = coverage[y0 * fw + x0];
+                let cov_b = coverage[y0 * fw + x1];
+                let cov_c = coverage[y1 * fw + x0];
+                let cov_d = coverage[y1 * fw + x1];
+                let cover = (cov_a * (1.0 - tx) + cov_b * tx) * (1.0 - ty)
+                    + (cov_c * (1.0 - tx) + cov_d * tx) * ty;
                 let px = x as f32 / img.w.max(1).saturating_sub(1).max(1) as f32;
                 let py = y as f32 / img.h.max(1).saturating_sub(1).max(1) as f32;
                 let u = px + (mapped_u - px) * mix;
                 let v = py + (mapped_v - py) * mix;
-                *dst_px = sample_bilinear(img, u, v, clamp);
+                let sampled = sample_bilinear(img, u, v, clamp);
+                // Both images are premultiplied, so coverage scales RGB as
+                // well as alpha. `Mix` blends from the untouched source plate.
+                let warped = [
+                    sampled[0] * cover,
+                    sampled[1] * cover,
+                    sampled[2] * cover,
+                    sampled[3] * cover,
+                ];
+                *dst_px = lerp4(img.px[y * img.w + x], warped, mix);
             }
         });
     out
@@ -466,6 +514,80 @@ mod tests {
             .filter(|(a, b)| (a[0] - b[0]).abs() > 0.05)
             .count();
         assert!(changed > 0, "warped grid must move some pixels");
+    }
+
+    #[test]
+    fn inset_grid_cuts_alpha_outside_the_mesh() {
+        let src = checker();
+        let mut points = identity_grid(3, 3);
+        let inset = [
+            [0.25, 0.25],
+            [0.5, 0.2],
+            [0.75, 0.25],
+            [0.2, 0.5],
+            [0.5, 0.5],
+            [0.8, 0.5],
+            [0.25, 0.75],
+            [0.5, 0.8],
+            [0.75, 0.75],
+        ];
+        for (point, pos) in points.iter_mut().zip(inset) {
+            *point = pos;
+        }
+        let out = grid_warp(&src, &points, 3, 3, true, 1.0);
+        assert!(out.pixel_at(0, 0)[3] < 0.05, "outside mesh must be transparent");
+        assert!(out.pixel_at(4, 4)[3] > 0.95, "inside mesh must stay opaque");
+    }
+
+    #[test]
+    fn grid_warp_mix_zero_keeps_the_original_plate() {
+        let src = checker();
+        let mut points = identity_grid(3, 3);
+        for point in &mut points {
+            point[0] = 0.25 + point[0] * 0.5;
+            point[1] = 0.25 + point[1] * 0.5;
+        }
+        let out = grid_warp(&src, &points, 3, 3, true, 0.0);
+        assert_eq!(out.px, src.px);
+    }
+
+    #[test]
+    fn invalid_grid_point_falls_back_to_its_authored_lattice_position() {
+        let src = gradient();
+        let mut points = identity_grid(3, 3);
+        points[4] = [f32::NAN, f32::NAN];
+        let out = grid_warp(&src, &points, 3, 3, true, 1.0);
+        assert!(
+            out.px.iter().all(|p| p.iter().all(|c| c.is_finite())),
+            "a bad animated point must not poison the render"
+        );
+        assert!(out.pixel_at(4, 4)[3] > 0.95);
+    }
+
+    #[test]
+    fn a_wild_animated_point_cannot_fold_its_neighbouring_cells() {
+        let src = gradient();
+        let mut points = identity_grid(3, 3);
+        points[4] = [4.0, -3.0];
+        let out = grid_warp(&src, &points, 3, 3, true, 1.0);
+        assert!(
+            out.px.iter().all(|p| p.iter().all(|c| c.is_finite())),
+            "a far-field animated point must be clamped to its cell neighbourhood"
+        );
+        assert!(out.pixel_at(4, 4)[3] > 0.5);
+    }
+
+    #[test]
+    fn outside_a_deformed_edge_is_not_filled_by_a_clamped_edge_sample() {
+        let src = gradient();
+        let mut points = identity_grid(3, 3);
+        for point in &mut points {
+            point[0] = 0.2 + point[0] * 0.6;
+            point[1] = 0.2 + point[1] * 0.6;
+        }
+        let out = grid_warp(&src, &points, 3, 3, true, 1.0);
+        assert!(out.pixel_at(0, 0)[3] < 0.05, "outside the inset mesh must be clear");
+        assert!(out.pixel_at(8, 8)[3] > 0.95, "inside the inset mesh must stay opaque");
     }
 
     #[test]

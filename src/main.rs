@@ -20,11 +20,50 @@ fn configure_windows_app_id() {
     }
 }
 
+/// Where the headless diagnostic modes drop their PNG. `NODA_TEMP_DIR`
+/// overrides the platform temp directory, so scripts and CI runners can
+/// collect the files without relying on a Windows-only path.
+fn diagnostic_output(name: &str) -> String {
+    let dir = std::env::var_os("NODA_TEMP_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    dir.join(name).to_string_lossy().into_owned()
+}
+
 fn main() -> eframe::Result<()> {
     // Installed first, so a panic during startup is reported too. A windowed
     // release build has no console: without this, a crash is an unexplained
     // disappearance.
     slate::crash::install();
+    // Optional read-only MCP bridge. It never opens a window and never writes
+    // to the project; the feature is compiled out of normal portable builds.
+    if std::env::args().any(|a| a == "--mcp") {
+        #[cfg(feature = "mcp")]
+        {
+            let args: Vec<String> = std::env::args().collect();
+            let Some(path) = args.get(2).cloned() else {
+                eprintln!("usage: noda --mcp <file.noda>");
+                return Ok(());
+            };
+            let project = match model::Project::load(std::path::Path::new(&path)) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("MCP project load FAILED: {}", e);
+                    return Ok(());
+                }
+            };
+            if let Err(e) = slate::mcp::serve(&project) {
+                eprintln!("MCP bridge stopped: {}", e);
+            }
+            return Ok(());
+        }
+        #[cfg(not(feature = "mcp"))]
+        {
+            eprintln!("this build does not include the optional MCP bridge");
+            return Ok(());
+        }
+    }
     // Headless diagnostic path: load a saved scene and render one node without
     // opening a window. This is used to reproduce viewer stalls exactly as the
     // UI would render them, including the proxy scale and the OFX upstream.
@@ -32,7 +71,7 @@ fn main() -> eframe::Result<()> {
         let args: Vec<String> = std::env::args().collect();
         let Some(path) = args.get(2).cloned() else {
             eprintln!(
-                "usage: noda --project-render <file.noda|file.slt> [node_id] [frame] [scale]"
+                "usage: noda --project-render <file.noda> [node_id] [frame] [scale]"
             );
             return Ok(());
         };
@@ -100,7 +139,7 @@ fn main() -> eframe::Result<()> {
                 };
                 let _ = engine::write_png_display(
                     img.as_ref(),
-                    "C:/Users/MU/AppData/Local/Temp/project-render.png",
+                    &diagnostic_output("project-render.png"),
                     0.0,
                     &encode,
                 );
@@ -179,13 +218,7 @@ fn main() -> eframe::Result<()> {
             nonzero,
             renderer.log.last()
         );
-        engine::write_png(
-            &img,
-            "C:/Users/MU/AppData/Local/Temp/ofx-node.png",
-            0.0,
-            1.0,
-        )
-        .expect("write");
+        engine::write_png(&img, &diagnostic_output("ofx-node.png"), 0.0, 1.0).expect("write");
         return Ok(());
     }
     if std::env::args().any(|a| a == "--ofx-render") {
@@ -245,13 +278,8 @@ fn main() -> eframe::Result<()> {
                     out.pixel_at(out.w / 2, out.h / 2),
                     nonzero
                 );
-                engine::write_png(
-                    &out,
-                    "C:/Users/MU/AppData/Local/Temp/ofx-render.png",
-                    0.0,
-                    1.0,
-                )
-                .expect("write");
+                engine::write_png(&out, &diagnostic_output("ofx-render.png"), 0.0, 1.0)
+                    .expect("write");
             }
             Err(e) => println!("render FAILED: {}", e),
         }
@@ -271,7 +299,7 @@ fn main() -> eframe::Result<()> {
                         std::collections::BTreeMap::new();
                     for param in &d.params {
                         *kinds.entry(param.kind.as_str()).or_default() += 1;
-                        if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+                        if std::env::var_os("NODA_OFX_TRACE").is_some() {
                             println!(
                                 "    PARAM {} label={} kind={} default={:?} choices={:?}",
                                 param.name, param.label, param.kind, param.default, param.choices
@@ -290,7 +318,7 @@ fn main() -> eframe::Result<()> {
                         d.params.len(),
                         kinds.join(", ")
                     );
-                    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+                    if std::env::var_os("NODA_OFX_TRACE").is_some() {
                         let mut keys: Vec<_> = d.props.iter().collect();
                         keys.sort_by_key(|(k, _)| *k);
                         for (k, v) in keys {
@@ -316,8 +344,8 @@ fn main() -> eframe::Result<()> {
             img.pixel_at(10, 10),
             img.pixel_at(img.w / 4, img.h / 4)
         );
-        let out = "C:/Users/MU/AppData/Local/Temp/opencode/selftest.png";
-        engine::write_png(&img, out, 0.0, 1.0).expect("write");
+        let out = diagnostic_output("selftest.png");
+        engine::write_png(&img, &out, 0.0, 1.0).expect("write");
         for n in &p.graph.nodes {
             if let Some(im) = r.render(&p.graph, n.id, 18, &p.format) {
                 println!(
@@ -365,7 +393,7 @@ fn main() -> eframe::Result<()> {
 /// This is also the reproducible entry point for a crash during project
 /// loading, which otherwise needs a file dialog and cannot be scripted.
 fn startup_project() -> Option<std::path::PathBuf> {
-    const EXTENSIONS: &[&str] = &["noda", "slt", "slate", "shk", "cfp", "json"];
+    const EXTENSIONS: &[&str] = &["noda"];
     std::env::args_os().skip(1).find_map(|arg| {
         let path = std::path::PathBuf::from(arg);
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -407,5 +435,15 @@ mod tests {
         let manifest = include_str!("../assets/noda.manifest");
         assert!(manifest.contains("Noda.Nodal.Compositor"));
         assert!(manifest.contains("dpiAware"));
+    }
+
+    #[test]
+    fn diagnostic_output_keeps_the_stable_file_name_in_a_temp_dir() {
+        let path = std::path::PathBuf::from(super::diagnostic_output("selftest.png"));
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("selftest.png")
+        );
+        assert!(path.parent().is_some());
     }
 }

@@ -7838,3 +7838,1691 @@ Portable build:
   `c1eb1c6d64d61c99500c9a375665c5bc9246916050f7a98e68b8073e202b2619`.
 - GitHub warned that three bundled `GLB/*.glb` reference models are larger than
   the recommended 50 MB per-file limit; the push and asset upload succeeded.
+
+## Roto pivot markers — 2026-12-14
+
+Implementation:
+
+- The viewer now draws a small filled mauve circle at the real pivot of every
+  visible, used Roto vector shape. Brush, Eraser, Reveal and unused or hidden
+  items are skipped; Clone selections keep a marker because they use the same
+  centre gizmo as Bezier/Rectangle/Ellipse shapes.
+- `roto_shape_pivot_positions()` uses
+  `engine::roto::effective_item_transform()`, so the dot follows the parent
+  shape chain and the layer TF, not just the item's raw 0–1 pivot. It is
+  painted after the spline and gizmo so it stays readable even when the pivot
+  sits on a green point. The active item's dot is slightly larger.
+- The existing three-handle gizmo is unchanged. Its cross still marks the
+  bounding-box centre, because first use moves the stored pivot there without
+  moving the shape; the mauve dot is the honest indicator of the stored pivot
+  before that normalisation.
+
+Validation:
+
+- New regressions: `roto_pivot_markers_show_only_visible_vector_shapes`
+  checks hidden/unused/paint filtering;
+  `roto_pivot_markers_follow_parent_and_layer_transforms` checks the composed
+  pivot position; `roto_pivot_marker_uses_the_stored_pivot_not_the_gizmo_centre`
+  documents why both markers can differ.
+- Focused `cargo test --lib ui::viewer::tests`: 55 passed, 0 failed.
+- Full `cargo test --all-targets`: 1314 library tests passed, 6 ignored,
+  0 failed; 2 binary, 1 NanoVDB and 3 VDB tests passed. Interaction benchmark
+  reported `status: pass`. Non-fatal incremental-cache lock warnings came from
+  other processes holding build-cache locks.
+- README and both manuals now describe the mauve pivot dot. No user-owned
+  comps, `.nodabckp` backups, VDB files or Python caches were modified.
+
+Portable test build:
+
+- Staged `dist/Noda-Portable-0.22-2026-12-14-roto-pivot` and wrote
+  `dist/Noda-Portable-0.22-2026-12-14-roto-pivot.zip` with the separate staging
+  directory, leaving the user's open portable executable untouched.
+- Package validation: 237 files, 238 ZIP entries, no directory entries or
+  backslashes; all checksums verified in both the staging folder and an
+  extracted copy. `python -m zipfile -t` reported no errors. `--selftest`
+  passed in both locations, and the packaged README/manuals contain the mauve
+  pivot instructions.
+- Packaged `noda.exe` SHA256:
+  `89f1eb157e30183a52c6713d6ec2d33fe338c76cc86039e32a9b38eb2c5b4e36`.
+- GitHub was not touched. This build is for local user testing only; no commit,
+  tag, release or asset upload was performed after the published Master.
+
+## MultiMerge per-foreground mattes — 2026-12-14
+
+Implementation:
+
+- MultiMerge now stores `Background`, the final `Mask`, then ten `FGn` / `Maskn`
+  pairs in slots `2 + 2n` and `3 + 2n`. `set_multimerge_inputs()` counts
+  foreground pairs, and connecting an FG appends a whole FG/matte pair so BG,
+  the final Mask and earlier wires never move.
+- The render path applies `Maskn` to `FGn` before that FG merges over the
+  running result. `Mask Channel` and `Invert Mask` are independent per FG.
+  The final `Mask` remains the universal node mask and blends the finished
+  stack towards BG; `effect_baseline_slot()` was corrected so MultiMerge does
+  not use slot 1 as its own baseline.
+- The inspector hides controls for absent pairs, and `+ FG` / `− FG` add or
+  remove a pair. The graph draws FGs on the left, every matte (including the
+  final one) on the right, and BG on top, with `M0`…`M9` captions.
+- Node help text, README and both user manuals now describe the paired mattes.
+
+Validation:
+
+- `cargo check --all-targets`: passed; only non-fatal incremental-cache lock
+  warnings from other processes holding build-cache locks.
+- Focused `cargo test ... multimerge`: 10 passed, 0 failed.
+- Full `cargo test --all-targets`: 1324 library tests passed, 6 ignored,
+  0 failed; 2 binary, 1 NanoVDB and 3 VDB tests passed. Interaction benchmark
+  reported `status: pass`.
+- New render regressions prove `Mask0` and `Mask1` affect only their own FGs,
+  that Mask Channel and Invert Mask are per FG, and that the final global Mask
+  blends the finished stack over BG.
+- No user-owned comps, `.nodabckp` backups, VDB data or Python caches were
+  modified. GitHub was not touched.
+
+Portable test build:
+
+- Staged `dist/Noda-Portable-0.22-2026-12-14-multimerge-masks` from the previous
+  local test package, refreshed the shipped PNG assets, rebuilt `noda.exe`
+  from the final source tree and wrote
+  `dist/Noda-Portable-0.22-2026-12-14-multimerge-masks.zip`. The separate
+  staging directory left the user's open portable executable untouched.
+- Package validation: 239 files, 240 ZIP entries, no directory entries or
+  backslashes; all checksums verified in both the staging folder and an
+  extracted copy. `python -m zipfile -t` reported no errors. `--selftest`
+  passed in both locations, and the packaged README and both manuals contain
+  the paired-matte instructions.
+- Packaged `noda.exe` SHA256:
+  `b899d80e132dd6e038ed489956f8f34c07544ee976779e6d2dde85b9e376c851`.
+- ZIP SHA256:
+  `86b86018a1d2bf57feba8e8a79a594bc99511224b038f52c55d14313b57825b4`.
+- GitHub was not touched. This build is for local user testing only; no commit,
+  tag, release or asset upload was performed after the published Master.
+
+## MultiMerge port colours and numbered sockets — 2026-12-14
+
+Implementation:
+
+- Marc supplied `assets/MultiMerge.png`. The shelf now maps MultiMerge to its
+  own artwork; Merge keeps `Merge.png`. The icon is embedded at build time, so
+  a rebuilt executable is required for the shelf tile to change.
+- MultiMerge input ports now reuse Merge's theme colours: numbered `FGn` ports
+  are yellow (`theme::PORT_FOREGROUND`), numbered `Maskn` ports are blue
+  (`theme::PORT_MASK`) and BG stays red (`theme::PORT_BACKGROUND`). These are
+  MultiMerge-only rules and do not alter any other node.
+- The redundant global `Mask` socket was removed. The default node is now
+  `Background`, `FG0`, `Mask0`; `Mask0` is the first matte. `mask_slot()` is
+  `usize::MAX` for MultiMerge, so it has no universal mask controls and a Roto
+  dropped on the tile body targets the first free numbered matte instead.
+- Captions show the real numbers (`FG0`, `FG1`, …, `M0`, `M1`, …). README and
+  both manuals were updated accordingly.
+
+Validation:
+
+- `cargo check --all-targets`: passed with no source warnings.
+- Focused `cargo test ... multimerge`: 10 passed, 0 failed.
+- Full `cargo test --all-targets`: 1324 library tests passed, 6 ignored,
+  0 failed; 2 binary, 1 NanoVDB and 3 VDB tests passed; interaction benchmark
+  `status: pass`.
+- New/updated regressions cover the exact port colours, numbered captions and
+  sides, the absence of a universal mask socket, and the retained BG baseline
+  for Strength.
+- No user-owned comps, `.nodabckp` backups, VDB data or Python caches were
+  modified. GitHub was not touched.
+
+Portable test build:
+
+- Staged `dist/Noda-Portable-0.22-2026-12-14-multimerge-port-rules` from the
+  previously verified extracted package, refreshed the shipped PNG assets
+  including the supplied `MultiMerge.png`, rebuilt `noda.exe`, and wrote
+  `dist/Noda-Portable-0.22-2026-12-14-multimerge-port-rules.zip`. A separate
+  staging directory kept the user's open portable executable untouched.
+- Package validation: 240 files, 241 ZIP entries, no directory entries or
+  backslashes; all checksums verified in both staging and extracted copies;
+  `python -m zipfile -t` reported no errors; `--selftest` passed in both
+  locations. The extracted `MultiMerge.png` hash matches the supplied source
+  asset.
+- Packaged `noda.exe` SHA256:
+  `a3c68c5c8f22e3c481943d8facadba1cbae810b4aefdc26d054a06946956c783`.
+- ZIP SHA256:
+  `837c0caf58979ccccfa3891a741f2f2270d24b7d6ff2b1b7b4b05d97e0dd5a2e`.
+- GitHub was not touched. This build is for local user testing only; no commit,
+  tag, release or asset upload was performed after the published Master.
+
+## 2026-12-14 — Linux and macOS build preparation
+
+- `Cargo.toml`: `eframe` now enables `x11` and `wayland` alongside `glow` and
+  `default_fonts`; with `default-features = false` those window backends were
+  missing, so a Linux build could not open a window. The features are no-ops on
+  Windows and macOS. `Cargo.lock` gained the packages Cargo resolves for those
+  features and targets (x11/wayland/metal entries plus wgpu 22 pulled in by
+  eframe's weak feature references); none of them compile on Windows.
+- `src/main.rs`: the headless diagnostic modes (`--project-render`,
+  `--ofx-node-render`, `--ofx-render`, `--selftest`) no longer write to a
+  hardcoded `C:/Users/MU/...` path. `diagnostic_output()` uses `NODA_TEMP_DIR`
+  when set, otherwise the platform temp directory. New binary test
+  `diagnostic_output_keeps_the_stable_file_name_in_a_temp_dir`.
+- Added `scripts/package_unix.py`:
+  - `--platform linux` builds
+    `Noda-Portable-<ver>-<label>-linux-<arch>.tar.gz` with `noda`,
+    `INSTALL-LINUX.txt`, `share/applications/noda.desktop`, a hicolor icon,
+    docs, reference comps, HDRI fixture, tool icons and `SHA256SUMS.txt`.
+  - `--platform macos` builds `Noda.app` (`Info.plist`, `noda.icns` generated
+    with `sips`/`iconutil`, optional `--adhoc-sign`) inside a `.zip`.
+  - Archive modes are forced (`0o755` for `noda`) independently of the host
+    filesystem and re-checked after writing.
+- Added `.github/workflows/cross-platform.yml`: triggered by manual dispatch or
+  `v*` tags. Jobs `linux` (ubuntu-24.04), `macos-arm64` (macos-15) and
+  `macos-intel` (macos-15-intel, off by default on dispatch, on for tags). Each
+  builds with `cargo build --release --locked --bin noda`, runs the release
+  test suite when enabled, runs `--selftest`, packages with `package_unix.py`
+  and uploads the archive as a workflow artifact. No release publishing and no
+  upload to GitHub Releases.
+- Added `docs/BUILD-CROSS-PLATFORM.md` (prerequisites, workflow inputs, minute
+  costs, runtime notes, first-run checklist) and a README section pointing to
+  it.
+
+Validation (Windows host):
+
+- `cargo check --all-targets`: passed.
+- `cargo test --all-targets`: 1324 library tests passed, 6 ignored; binary
+  tests 3 passed and 1 passed; NanoVDB 1 passed; VDB 3 passed; interaction
+  benchmark `status: pass`.
+- `cargo build --release --locked --bin noda`: passed; `--selftest` wrote to
+  the platform temp directory.
+- `package_unix.py` smoke-tested for both platforms with a stub binary and a
+  prebuilt `.icns`: Linux tarball 124 files, `noda` mode 0755; macOS ZIP 124
+  entries, `Noda.app/Contents/MacOS/noda` mode 0755 and a valid `Info.plist`.
+  Temporary staging folders were removed afterwards.
+- Workflow YAML parsed with PyYAML; jobs, triggers and step counts verified.
+- Not yet run: actual Linux/macOS compilation, which will happen on GitHub
+  Actions when dispatched. No commit, tag, push or release was performed.
+
+## 2026-12-14 — All tool PNGs refreshed in local test build
+
+- Rebuilt `noda.exe` in release mode after Marc updated the tool artwork, so
+  every tile embedded through `include_bytes!` reflects the current
+  `assets/*.png` set (53 of 105 PNGs differ from the previous MultiMerge
+  port-rules build).
+- Focused `cargo test --lib supplied_icons_are_mapped_and_decodable`: passed.
+- Staged `dist/Noda-Portable-0.22-2026-12-14-tool-icons-all` from the verified
+  extracted port-rules package, copied all 105 source PNGs into `assets/`,
+  replaced `noda.exe` and rewrote `VERSION-Portable.md` for this test build.
+- Validation: 240 packaged files / 241 ZIP entries; ZIP test OK; checksums OK
+  in staged and extracted folders; `--selftest` OK in both; all 105 packaged
+  PNG hashes match the source `assets/` files.
+- Packaged `noda.exe` SHA256:
+  `748ad436890fb335907d164ae006cd6f59d05d98dd297aececf8aa3aeb33ebd0`.
+- ZIP SHA256:
+  `42c8336a15afc90d2b28c09ac6d20020594f0ba85d542ab67b3edfb298b4904e`.
+- GitHub was not touched. Local test build only; no commit, tag, push, release
+  or asset upload was performed.
+
+## 2026-12-14 — Roto paint brush branch (Option A)
+
+- Created the local feature branch `roto-paint-brush` from `master`. The
+  existing uncommitted, already validated work was carried onto the branch;
+  nothing was pushed and no publish action was performed.
+- Added Roto **Edge Snap** (`edge_snap`, 0–1, Paint group). While painting, the
+  viewer searches a neighbourhood sized from the brush size for the strongest
+  luminance gradient and blends the pointer towards that edge. 0 keeps
+  freehand painting; a flat plate returns no candidate. New engine function
+  `snap_paint_position()` with tests for a synthetic edge, a flat plate and
+  out-of-radius edges; viewer test covers strength blending.
+- Added Roto **Auto Tracker** (`track_auto`, Planar Track group). With Track
+  Paint on, an explicit `Tracker Node` name still wins; with Auto Tracker on
+  and no name, `roto_tracker_node()` picks the first `Tracking2D` or
+  `PlanarTracker` in the graph. The Tracker Node text field is disabled while
+  Auto Tracker is on. New engine regression covers explicit, auto and manual
+  cases.
+- Both knobs are added to `is_managed_param()` so the custom Roto inspector
+  owns them; README and both manuals describe them.
+- Validation: `cargo check --all-targets` passed after fixing a test-only
+  `Option<&Node>` comparison; full `cargo test --all-targets` on the branch:
+  1328 library tests passed, 6 ignored, 0 failed; binary tests 3 passed and 1
+  passed; NanoVDB 1 passed; VDB 3 passed; interaction benchmark `status: pass`.
+- Focused tests: `edge_snap` 3 passed; `roto_track_paint_picks_an_explicit_tracker_or_the_first_one` passed.
+- Not yet done: no portable build, no commit on the branch, no merge into
+  Master and no GitHub action. This is an isolated feature branch until the
+  workflow is judged solid by the user.
+
+## WizaM V1 — 2026-12-14
+
+- Replaced the experimental Edge Snap / Auto Tracker brush direction with a
+  dedicated clean-room matte tool. The public name was first set to WizMask and
+  then changed at the user's request to **WizaM**. The Rust enum/module keep the
+  internal `RotoBrush` identifiers, but `class_name()`, `display_name()`,
+  shelf label, inspector, docs and script aliases use WizaM. `WizaM`, `Wiza M`,
+  `WizMask`, `RotoBrush`, `MagicMask` and `Matte Brush` all resolve to the node.
+- Added `NodeKind::WizaM` (internal `RotoBrush`) to the node registry: Key
+  category, `Source` + standard `Mask` sockets, 15 knobs in Brush / Data /
+  Segmentation / Matte / Temporal groups. Stroke data lives in the hidden
+  `brush_strokes` text parameter with AutoKey support.
+- Added `src/engine/roto_brush.rs`: deterministic stroke persistence, diagonal-
+  covariance GMM colour models, GrabCut-style binary min-cut on a bounded 4-
+  neighbour lattice, contrast-sensitive Potts pairwise term, colour-posterior
+  softening, edge-aware guided filter, gamma control, and block-matched
+  temporal propagation with soft-prior re-cutting. No AI model, download or
+  runtime dependency is involved.
+- Wired `Renderer::eval()` with a small bounded cache for reference-frame
+  mattes; `effect_baseline_slot()` treats WizaM's second socket as non-visual,
+  so Strength blends against Source.
+- Added viewer painting: FG/BG toolbar, size, Clear frame, green/red stroke
+  overlays, separate drag state from Roto paint, pan suppression and hidden
+  cursor. Added `src/ui/roto_brush.rs` inspector with brush controls, stroke
+  counts, clearing and `Source = current`.
+- README and both user manuals document WizaM. The supplied `assets/Wizam.png`
+  is now embedded and used by the WizaM shelf tile instead of `Roto.png`.
+- Validation: `cargo check --all-targets` passed. Full `cargo test --all-targets`
+  passed with 1335 library tests, 6 ignored, 0 failed; 3 binary, 1 NanoVDB and
+  3 VDB tests passed; interaction benchmark `status: pass`. Focused WizaM tests
+  covered stroke spacing/serialisation, graph-cut extraction, full-size render,
+  propagation, managed parameters and per-frame clearing.
+- Built a local portable Windows test ZIP from a separate staged package dir
+  (`dist/Noda-Portable-0.22-2026-12-14-wizam`) so the user's open executable was
+  not locked. Staged and extracted `--selftest` passed; ZIP integrity and
+  SHA256SUMS passed in both folders. `noda.exe` SHA256:
+  `113cd2115549efeadc5d7c834fbcc6672e8e29a2bd8088e0ca7e734dd41ec041`.
+  ZIP SHA256:
+  `76ee1a2cfa61baf65ec0c693dfbb2cfe2fa6815e5080f174667d75552bd0fb6c`.
+- GitHub was not touched: no commit, push, tag, release or asset upload. The
+  branch remains `roto-paint-brush`; merge into Master waits for user testing.
+
+## Relight3D branch work (in progress)
+
+- Added `NodeKind::Relight3D` in the 3D category with sockets `Input`, `Camera`,
+  `Normal`, `Z`, `Position`, `Mask`; script aliases `Relight3D`, `Relight 3D`
+  and `3DRelight`. The Camera socket accepts a `Camera3D` or a `Scene3D` with a
+  camera socket, preserving `Transform3D` rigs and the Auto Camera / Camera Node
+  fallback.
+- Added `src/engine/relight3d.rs`: deterministic CPU relighting from world-space
+  normals and positions, four point/directional lights, ambient, Lambert
+  diffuse, Blinn-Phong specular driven by roughness, normal/position encoding
+  modes, Z reconstruction when the Position pass is absent, Replace/Add output
+  and coverage-aware masking through the universal Mask/Strength path.
+- Added a starter `assets/Relight3D.png` copied from `Relight2D.png`; the shelf
+  test now maps 89 supplied PNGs.
+- README and both user manuals document the new node and its pass conventions.
+- Validation: `cargo check --all-targets` passed. Focused tests passed for node
+  metadata, world-signed diffuse, Z-only reconstruction, ambient fallback,
+  Add mode and camera resolution from the wired Camera socket.
+- Validation: `cargo test --all-targets` passed with 1341 library tests,
+  6 ignored, 0 failed; 3 binary tests, 1 NanoVDB test and 3 VDB tests passed;
+  interaction benchmark `status: pass`. `cargo build --release --locked --bin
+  noda` and the release `--selftest` also passed.
+- The revised user-supplied tool PNG set was embedded again. WizaM now uses
+  the supplied `assets/Wizam.png` instead of the Roto tile; README now states
+  89 mapped tool PNGs. Shelf tests check the WizaM/Roto artwork is distinct and
+  every supplied PNG is mapped.
+- Built a local portable Windows ZIP staged at
+  `dist/Noda-Portable-0.22-2026-12-15-relight3d-wizam-icons` so the user's open
+  executable was not locked. The package refreshes all 116 `assets/` files;
+  source and packaged PNG hashes match exactly. ZIP integrity, staged and
+  extracted `SHA256SUMS.txt`, and staged/extracted `--selftest` all passed.
+  `noda.exe` SHA256:
+  `65961be372f529d856620b778627e5618991107c0aca577435ff7b08711e4bee`. ZIP
+  SHA256: `bdc870d87a9e2c7f566eee07140bf1a248c9a39a1fbef734d7a87fe2ca5223d4`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Inspector node renaming
+
+- The Parameters panel header now contains an editable node-name field for
+  every node kind. Enter or focus loss commits, Escape cancels, and the draft
+  is kept in per-node egui state so canvas renames or uniquified duplicates are
+  picked up on the next frame.
+- The field emits the existing `Action::RenameNode`; duplicate-name handling,
+  Backdrop label sync and native/Python expression-reference rewriting remain
+  in `rename_node_edit()` in `src/app.rs`, so inspector and canvas renames have
+  identical behaviour.
+- README and both user manuals document the new inspector field.
+- Validation: `cargo check --all-targets` passed. Full `cargo test --all-targets`
+  passed with 1342 library tests, 6 ignored, 0 failed; 3 binary tests, 1
+  NanoVDB test and 3 VDB tests passed; interaction benchmark `status: pass`.
+  The focused rename commit regression is included.
+
+## AOV ContactSheet viewer geometry
+
+- The AOV unfolding sheet renders at its authored grid size (three 640 px
+  columns, one 640 px row per three tiles), but the viewer was still laying
+  the texture out at the upstream File In's 1920x1080 size. The resulting
+  vertical squash made every tile look like a thin strip with empty
+  checkerboard above and below it.
+- `upstream_file_in()` now stops at nodes that author their own output
+  dimensions. `ContactSheet` and `Reformat` are size boundaries, so the viewer
+  uses the rendered image dimensions for those branches. Ordinary grade/merge
+  chains still inherit the source plate size, and camera background plates are
+  still excluded.
+- Added `authored_output_sizes_are_not_inherited_from_an_upstream_plate` to
+  cover both boundaries through an intervening Grade node.
+- Validation: focused regression passed; `cargo check --all-targets` passed;
+  `cargo test --lib` passed with 1343 library tests, 6 ignored, 0 failed.
+  `cargo build --release --locked --bin noda` and both staged/extracted
+  `--selftest` runs passed. The local ZIP contains 247 hashed files, all
+  verified in both the staging directory and the extraction directory.
+- Built `dist/Noda-Portable-0.22-2026-12-15-contact-sheet-fix.zip` locally. It
+  also includes the inspector rename change that was not in the previous ZIP.
+  `noda.exe` SHA256:
+  `a67a2130a5957a149cf388c585e393774cff23cc57947cb91811f4e4243f7c6c`. ZIP
+  SHA256: `19d99518f404728d1e4cbb2bfccdd2948c103367a6ba04c31125f08d6648bad9`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## File In automatic still proxies
+
+- Added `src/engine/file_proxy.rs`. A File In whose **Build / Use Proxies**
+  toggle is on automatically writes 1/2, 1/4 and 1/8 display-encoded PNG
+  proxies for stills whose long edge is at least 4096 px. The inspector's
+  **Proxy** button forces generation for any still. Output defaults to a
+  `NodaProxies` folder beside the media and can be redirected with **Proxy
+  Folder**. Movies are streamed directly and never copied.
+- The renderer reads the selected proxy only while the viewer is in an
+  interaction preview (preview scale below 1.0). The proxy is resized to the
+  normal decode-cap size so transform offsets and masks stay aligned. Full
+  viewer refreshes, exports and headless renders always read the original
+  file. Proxy generation runs on a background thread and reports completion
+  through the status bar; small media writes no files.
+- Added the 1/8 entry to the global Interaction proxy menu, plus regressions
+  for proxy paths/divisors, generation thresholds, File In parameter defaults
+  and proxy-vs-original render selection.
+- Validation: `cargo check --all-targets` passed; `cargo test --lib` passed
+  with 1348 library tests, 6 ignored, 0 failed; `cargo test --bins` passed
+  3/3; `cargo build --release --locked --bin noda` and staged/extracted
+  `--selftest` runs passed. ZIP integrity and 247 SHA-256 entries passed in
+  both staging and extraction directories.
+- Built `dist/Noda-Portable-0.22-2026-12-15-file-proxy.zip` locally. `noda.exe`
+  SHA256: `e4946d4fc21eae014392edac1278bc9b2ce8f9ad0af351d743f94e0d4d9c8807`.
+  ZIP SHA256:
+  `9a12586272f990c8308c2db8d9f67c5d60b05e8fe000f2f044062ab4f4e5e2e3`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## EXR default RGBA channel selection
+
+- An MHC asteroid EXR stores both top-level `R/G/B/A` beauty channels and
+  auxiliary `Color.R/G/B` channels in the same unnamed EXR layer. The exr crate
+  sorts channels alphabetically, so `Color.R/G/B` came first. Noda's leaf-name
+  matcher accepted them as the default RGBA image while still using the
+  top-level `A`, producing the green/yellow result with transparent background
+  instead of Natron's orange beauty.
+- `exr_io::rgba()` now prefers an exact `R`, `G`, `B` or `A` channel before
+  falling back to layer-prefixed names such as `ViewLayer.Combined.R`. AOV
+  channels remain available in the sidecar for Channels Manager.
+- Added `default_rgba_prefers_top_level_beauty_over_an_alphabetically_first_color_aov`.
+  The supplied MHC file now decodes to the top-level beauty values
+  (for example `[0.888, 0.429, 0.133, 1.0]` at 1500,900).
+- Validation: `cargo check --all-targets` passed; `cargo test --lib` passed
+  with 1349 library tests, 6 ignored, 0 failed; `cargo test --bins` passed
+  3/3; release build and staged/extracted `--selftest` runs passed. ZIP
+  integrity and 247 SHA-256 entries passed in both directories.
+- Built `dist/Noda-Portable-0.22-2026-12-15-exr-beauty.zip` locally. `noda.exe`
+  SHA256: `eb663c7ea9b33cf5ff0e8246a6e2dc9b80cbfbcdf59fd4a019a335c28c`. ZIP
+  SHA256: `63c4597fcacc6816bf2ea9f704c1985b61e865b9400ffeb4c64c8bf1c8a11201`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Roto output format selector — 2026-12-15
+
+- Roto previously rendered at the current request format, so an 8K Source-plate
+  roto inside a 2K comp was resampled to 2K. The inspector now starts with a
+  **Format** row offering **Project**, **Input** and **Custom**. **Project**
+  preserves the old behaviour, **Input** uses the connected Source image
+  dimensions, and **Custom** exposes **W** and **H** (1–16384).
+- The renderer resolves `output_format` before rasterisation. Custom resizes
+  the Source and Clone/Reveal offset frames to the authored size, planar
+  tracker mapping is evaluated at that size, and `roto::render()` receives a
+  `Format` carrying the chosen dimensions. Project and Input do not resample
+  the Source. The three parameters are managed by the custom Roto inspector
+  and hidden from the generic parameter grid.
+- Added `roto_exposes_an_output_format_selector` and
+  `roto_output_format_can_follow_the_source_or_use_custom_dimensions`.
+- Validation: `cargo check --all-targets` passed before packaging; `cargo test
+  --lib` passed with 1351 library tests, 6 ignored, 0 failed; `cargo test
+  --bins` passed 3/3. The release build and staged/extracted `--selftest`
+  runs passed. ZIP integrity and 247 SHA-256 entries passed in both the
+  staging and extraction directories.
+- README, `docs/user-manual-en.md` and `docs/manuel-utilisateur-fr.md` now
+  document the first-row selector and its three modes.
+- Built `dist/Noda-Portable-0.22-2026-12-15-roto-output-format.zip` locally.
+  `noda.exe` SHA256:
+  `eb5d5c3f9e43601eee7e1ffb2f4b3a83e758318cdc89dc099f8fff99aa447bd2`. ZIP
+  SHA256: `3cb64920758c20046eda2b5b822d71469e6efaaafbc71a43ccc8615290f3ba60`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## ProRes input, portable FFmpeg and planar tracker rework — 2026-12-15
+
+- ProRes 422 LT and HQ input was audited end to end. `video::probe()` parses the
+  MOV metadata correctly and `video::frame()` decodes both codecs through the
+  FFmpeg PNG pipe. A generated regression now writes LT and HQ clips, probes
+  64×36 / 3 frames / 25 fps and decodes a non-black frame. The failure on the
+  off-desk machine was the missing FFmpeg runtime, not the ProRes decoder.
+- `output.rs` now searches beside the running executable, `ffmpeg/bin`,
+  `tools/ffmpeg/bin` and the working directory after `PATH`, before the fixed
+  Windows locations. `FFMPEG` / `FFPROBE` still win. Error text now tells the
+  user exactly where to put the portable binaries. With the maintainer's
+  approval, `scripts/package_portable.py` can bundle a supplied FFmpeg folder
+  into `ffmpeg/bin` and write `FFMPEG-NOTICE.txt` plus the GPLv3 licence text.
+- The planar tracker was split into image-space and motion-space maps.
+  `Track Only` was appended as mode 3 and is now the default for new nodes, so
+  old saved indices keep their meaning while a fresh tracker no longer warps
+  the plate by accident. `tracker_output_map()` drives the viewer and image
+  warp; the new `tracker_motion_map()` drives Roto Track Paint and always maps
+  reference -> current. Stabilize therefore reverses the image but still moves
+  painted shapes forward, and Track Only passes pixels through while keeping
+  the homography. The 2D tracker got the same separation for Steady / Affine
+  Steady / None.
+- Added `planar_tracker_separates_track_motion_from_image_output`,
+  `roto_track_paint_follows_a_track_only_planar_tracker`, the default-mode
+  assertion, `probe_and_decode_generated_prores_422` and
+  `portable_tool_dirs_include_the_executable_folder`.
+- Validation: `cargo check --all-targets`, `cargo test --lib` with 1355 passed,
+  6 ignored, 0 failed; `cargo test --bins` 3/3; release build; ZIP integrity;
+  259 SHA-256 entries in staging and extraction; staged/extracted `--selftest`;
+  both bundled `ffmpeg.exe` / `ffprobe.exe` version checks; and a headless
+  ProRes 422 LT render from the extracted package with the system `PATH`
+  stripped (`logs=None`).
+- Built `dist/Noda-Portable-0.22-2026-12-15-prores-planar-tracker.zip` locally.
+  `noda.exe` SHA256:
+  `8c03d601a15e2c55ab5cd4478cc60149280188c00eec7485294752807932ed04`. ZIP
+  SHA256: `ba484899c426f1cbbf94d01221f1ef6f12d3502cb5d4e2735edfb5529ceb1e83`.
+  The bundled FFmpeg is GPLv3; notices are inside `ffmpeg/`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## GridWarp coverage, animation safety and Channel Manager audit — 2026-12-15
+
+- Reproduced `Comps/GrdiWarpProb.noda` headlessly. The saved mesh is a clean
+  7×4 identity grid; the apparent block is the upstream `Channels Manager1`,
+  which assigns `B.Color.R/G/B` to RGB but `Zero` to Alpha. GridWarp preserved
+  that zero alpha, so its output was fully transparent regardless of the mesh.
+- `warp::grid_warp()` now carries a low-resolution coverage mask beside the
+  inverse UV field. A destination pixel with no inverted mesh cell is outside
+  the warped surface and becomes transparent even when the source is an opaque
+  JPG, matching the Fusion reference. Coverage is bilinearly expanded, applied
+  to premultiplied RGB and alpha, and blended with the untouched plate by
+  `Mix`. `Mix = 0` remains exact pass-through.
+- Evaluated GridWarp points are sanitised before inversion: non-finite or
+  runaway coordinates (outside −2…3) fall back to the authored lattice point.
+  This keeps a malformed Wiggle/Wave expression from collapsing the mesh.
+- The viewer now hit-tests the evaluated overlay and applies grid drags as a
+  delta from the displayed point to the authored point. Dragging while Wiggle
+  or Wave is active no longer bakes the evaluated offset into the stored mesh,
+  which was the remaining route to tick-by-tick point accumulation.
+- Added `inset_grid_cuts_alpha_outside_the_mesh`,
+  `grid_warp_mix_zero_keeps_the_original_plate`,
+  `invalid_grid_point_falls_back_to_its_authored_lattice_position`,
+  `grid_drag_subtracts_the_evaluated_wiggle_offset` and
+  `channels_manager_alpha_feeds_grid_warp_mesh_coverage`. The last test covers
+  both the working `Alpha = One` chain and the comp's `Alpha = Zero` failure.
+- README and both user manuals now document mesh coverage transparency and the
+  Channels Manager Alpha requirement.
+- Validation: `cargo check --all-targets`, `cargo test --lib` with 1360 passed,
+  6 ignored, 0 failed; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in both staging and extraction; extracted `--selftest`;
+  bundled FFmpeg/ffprobe version checks; and packaged headless renders showing
+  corner alpha 0 / centre alpha 255 with `Alpha = One` and centre alpha 0 with
+  `Alpha = Zero`.
+- Built `dist/Noda-Portable-0.22-2026-12-15-gridwarp-coverage.zip` locally.
+  `noda.exe` SHA256:
+  `1637123d3812b32f2e8d6086537e50dc1d608b3b344b162c8a60020918fcb8b0`. ZIP
+  SHA256: `9a118439173c9d7b7185e1fe7146cc7cea933de64bce2744445cec6ea18adf64`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## File Out Timeline range, render overlay and native output size — 2026-12-15
+
+- The File Out inspector's **Range** button no longer uses the project render
+  range (B). It now reads the Timeline green in-point and red out-point through
+  `timeline.selection(&project.format)`, clamps them to the composition and
+  writes that inclusive frame span. The button emits
+  `Action::RenderRange(Some(node.id))`, so it targets the File Out being edited
+  rather than whichever output node happens to be first in the graph.
+- **Render** and **Range** both run as background `RangeRender` jobs. The viewer
+  now paints a `FILE OUT Rendering` card with `Writing frames` and a done/total
+  counter, ahead of the Camera Solve and Contact Sheet cards, and requests
+  repaints as frames arrive. A finished single-frame write reports the exact
+  target path and image size in the status bar.
+- File Out no longer calls `fit_to_format()`. Stills are written from the image
+  that entered the node, and a movie writer is opened lazily from the first
+  rendered frame's `img.w`/`img.h`. A 4K plate in an FHD project therefore
+  exports 4K; `Reformat` remains available when a project-sized deliverable is
+  intentionally wanted. `fit_to_format()` is kept as an explicit helper but is
+  no longer part of File Out.
+- Added regressions for Timeline-selected frame generation, the File Out action
+  target, incoming still dimensions and first-frame movie dimensions. The movie
+  test probes a generated 96×54 H.264 file and skips cleanly without FFmpeg.
+- README and both user manuals now document the green/red Range behaviour, the
+  viewer progress card and native output resolution.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1364 passed,
+  6 ignored, 0 failed; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-15-fileout-timeline.zip` locally.
+  `noda.exe` SHA256:
+  `6840fe3ba392b2ffde4b3e008be7fabc7da5756ac01458cda1cfbda11091038b`. ZIP
+  SHA256: `68565c6d90883d5e427a2b6f68c6028b1e6b20c1ef870e5711b860f2bcf7858f`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## File Out format compliance — 2026-12-15
+
+- User reported that File Out "only computes PNG, not the other formats". Two
+  independent causes were found. The inspector Render button replaced every
+  movie format with `OutputFormat::Png8` and a `.png` preview path; and
+  `frame_path()` kept whatever extension was already in the File path, so the
+  default `render/out.png` produced a PNG-looking filename even when EXR,
+  TIFF, DPX or a movie was selected.
+- `frame_path()` now treats the Format as authoritative. Still paths are
+  renumbered and their extension is replaced with `format.extension()`;
+  placeholder (`#` / `%04d`) paths follow the same rule. A padded frame number
+  with no real extension is no longer mistaken for an extension by `PathBuf`,
+  so `render/out.png` with EXR becomes `render/out.0007.exr`.
+- `movie_preview_path()` now returns a frame-numbered file in the selected
+  movie format: `Test.0018.mp4` for H.264, `Test.0018.mov` for ProRes. The
+  inspector Render button opens `MovieWriter` with that format and the
+  FileOut's own frame rate, so the single-frame render cannot overwrite the
+  Range clip and still produces the chosen codec.
+- The Render hover text and README/user manuals now describe the selected
+  format as authoritative for both encoding and extension.
+- Added `every_file_out_format_keeps_its_own_extension`,
+  `frame_path_replaces_a_stale_extension_with_the_selected_format`, and
+  `single_frame_movie_uses_the_selected_codec`; the last one generates a
+  numbered H.264 single-frame file and probes the codec as `h264`.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1367 passed,
+  6 ignored, 0 failed; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`.
+- Built `dist/Noda-Portable-0.22-2026-12-15-fileout-formats.zip` locally.
+  `noda.exe` SHA256:
+  `f955a66c0a07bc7c5900f62d16d3e5916fd8a6e71281fdd21a099f36c5fc02df`. ZIP
+  SHA256: `14d3b2edab6da13bd71154529e429cfc5c08db9ee3551560da81685a2aeab8e9`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## GridWarp coherent animation and true mesh coverage — 2026-12-15
+
+- User reported that `Comps/TestGridWarp.noda` still exploded with the weakest
+  Wiggle preset and that deformed grids stretched their borders instead of
+  leaving transparency like the Fusion reference. The comp was inspected but
+  not modified: it stores an identity 7×4 mesh with no expression, so the fault
+  appeared when the preset was applied in the UI.
+- Headless reproduction with temporary copies of the comp confirmed the 20 px
+  preset stayed inside its amplitude ceiling. The real causes were structural:
+  `wiggle()` gave every numeric leaf of a Points value an independent noise
+  channel, so adjacent grid points jumped apart and could fold cells; and the
+  GridWarp inverse solver accepted the closest cell even when the residual was
+  large, assigning a clamped edge UV to pixels outside the mesh.
+- Native and Python `wiggle()` now treat a Point mesh as a row-major surface.
+  Neighbouring points sample the same noise stream at shifted times, falloff is
+  preserved, and each axis stays inside the configured pixel amplitude.
+  Vec2 and Colour parameters keep their previous per-component behaviour.
+- `grid_warp()` now accepts a cell only when the inverse solve maps the
+  destination back to the warped surface within a field-cell tolerance. Edge
+  coverage is softened across that tolerance instead of being hard 0/1, so the
+  outside of the mesh is transparent and the border is antialiased. Finite but
+  runaway animated points are clamped to a fraction of their authored cell
+  spacing, preventing a bad expression from folding neighbouring cells.
+- Added regressions for neighbouring-point coherence, preserved falloff,
+  outside-mesh transparency, and runaway-point containment. The rendering
+  result was re-checked headlessly on the 20 px preset at frames 0, 1, 30 and
+  100; the deformation is smooth and the outside boundary is transparent.
+- README and both user manuals now document coherent Wiggle, residual-based
+  coverage, and the per-cell point clamp. `scripts/package_portable.py` now
+  keeps an already-staged reference comp when the copy in the working tree has
+  been removed, instead of failing the local ZIP build.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1370 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-15-gridwarp-coherent.zip` locally.
+  `noda.exe` SHA256:
+  `a2c53b4ba7f834f2f26fe783ad76bcd09ffe6b6866add775355e08c573f54122`. ZIP
+  SHA256: `68571712e8ded96a21832ff0d1ed8bf0ce40f04245de0fe664ade817c6fbcd6a`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Robust 2D and planar tracking — 2026-12-15
+
+- User reported that `Comps/ProbTracking.noda` did not hold targets: Tracking 2D
+  slipped slowly and Planar Tracker jumped hundreds of pixels. The comp was
+  inspected without modification. `Tracking2D1` had 73 keys in repeated 8-frame
+  blocks; `PlanarTracker1` had a 220 px corner jump on frame 1, later 7000 px
+  jumps, and `[2.0, 2.0]` written as a real corner at frame 19.
+- Two structural causes were found. Search frames were not blurred with the
+  same Gaussian as the stored templates, lowering every score when Pre-Blur was
+  enabled. `fit_planar()` fitted a least-squares homography to every accepted
+  grid feature, with no outlier rejection and no motion bound; additionally the
+  pixel-space homography was applied to normalized corners, which sent bad
+  fits straight to the clamp boundary.
+- `PatternTracker` now blurs both search frames, verifies each winning peak by
+  matching it backwards to the previous frame, retries the next distinct peaks
+  when the first peak is unverified, and lets a verified peak near the velocity
+  prediction resolve an otherwise equal-score tie. Unverified matches fall back
+  to the existing Hold / Continue / Adapt / Extrapolate / Stop action.
+- `fit_planar()` now works in pixel space, uses a RANSAC homography, rejects
+  outliers, degrades to similarity/translation when the data is weaker, and
+  checks every new corner against the previous quad with a bound derived from
+  the search window. A fit that would produce a runaway or clamped corner holds
+  the previous quad instead of keying a lost point.
+- Validated on 25 downscaled frames extracted from the comp's actual
+  `13990156_3840_2160_30fps.mp4` source: planar corners moved about 0.3–1.7 px
+  per frame at 960×540 instead of jumping hundreds of pixels, and the 2D point
+  followed a smooth ~8 px drift over 24 frames. The diagnostic harness was
+  removed after the check; the comp was never edited.
+- Added regressions for verified tie handling, backward rejection of a match
+  absent from the previous frame, planar outlier rejection and holding the
+  previous quad without confident matches.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1373 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-15-tracking-robust.zip` locally.
+  `noda.exe` SHA256:
+  `b393fff9e704d53ca559540f7a9b23d9226dfbc4bd4f330c249321ce2c519c6e`. ZIP
+  SHA256: `40be4cd87c79200599546bdb8e3bc5e565ead9007aafc3a45637327d91345fa1`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Retired HueCurves, larger ports, V-to-viewer routing and UI polish — 2026-12-16
+
+- **HueCurves retired.** The redundant node was removed from `NodeKind::ALL`
+  (catalog now 93 entries), the shelf icon map and the tool menus. The variant
+  stays deserializable for old projects; `Project::load` rewrites it to
+  `AdjustHSV` (hue unchanged, multiplicative saturation/gain converted to the
+  additive offsets, old Mix mapped to universal Strength, keys remapped), and
+  migrated nodes are renamed `AdjustHSV…` without colliding with existing
+  nodes. `from_class("HueCurves")` resolves to `AdjustHSV`. `PROJECT_VERSION`
+  was bumped to 26 so comps saved by the previous build (version 25) migrate
+  on load.
+- **Color Correct Mix removed.** The duplicate `mix` parameter was deleted from
+  `ColorCorrect`; the renderer and GPU preview pass `1.0` and the universal
+  **Strength** remains the only blend control.
+- **Ports doubled.** Graph input, output, mask and group boundary dots now draw
+  at `(8 × zoom)` clamped 5–10 px instead of 4 × zoom, with matching larger
+  hit radii (output 20, normal input 18, mask 24).
+- **`V` routing.** Plain `V` no longer creates a Viewer node; it wires the
+  selected node to Viewer 1 (creating it when the slot is empty). A following
+  digit `2`–`9` within 900 ms retargets the same selection to that numbered
+  Viewer as `V2`…`V9`; the immediate Viewer 1 link is retracted first (a Viewer
+  1 created only for that keypress is removed, an existing one gets its previous
+  A input back) so `V2` leaves the node feeding only Viewer 2. Plain digits
+  still activate the matching Viewer. The
+  old viewer button on the left of node headers was removed, leaving
+  double-click, the right-click **Send to Viewer** entry and the inspector
+  toggle.
+- **Tracker Info window.** The long explanatory blocks in `Tracking2D` and
+  `PlanarTracker` are hidden behind an **Info** toggle that opens a closable
+  floating window per node.
+- **Viewer split layout.** `Viewport3D::set_layout()` now clears per-pane
+  overrides when the layout changes; `ViewLayout::ALL` is shared by the 3D
+  right-click menu, a new `Layout` menu in the Viewer pane header and the image
+  Viewer's right-click menu. Multi-pane setups whose panes are all image
+  Viewers can now return to 1 view.
+- **Invert icon.** The supplied `assets/Invert.png` is embedded and refreshed
+  in the staged package `assets/` folder.
+- Added regressions for HueCurves migration (values, keys, rename), catalog
+  retirement, ColorCorrect parameter removal and layout reset from multi-pane
+  to single view. README, both user manuals and `docs/KEYBOARD-SHORTCUTS.md`
+  were updated in the same change.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1373 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 259 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe n7.1.1 version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-16-ui-shortcuts.zip` locally.
+  `noda.exe` SHA256:
+  `1af4c12123b0554904c6e2fc1ae90d3a7ee6adf29d1c316860f5f6f5525ffe0c`. ZIP
+  SHA256: `90b94353ab7c7ba2942279207140a9aaee7bd98a21453ce5aec6aafa34bc46fb`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Movable ColorLookup curve endpoints — 2026-12-16
+
+- User asked for the Natron-style ColorLookup curve editor to let the right-hand
+  point move left/right, not just up/down. The supplied reference
+  `ColorLookUp.jpg` was inspected: Natron exposes both curve endpoints on the
+  Source/Target sliders, so both ends should be movable.
+- `Curve::from_points()` no longer pins the first point to source 0 and the
+  last to source 1. It still clamps components to 0..1, sorts by source and
+  deduplicates points closer than the shared `CURVE_POINT_GAP` (1e-3). Endpoint
+  source positions now survive JSON round-trips.
+- `Curve::point_x_bounds()` / `clamp_point_x()` give each point its allowed
+  source range: first point 0…next-gap, last point prev+gap…1, interior points
+  between neighbours. The inspector drag handler and the **Source** numeric
+  field both use those limits, so endpoints can move horizontally without
+  crossing a neighbour and all points stay ordered.
+- Evaluation already clamps interpolation outside the point range, so moving an
+  endpoint inwards clips the curve: a white point moved to source 0.85 holds
+  its target for all higher inputs, and a black point moved to 0.15 holds its
+  target below it. LUT sampling, Range min/max and channel curves are unchanged.
+- Added engine regressions for endpoint round-trip, clipped evaluation outside
+  a moved endpoint, and neighbour-safe endpoint clamping; renamed the UI point
+  test to reflect that endpoints are no longer pinned. README and both user
+  manuals document the behaviour.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1376 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 260 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe n7.1.1 version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-16-colorlookup-endpoints.zip` locally.
+  `noda.exe` SHA256:
+  `8bafaffdfc35a136fc82a6f211a24adf063d16dec640126faef0120b6c75b417`. ZIP
+  SHA256: `c9f621eb1048097fb2acef1dbd17aae1e940b021b76c31c5294aca4d70199493`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## RGB-only colour operators — 2026-12-16
+
+- User listed Add, Brightness, ContrastLum, ContrastRGB, Gamma, Invert, Fade,
+  Compress, Clamp, Adjust HSV, Color Correct, ColorSpace, Grade and Saturation
+  and asked that they act on RGB only, never on the alpha channel.
+- An audit of the CPU ops confirmed that most already preserve alpha through
+  `straight()` / explicit `p[3]` carry-through. Two real faults were found:
+  `ops::fade()` blended alpha towards the fade colour's alpha, and `ops::grade()`
+  applied grade_channel, clamps and Mix to all four components including alpha.
+- `fade()` now blends only premultiplied RGB towards `colour.rgb * colour.a`,
+  preserving the incoming alpha exactly. `grade()` now grades and clamps only
+  channels 0..3; alpha is carried unchanged through the Mix blend. The GPU
+  preview shader's op 7 was corrected the same way (`vec4(mix(target, a.rgb,
+  amount), a.a)`).
+- Grade's inspector is now RGB-only too: the **All** slider averages and shifts
+  R/G/B, the swatch popup lists only R/G/B, the swatch displays opaque alpha,
+  and the numeric readout prints three channels. Fade's `amount` label changed
+  from **Opacity** to **Amount**; its script key is unchanged.
+- Added a renderer-level regression that builds all 14 listed nodes from a
+  0.5-alpha source and asserts output alpha is unchanged, with non-identity
+  Fade and Grade alpha controls to catch the two bugs. Grade UI tests were
+  updated for RGB-only master/slider/swatch behaviour.
+- README and both user manuals now state that these operators are RGB-only,
+  describe Fade as an RGB blend rather than an opacity change, and describe
+  Grade's controls as RGB-only.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1377 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 260 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe n7.1.1 version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-16-rgb-only-colour.zip` locally.
+  `noda.exe` SHA256:
+  `7bf89a3e6b3b2d452e8ef808ea4dc9990b2cf827fe9ee55fd51af75f6a1db61d`. ZIP
+  SHA256: `f2be94b3bc41165f620735e14c4e7aa128c943ae33a370deb70379e0c8755333`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Grade picker swatch preview — 2026-12-16
+
+- User reported that the Grade **Black Point** picker made the swatch go
+  black, then clarified that the swatch itself was the problem.
+- The picker path was correct: a viewer click emits `Action::ApplyPickedColor`
+  with a straight, un-premultiplied linear pixel, and `apply_picked_color()`
+  stores it in the target `Value::Color` after clamping to the parameter range.
+  A focused regression now pins a sampled midtone into `black_point` and checks
+  that `[0.2, 0.5, 0.9, 1.0]` survives exactly.
+- The fault was in `ui::params::grade_swatch_color()`. Grade parameters are
+  scene-linear but `egui::Color32` is display-referred; painting raw linear
+  numbers directly made linear `0.2` render as about `51/255`, which reads as
+  black. The swatch now applies `engine::linear_to_srgb()` before quantising,
+  matching the default viewer transfer. HDR and negative values are clamped
+  only for the preview; stored values and the R/G/B popup fields remain linear.
+- Added `grade_swatch_encodes_linear_values_for_display` and
+  `grade_swatch_for_a_sampled_midtone_is_not_black` in `src/ui/params.rs`.
+  README and both user manuals now describe the sRGB swatch preview.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1378 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 260 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe n7.1.1 version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-16-grade-picker-swatch.zip` locally.
+  `noda.exe` SHA256:
+  `618db226b92ad7c63473e5012e05426ef70d3889a64bf8d11a1ecc2e03b5e63d`. ZIP
+  SHA256: `b7a1b5143b1acc047f207257c8fb8c235b2586d5b34ab8755080c00c3fb14650`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Five UI and warp fixes — 2026-12-16
+
+- User requested five changes together: WizaM in the Image category; smaller
+  port dots at 1.5x the original size rather than the previous 2x; a GridWarp
+  wiggle problem demonstrated with `Comps/TestGridWarp.noda` and
+  `GridWarp.jpg`; an RGB-only colour swatch to the right of Roto shape
+  parentage; and working Ctrl+C/Ctrl+V in the Node Graph.
+- WizaM (`RotoBrush`) moved from `Category::Key` to `Category::Image`; its shelf
+  artwork and script aliases are unchanged. The stale Key-category test was
+  rewritten.
+- Port dots now use `(6 * zoom).clamp(3.75, 7.5)`, i.e. 1.5x the original
+  `(4 * zoom).clamp(2.5, 5.0)` dots. Output/input/mask hit radii became
+  18/17/24 px so the grab areas match the smaller dots while the blue mask dot
+  keeps its wider target.
+- GridWarp: the supplied comp has two lattice points pushed roughly 0.22 of
+  the frame height away from their authored rows, the signature of a baked
+  runaway wiggle. `node::clamp_grid_warp_points()` now gives the renderer, the
+  viewer overlay and project loading one shared 0.6-cell clamp. The overlay no
+  longer shows a crossed grid while the plate renders cleanly, and saved meshes
+  are clamped back to their authored neighbourhood on load. Legacy v18 repair
+  still runs before the new clamp so runaway meshes are still reset to a flat
+  grid. The user's comp and backups were not modified.
+- Roto shape rows now expose a compact colour swatch beside the **Parent**
+  menu. It edits the item's RGB tint only. `engine::roto::render()` no longer
+  multiplies matte coverage by the stored colour alpha, and the two inspector
+  colour editors preserve that alpha instead of exposing it.
+- Node Graph copy/paste: clicking the canvas now surrenders focus from any
+  inspector text field, so the global Ctrl+C/Ctrl+V shortcuts are no longer
+  swallowed by a stale text edit. Copy/paste detection was factored into
+  `copy_nodes_shortcut()` and `paste_nodes_shortcut()` with a regression for
+  Ctrl, Cmd, Shift and Alt combinations.
+- Added regressions for the category, port radius, shared GridWarp clamp and
+  load repair, RGB-only Roto tint, and graph copy/paste shortcuts. README and
+  both user manuals document the changes.
+- Validation: `cargo check --all-targets`; `cargo test --lib` with 1384 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; release build; 260 SHA-256
+  entries verified in staging and extraction; extracted `--selftest` with a
+  stripped `PATH`; bundled FFmpeg and ffprobe n7.1.1 version checks.
+- Built `dist/Noda-Portable-0.22-2026-12-16-five-ui-fixes.zip` locally.
+  `noda.exe` SHA256:
+  `e09252d8057b348ee018ef3d832faf86f80fdf8dde0c8887c97374c4ae7559d6`. ZIP
+  SHA256: `d2062a08ad2968baff45a05c40271ff1184add84cd9327fb9eff2a66faf80ef6`.
+- No GitHub action has been taken. The branch remains `roto-paint-brush`.
+
+## Degrain upgrade, Deform node, OFX interact and optional MCP — 2026-12-16
+
+- User requested a Neat Video-inspired Degrain upgrade, full OFX custom UI as
+  the direction to follow, the recommended optional/read-only MCP design, and
+  a new `Deform` node gathering Heat Distortion, IDistort, Wobble and Wave in
+  separate tabs. The user also asked to forget the GridWarp Wiggle/Wave presets
+  while keeping the rest of GridWarp, and supplied `GridWarp2.png` as the visual
+  target for Wobble.
+- Degrain now estimates a noise profile from locally flat areas and adds
+  `profile_gain`, `chroma_amount`, `flicker_amount` and `sharpen_amount`. The
+  temporal stage compensates global brightness drift before neighbour
+  averaging; the spatial stage uses per-channel profile thresholds and
+  frequency-band protection, with `0` gain restoring legacy edge protection.
+- New `Deform` node: Heat tab uses the noise warp; IDistort tab reads UV from
+  its socket; Wobble tab uses deterministic octave noise matching the supplied
+  Fusion-style reference; Wave tab supports Linear (Both/X/Y) and Circular
+  waves. The node uses the supplied `assets/Deform.png` shelf artwork rather
+  than borrowing GridWarp's icon. GridWarp's user-visible Wiggle/Wave presets
+  were removed, while legacy point expressions and the shared grid clamp remain.
+- Full-suite validation exposed a collision between the Wobble strength knob
+  and Noda's universal `strength`. The Wobble knob is now `wobble_strength`,
+  with a regression asserting unique Deform parameter keys.
+- OFX push-button parameters are drawn in the inspector and dispatch
+  Begin/InstanceChanged/End with `OfxPropName`. Unsupported suites return null
+  instead of a fake all-OK suite. The host advertises
+  `OfxParamHostPropSupportsCustomInteract`, provides a real
+  `OfxInteractSuiteV1`, and calls custom interact Describe/Create/Destroy around
+  short-lived interactive instances. Plugin-owned OpenGL drawing inside a Noda
+  parameter widget remains a separate future step; plugin-owned windows opened
+  by push buttons are supported.
+- Optional `mcp` Cargo feature and `--mcp <project>` stdio mode expose only
+  `noda.ping`, `noda.get_project`, `noda.list_nodes` and `noda.get_node`. No
+  write, save, shell, network or expression-execution tools are present; normal
+  builds compile the bridge out and print a clear message.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1393 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features
+  mcp` 1396 passed, 0 failed, 6 ignored; release build. Extracted `--selftest`
+  passed with a stripped environment; 266 ZIP entries and 265 SHA-256 entries
+  verified; bundled ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-degrain-deform.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. `noda.exe` SHA256:
+  `8ccfdbd801ee886eb20badcdf5c833552f51be4170b4a3603aa3444fef71acea`. ZIP
+  SHA256: `c07ac7781ffa287ca0b1f234705569402cb76cdc2f8b9e498656d385e510fb73`.
+- README, both user manuals and this audit describe the new nodes, controls,
+  OFX capability boundary and optional MCP bridge. No GitHub action has been
+  taken. The branch remains `roto-paint-brush`.
+
+## Current development batch — node graph and transform tools (2026-12-16)
+
+- The Node Graph now opens the Add Tool menu with `Tab` at the pointer.
+  Secondary click only opens a node/backdrop context menu; the shortcut sheet
+  and both manuals describe the new binding. A focused text field keeps `Tab`
+  as a focus key.
+- `CornerPin` shows its four destination corners as a viewer gizmo without the
+  planar tracker grid. Dragging a handle writes that corner's parameter with
+  automatic keying, and the four inspector sliders use a fine units-per-pixel
+  rate so the image handles remain the primary control.
+- `Crop` arms a transient light-grey bounds guide on any rectangle parameter
+  edit. The guide maps pixel limits into viewer space and expires once edits
+  stop.
+- `Retime` warp points can become Bezier with editable tangent handles. The
+  renderer evaluates Bezier segments, preserving the existing stepwise speed
+  behaviour.
+- `Reformat` was reworked around a `Preset` menu (Custom, 480p, 576p, 720p,
+  1440p, FHD, 2K, UHD, 4K, 8K) that fills typed Width/Height fields. `Type`
+  moved to the end, `Scale X/Y` and the `Scale` mode were removed from the node
+  and from `ops::reformat`, and Width/Height no longer draw sliders.
+- `Under` and `Mix` were removed from the catalog, shelf, CPU/GPU dispatch and
+  tests. `Merge` and `MultiMerge` remain the compositing tools.
+- `Switch` is variadic with no upper bound. Its sockets are numbered from `0`,
+  its `Input` parameter is a zero-based index with no slider, and the script
+  `inputs` command accepts any count at or above the two-input minimum.
+- Per the user's explicit development-stage instruction, no compatibility
+  migrations were added for older comps: `PROJECT_VERSION` was not bumped, no
+  legacy `Under`/`Mix` variants were retained, and old Reformat/Switch data is
+  not treated as a compatibility contract.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1409 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1412 passed, 0 failed, 6 ignored; release
+  build. The extracted `--selftest` passed with a stripped environment;
+  266 ZIP entries and 265 SHA-256 entries verified with zero mismatches;
+  bundled ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-node-ui-batch.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. `noda.exe` SHA256:
+  `c3bdf8392e415f809ce8ac642b80ad9aa89cf3dec2d5749198f4f282d665be9b`. ZIP
+  SHA256:
+  `f9407ef80ec95f84b22edb8962137874e9c6aed3c5ccdb63bd9ccecb74ee27fd`.
+- README, both user manuals and the canonical shortcut sheet were updated.
+  No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Viewer RGB vs RGBA (2026-12-16)
+
+- The Viewer channel selector now offers distinct **RGB** and **RGBA** modes.
+  RGB is opaque and ignores the stored alpha; RGBA keeps the previous display
+  behaviour. The default channel index remains RGBA, so reopened views and all
+  internal proxy/output encoders are unchanged.
+- R, G and B views continue to divide out premultiplied alpha before display,
+  with regressions covering straight single-channel values and opaque output.
+  The GPU display shader and CPU `Image::to_rgba8_display()` share the same
+  `DISPLAY_CHANNEL_*` selectors and matching RGB/RGBA branches.
+- The Viewer toolbar, Viewer header label and Viewers right-click menu all use
+  the same channel list. Both user manuals describe the new distinction.
+- Validation: four focused regressions passed; `cargo check --all-targets`;
+  `cargo test --lib` 1413 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1416 passed, 0 failed, 6 ignored; release
+  build. The extracted `--selftest` passed in a minimal environment with a
+  writable temp directory.
+- Built `dist/Noda-Portable-0.22-2026-12-16-viewer-channels.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries. Bundled
+  ffmpeg/ffprobe report n7.1.1. `noda.exe` SHA256:
+  `2539baa726be1d6a41c3344384a90e1333802b31294cb2944a2e306802a3135f`. ZIP
+  SHA256: `8716d4714f960db53658e1a08ff4480e61155aec4ea78e248f1a96f36db7df2d`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Tab tool menu focus fix (2026-12-16)
+
+- `Tab` is now consumed before the top menu bar is drawn. When the pointer is
+  over the Node Graph canvas, it opens the searchable Add Tool window even if a
+  top menu button still owns keyboard focus; that focus is surrendered first.
+  Menu-to-menu Tab navigation has been removed. In-graph text editors still
+  keep Tab for their own editing behaviour.
+- `GraphViewState` exposes `is_text_entry_active()` and the add-menu opener so
+  the app-level shortcut can share the same state. The in-canvas fallback no
+  longer suppresses the menu because of unrelated menu-bar focus.
+- Validation: focused Tab regression passed; shortcut sheet verification
+  passed; `cargo check --all-targets`; `cargo test --lib` 1414 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features
+  mcp` 1417 passed, 0 failed, 6 ignored; release build. Packaged `--selftest`
+  passed in a minimal environment with a writable temp directory.
+- Built `dist/Noda-Portable-0.22-2026-12-16-tab-tool-menu.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries. `noda.exe` SHA256:
+  `ecb5493f48ab091c19ff3056cebe5b00d1fce98d1bc3853c7cf0137aee2d8f95`. ZIP
+  SHA256: `8af75f98d8bc38e69abdfdbc7ec619ca84cd2ade153bb71cea14028161f504cd`.
+- The canonical shortcut sheet now states that Tab is handled before the menu
+  bar and no longer navigates between menus. No GitHub action has been taken;
+  the branch remains `roto-paint-brush`.
+
+## Current development batch — Natron-style alpha state (2026-12-16)
+
+- User reported that a JPG routed through Channels Manager with `Alpha = Zero`
+  lost its RGB, and chose the Natron-style model after comparing it with Fusion.
+  Investigation confirmed Channels Manager never premultiplied RGB; the loss
+  came from Noda treating every image as premultiplied in display conversion.
+- `Image` now carries `AlphaState`: `Premultiplied` (default), `Straight` or
+  `Opaque`. The CPU display path and GPU display shader use stored RGB for
+  straight/opaque images and divide by alpha only for premultiplied images.
+  Viewer RGB, RGBA and single-channel views all respect the stored state.
+- Channels Manager replaces its old boolean output option with **Output Alpha
+  State**. `Straight` keeps visible RGB when Alpha is `Zero`; `Opaque` forces
+  alpha to one; `Premultiplied` retains the historical interpretation.
+  Premult/Unpremult with `By = None` change only the state, not the pixels.
+- State propagation: colour, blur, warp, transform and similar single-image
+  operators inherit the primary input's state at the renderer boundary.
+  Merge, MultiMerge, KeyMix, ZCompose, Lightwrap, keyers and explicit state
+  nodes keep their own conventions. Merge/KeyMix/Mix convert straight inputs
+  to premultiplied at their own boundary. Strength and universal Mask blending
+  now bring the baseline into the result's state before mixing.
+- File loaders now declare their state: straight or premultiplied according to
+  the File In premultiply option, and opaque when there is no alpha. This
+  applies to stills, EXR, DPX and movie frames.
+- Added regressions for straight zero-alpha display, opaque display, state-only
+  Premult/Unpremult conversions, Channels Manager output states, and state
+  survival through a downstream Blur. `cargo check --all-targets` passed;
+  `cargo test --lib` 1422 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1425 passed, 0 failed, 6 ignored; release
+  build and shortcut-sheet verification passed.
+- Built `dist/Noda-Portable-0.22-2026-12-16-alpha-state.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries. Extracted
+  `--selftest` passed in a minimal environment with a writable temp directory;
+  bundled ffmpeg/ffprobe report n7.1.1. `noda.exe` SHA256:
+  `23e880e15589dc971ece31515fb324476a9c63cb7b0b1d262ba45ac46dc6fc81`. ZIP
+  SHA256:
+  `aaa999a6f620539ad37831521dcfc4c74a9eefc28071f8a738337c5448708aca`.
+- README and both user manuals describe the new Output Alpha State workflow.
+  No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Roto swatch tint (2026-12-16)
+
+- User reported that changing a Roto item's swatch left the shape white in the
+  Viewer. The swatch did store the item's RGB tint, but the renderer forces
+  white RGB while Roto **Components** is `Alpha`, which is the default. The
+  tint therefore only worked after manually switching to `RGBA`.
+- All three Roto colour swatches (item row, Active Item and paint item) now
+  switch **Components** to `RGBA` when a colour is picked. The matte alpha is
+  not touched; selecting `Alpha` again still gives a white matte. Tooltips and
+  both user manuals state this behaviour.
+- Added `picking_a_roto_tint_enables_rgba_output`. The existing
+  `shape_colour_tints_rgb_without_scaling_the_matte` regression still verifies
+  that the tint reaches RGB without scaling coverage.
+- Validation: two focused tests passed; `cargo check --all-targets`;
+  `cargo test --lib` 1423 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1426 passed, 0 failed, 6 ignored; release
+  build and shortcut-sheet verification passed. Extracted `--selftest` passed
+  in a minimal environment; bundled ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-roto-swatch-tint.zip` locally from
+  an isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256
+  entries: 265; mismatches: 0; no backslashes or directory entries. `noda.exe`
+  SHA256:
+  `243a120cb07e37c8092869e4af4d5867b751dfee52185e0b716cda47376f5bec`. ZIP
+  SHA256:
+  `0a418f94cd9fce14dc0b17da1be3169f4578fdc2decc8ed98e268dc084b54aac`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Roto custom-format overlay (2026-12-16)
+
+- User reported with `Comps/ProbRoto.noda` that a Roto set to Custom
+  3840×2160 over a UHD plate in a 1920×1080 project drew its overlay as if it
+  were FHD. The rendered matte was in the correct place; only the spline and
+  gizmo overlay were half-size.
+- `SlateApp::edit_space_map()` seeded its starting size from the project format.
+  Roto can author coordinates in its own Project/Input/Custom format, so a
+  Custom 3840×2160 node in a 1920×1080 project was mapped through an extra
+  `resize(1920, 3840)` before the Viewer pass-through. The overlay and pointer
+  edits were consequently scaled by 0.5 while the rasterized mask was not.
+- Added `edit_space_source_size()`, used when seeding the edit map. Roto nodes
+  with `Format = Custom` now start from their own Width/Height; other editable
+  nodes keep the previous project-format seed. Added
+  `edit_space_map_honours_custom_roto_format`, reproducing the
+  Roto → FileIn Mask → Viewer wiring from the supplied comp.
+- Both manuals now state that Viewer overlays and pointer edits use the Roto's
+  authored format.
+- Validation: two focused edit-map regressions passed;
+  `cargo check --all-targets`; `cargo test --lib` 1424 passed, 0 failed,
+  6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp` 1427
+  passed, 0 failed, 6 ignored; release build and shortcut-sheet verification
+  passed. Extracted `--selftest` passed in a minimal environment; bundled
+  ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-roto-custom-format.zip` locally
+  from an isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256
+  entries: 265; mismatches: 0; no backslashes or directory entries. `noda.exe`
+  SHA256:
+  `75e4e80e194fe85faf8f89b33ddd7eb2f5b961fcc085ae33f282262cc9d767ac`. ZIP
+  SHA256:
+  `175bf9b7bcd4b9057383b91a1790862191c57b527b984f193b1520ef906df7fb`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Roto mask source formats (2026-12-16)
+
+- User reported with `Comps/ProbRoto2.noda` that Rectangle and Ellipse items
+  did not line up over a UHD plate in an FHD project, then clarified the rule:
+  sources may have formats different from the comp and masks must work with
+  those sources.
+- The renderer already rasterised a Roto connected to a Mask socket at the
+  masked node's output format (`apply_mask()` passes a format built from the
+  result image). The Viewer overlay/pointer edit map did not: for
+  `output_format = Project` it still seeded from the 1920×1080 project format,
+  then added a `resize(1920, 3840)` pass to the 3840×2160 Viewer plate. Every
+  overlay point was therefore drawn at half size while the matte stayed full
+  size.
+- `SlateApp::edit_space_map()` now detects a Roto using `Project` format that
+  feeds the Mask socket of a node on the path to the Viewer. In that case the
+  map seeds from the displayed source format instead of the project format,
+  matching the renderer's mask rasterisation space. Custom Roto output still
+  seeds from its own Width/Height, and ordinary projected Roto nodes keep the
+  project-format seed.
+- Added `edit_space_map_uses_masked_node_format_for_project_roto`, reproducing
+  the exact FHD-project/UHD-plate topology from the supplied comp. The focused
+  Roto suite (77 tests) and all three edit-map regressions passed.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1425 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features
+  mcp` 1428 passed, 0 failed, 6 ignored; release build and shortcut-sheet
+  verification passed. Extracted `--selftest` passed in a minimal environment;
+  bundled ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-roto-mask-source-format.zip`
+  locally from an isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266;
+  SHA-256 entries: 265; mismatches: 0; no backslashes or directory entries.
+  `noda.exe` SHA256:
+  `c1f4f83c7534d189ba80b4da296b0f81e0ffe4af279e859c5a09f478870eb018`. ZIP
+  SHA256:
+  `bbb7e38ccda9b8ad37d56c85c6a982cd0eefc43f971e1355bcb65f6f15895678`.
+- README and both manuals now state that a Project-format Roto feeding a Mask
+  socket follows the masked source format in the Viewer overlay and pointer
+  edits.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Speck PIK key fix (2026-12-16)
+
+- User reported with `Comps/Speck.noda` that Speck no longer worked as before.
+  The comp uses `Screen Type = Pick`, a sampled green Screen Colour, and a
+  clean plate that is almost identical to the source.
+- Two defects were found. First, `speck_key()` treated its foreground key as
+  a screen matte and built Combined Matte as `1 - key`, so the green screen
+  became opaque and the subject was cut away. Second, the renderer passed the
+  `C` clip to the keyer even in Pick mode, so the sampled colour had no effect
+  on the key.
+- Combined Matte now uses the foreground key directly, matching PIK's
+  Combined Matte / Premultiplied / Composite semantics. Pick mode now builds
+  a constant screen reference from Screen Colour and ignores `C`, as PIK does.
+- The key itself now follows PIK's `1 - source_key / screen_key` ratio instead
+  of a plain clean-minus-source difference. `Alpha Bias` is normalised to unit
+  Rec. 709 luminance and divided into PFg and the screen reference before the
+  key, so it no longer cancels when added equally to both inputs.
+- Added `combined_matte_follows_the_foreground_key_not_its_inverse`,
+  `speck_combined_matte_keeps_the_foreground_and_drops_the_screen` and
+  `speck_pick_uses_the_screen_colour_not_the_c_clip`. The supplied comp was
+  render-checked headlessly: the background's premultiplied alpha fell from
+  255 to about 49 while the subject remained visible.
+- Validation: 9 focused Speck tests passed; `cargo check --all-targets`;
+  `cargo test --lib` 1428 passed, 0 failed, 6 ignored; `cargo test --bins`
+  3/3; `cargo test --lib --features mcp` 1431 passed, 0 failed, 6 ignored;
+  release build and shortcut-sheet verification passed. Extracted `--selftest`
+  passed in a minimal environment; bundled ffmpeg/ffprobe report n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-speck-pik-key.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries. `noda.exe` SHA256:
+  `a7ba9a56693ae99b0e34faa256e63f182d4f12c4bd17337968768e0f2dbb8289`. ZIP
+  SHA256:
+  `79d4d45f77b4068b305880e805638c8600f20e3e1442246aa3233d441b131324`.
+- README, both manuals and the clean-room keying spec now document Pick-mode
+  reference handling and the foreground-key semantics.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — ChromaKey matte and alpha state (2026-12-16)
+
+- User reported with `Comps/ChromaKey.noda` that ChromaKey had the same class
+  of problem as Speck. The comp feeds a linear EXR without alpha (loaded as
+  `Opaque`) through Gamma 0.4545 into ChromaKey with Key Colour
+  `[0.05, 0.45, 0.05]`, Tolerance 0.25, Softness 0.15 and Spill Suppress 0.5.
+- Two defects were found. First, `ops::chroma_key()` cloned the input image
+  and kept its alpha state. An Opaque plate therefore stayed Opaque after the
+  keyer replaced alpha with a matte, so the Viewer and writers ignored the
+  matte (alpha channel stayed full white and premultiplied RGB looked dark).
+  `luma_key()` and `diff_key()` had the same missing state declaration.
+- Second, the key measured full RGB Euclidean distance and divided it by
+  sqrt(3). That shrank the tolerance radius and compared luminance as well as
+  chroma, so shaded skin, trousers and neutral shirt pixels close to the key's
+  green level were keyed out (shirt alpha about 0.31, face/pants alpha 0).
+- ChromaKey now measures chromaticity distance: Rec. 709 luminance is removed
+  from both the source and Key Colour before the distance, and the distance is
+  not scaled down. Tolerance 0.25 / Softness 0.15 now key the green screen to
+  alpha 0 while keeping the white shirt, dark face, trousers and walls opaque.
+  Spill Suppress removes excess of the key's dominant channel (green for a
+  green screen, blue for a blue screen).
+- ChromaKey now reads straight colour regardless of input state and always
+  writes a premultiplied foreground matte. LumaKey and DiffKey declare
+  Premultiplied or Straight according to their Premultiply setting.
+- Added `chroma_key_keeps_neutral_and_dark_subject_while_removing_screen` and
+  `keyers_declare_their_output_alpha_state`. Render-checked the supplied comp
+  headlessly at quarter scale: screen alpha 0, shirt alpha 255 and RGB matching
+  the Gamma input, face/pants alpha 255.
+- Validation: focused ChromaKey/keyer tests passed; `cargo check --all-targets`;
+  `cargo test --lib` 1430 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1433 passed, 0 failed, 6 ignored (run with
+  `CARGO_INCREMENTAL=0` after an interrupted build corrupted the incremental
+  cache); release build and shortcut-sheet verification passed. Extracted
+  `--selftest` passed in a minimal environment; bundled ffmpeg/ffprobe report
+  n7.1.1.
+- Built `dist/Noda-Portable-0.22-2026-12-16-chromakey-matte.zip` locally from an
+  isolated `NODA_PACKAGE_DIR` staging tree. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries. `noda.exe` SHA256:
+  `870f88de32c85e117f1580890560f18295ccd9ab22c83a9b3e0c5db47562253c`. ZIP
+  SHA256:
+  `852b6ac1c56aa4d1d031c8be3ebe4d515017fa855dc23a7b20617d6cf37f6ff9`.
+- README and both manuals now document chromaticity distance, the premultiplied
+  foreground matte and generic dominant-channel spill suppression.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Node Graph Ctrl+click removal and Ctrl+C/V (2026-12-17)
+
+- Node Graph: Ctrl/Cmd+click on a node now toggles it out of the multi-selection
+  (and adds it back when clicked again). Shift+click keeps the same toggle, and
+  removing the last node now emits `DeselectAll` instead of leaving the app
+  selection stale. Ctrl+click on a noodle still inserts a Null; the button-down
+  handler runs first and the click path only sees the release.
+- Node Graph clipboard: `Ctrl+C` / `Ctrl+V` never fired because egui-winit
+  rewrites those chords into `Event::Copy` / `Event::Paste` and returns before
+  emitting `Event::Key`, so `key_pressed(Key::C/V)` was always false. The
+  shortcut helpers now accept both the egui clipboard events and raw key events,
+  with the same Ctrl/Cmd-only, no-Shift, no-Alt rules.
+- egui-winit only emits `Event::Paste` when the system clipboard holds text and
+  emits nothing for an empty clipboard. Copying nodes therefore writes a short
+  `Noda: N node(s)` marker to the system clipboard while the node data stays in
+  the internal clipboard, so Ctrl+V always reaches the graph. Graph contents are
+  not exported.
+- Added `graph_copy_paste_shortcuts_accept_egui_clipboard_events` and
+  `toggle_node_selection_adds_and_removes_members`; the existing raw-key
+  shortcut test remains.
+- Docs updated: `docs/KEYBOARD-SHORTCUTS.md`, EN/FR manuals and README describe
+  Ctrl+click node removal and the clipboard behaviour; `scripts/check_shortcuts.py`
+  passes (28 core bindings, 5 sections, 2 replacement rows, 2 retired absent).
+- Validation: focused tests passed; `cargo check --all-targets`; `cargo test --lib`
+  1432 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib
+  --features mcp` 1435 passed, 0 failed, 6 ignored; release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-graph-selection-clipboard.zip`
+  locally from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries:
+  265; mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `b1400ff132474ab658b237f49d2f8ed0f91f26d3d2e01a145363653924aa0e2d`. ZIP SHA256:
+  `f7636603a3962a36fdd70b784dd612f2dae398d26cdf0dbde1fe2878d9cdc9f2`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Backdrop title-bar selection (2026-12-17)
+
+- User reported that an open Backdrop was picked over its whole surface,
+  so dragging inside it moved the frame instead of marquee-selecting the nodes
+  it holds. It must now be selectable only through its title bar while keeping
+  the bottom-right resize handle.
+- Added `hit_backdrop_title()` in `src/ui/graphview.rs` using
+  `grouping::frame_header_rect()`. The drag-start and click paths now pick an
+  open Backdrop only through that header; dragging the title bar still moves
+  the frame and every node whose centre it contains. The resize corner is
+  tested before the title bar, so resizing is unchanged.
+- The marquee hit-test now skips open Backdrops (closed groups remain tiles
+  picked as nodes), so a marquee drawn inside a frame selects only the nodes
+  inside it and never the frame itself. Right-click context menus still use
+  `hit_backdrop()` over the whole body.
+- Added `backdrop_body_starts_a_marquee_while_the_title_bar_selects_and_drags`
+  and extended `backdrop_content_and_resize_are_hit_testable` with title/body
+  hit assertions.
+- Docs updated: README, EN/FR manuals describe title-bar selection/move and
+  the canvas body. `scripts/check_shortcuts.py` still passes.
+- Validation: focused backdrop tests 9/9; `cargo check --all-targets`;
+  `cargo test --lib` 1433 passed, 0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `cargo test --lib --features mcp` 1436 passed, 0 failed, 6 ignored; release
+  build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-backdrop-title-selection.zip`
+  locally from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256
+  entries: 265; mismatches: 0; no backslashes or directory entries;
+  `PERFORMANCE-PLAN.md` is not in the package. `noda.exe` SHA256:
+  `20c3c689dd995732b8147f0d937e621075d9fc4018703e783b3582b9467b3a42`. ZIP SHA256:
+  `2b01bb4f5d39c9fd773c7dcaa2d270daf7a543fbc728540669daf88193422877`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Roto edit viewer size stability (2026-12-17)
+
+- User reported that dragging a Roto point in `Comps/MHCRoto01.noda` made the
+  Foreground image shrink (looked zoomed out) for a moment before returning to
+  its normal size.
+- Root cause: `Renderer::eval` FileIn cached capped interaction previews
+  (decoded at the 2048 px limit, e.g. 2048x1152) under a size-tagged key, then
+  returned them through `file_frame_for_preview()` on cache hits, which applied
+  `preview_scale` (0.5) a second time -> 1024x576. The first preview miss
+  returned the capped size untouched, so the Foreground and Background plates
+  briefly disagreed in size while the Roto mask invalidated the graph, until
+  the delayed full rebuild restored 3840x2160.
+- Fix in `src/engine/mod.rs`: capped preview cache entries are now returned as
+  stored; only full-resolution entries are resized by `preview_scale`. Updated
+  the `file_frame_for_preview()` doc comment.
+- Added `capped_preview_keeps_its_size_on_cache_hits_and_after_full_render` and
+  `uncapped_preview_resizes_full_cache_entries_consistently`. Verified against
+  `Comps/MHCRoto01.noda` with a throwaway integration check: repeated Roto
+  invalidations keep the preview at 2048x1152 and the full render at 3840x2160.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1435 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp`
+  1438 passed, 0 failed, 6 ignored (run with `CARGO_INCREMENTAL=0` after a
+  stale incremental linker failure); `scripts/check_shortcuts.py` passes
+  (28 core bindings, 5 sections, 2 replacement rows, 2 retired absent);
+  release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-roto-preview-size.zip` locally from
+  an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md` is
+  not in the package. `noda.exe` SHA256:
+  `a0d5891e2d88d2c0f5c0d53f684b11a5e9191bbb1925cc5b3a1eba039c650d8c`. ZIP SHA256:
+  `9095c989fcd03c47ac00ecf1e292f19d8e2ec2804283170d38231640d5222b2a`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Neutral noodle colour (2026-12-17)
+
+- User saw a noodle turn red between two nodes and asked whether it meant an
+  error. Investigation: `draw_noodle()` used `port_color(n, slot)`, and
+  `theme::PORT_BACKGROUND` is red (`rgb(216,86,86)`), so every wire entering a
+  `Background`/`B` socket was red. It was only socket coding, never an error
+  state; selection could temporarily mask it with the blue accent colour,
+  which made it look intermittent. The user prefers a single neutral grey.
+- Added `noodle_color()` in `src/ui/graphview.rs`: established noodles are
+  always `theme::PORT` grey. The socket colour coding stays on the port dots,
+  where it identifies FG/BG/Mask/data without alarming red wires. Selection
+  and snap feedback for *live* drag noodles (blue/green) are unchanged; they
+  are transient editing states, not connections.
+- Added `noodles_are_one_neutral_grey_for_every_socket`; kept
+  `multimerge_uses_merge_port_colours_and_numbered_pairs` for the port dots.
+- Docs: EN/FR manuals now state that noodles are always grey and that socket
+  colours apply only to port dots.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1437 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp`
+  1440 passed, 0 failed, 6 ignored; `scripts/check_shortcuts.py` passes;
+  release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-neutral-noodles.zip` locally from
+  an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `2be84a342f97f97519779e8d6c0bb673b9d48f1b265bc780d51eea5376ddaf39`. ZIP SHA256:
+  `bafdd4346028eeb4f60ab09733b3d06a18161de1388cdad5d694db3300b4cb07`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Independent source per Viewer pane (2026-12-17)
+
+- User asked whether the 1/2/4 Viewer layout could give each pane its own
+  node choice, independently of the A/B wipe, while still being able to return
+  to one view. Confirmed the A/B compare already has `A:`/`B:` dropdowns, but
+  the 1/2/4 panes all mirrored the single editing Viewer.
+- Added `PaneView` state in `src/app.rs` (source, image, texture, framing) for
+  panes 1-3. Pane 0 stays the editing Viewer with its overlays, pixel probing
+  and export path; extra panes are read-only pictures with their own source,
+  zoom, pan and Fit. Each secondary pane header has a `Source` combo listing
+  every graph node plus `Follow Viewer`. Sources persist when the layout
+  returns to 1 pane, so splitting again restores the previous choices.
+- `rebuild()` now renders each distinct pane source through the same renderer
+  cache (`Arc::ptr_eq` avoids re-encoding unchanged textures). Extended
+  `render_signatures()` with extra sources so an edit outside the main Viewer
+  branch invalidates the pane's upstream chain. Added `viewer::show_pane()`
+  in `src/ui/viewer.rs` for read-only fit/zoom/pan drawing that shares the
+  editing Viewer's display settings and frame. The `Layout: 1` menu entry is
+  unchanged and returns to the single editing Viewer.
+- Added `extra_pane_sources_keep_their_upstream_cache_valid`. EN/FR manuals
+  document the per-pane `Source` menu and the return to one view.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1437 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp`
+  1440 passed, 0 failed, 6 ignored; `scripts/check_shortcuts.py` passes;
+  release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-pane-sources.zip` locally from an
+  isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `882ee21f8e5ded2866610b8c019c77825a9c4d8093216c4ff94d1c229b218546`. ZIP SHA256:
+  `b44aec7b8bf26ea6b4c69dd24b572740ee612102765ba293a086c67530d69b39`. Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Shared colour picker with presets (2026-12-17)
+
+- User supplied a reference screenshot of a Nuke-style colour selector (hue
+  wheel + saturation/value triangle, RGBA rows, RGB/HSV/Hex tabs, Hex field,
+  `Add`/`Clear` and a grid of saved colours) and asked for that picker on every
+  swatch, including each Grade swatch, with a saved preset palette.
+- Added `src/ui/color_picker.rs`: one swatch button and popup used by every
+  `Value::Color`. The popup has a hand-painted hue ring and HSV triangle,
+  RGB/HSV/Hex tabs, numeric fields + sliders for R/G/B/A, a Hex field, and a
+  20-slot preset grid (`Add`, `Clear`, click empty slot to save, click filled
+  slot to apply, right-click to remove). Popup/tab/hex state is keyed by node
+  and parameter id, so swatches never share state.
+- Grade now uses the same picker with `linear_swatch = true` and its linear
+  parameter range, so HDR entries such as -2 or 4 remain available in RGB;
+  the wheel and Hex field operate in display 0–1. The old Grade-only popup was
+  removed; `grade_swatch_color()` remains for the preview regression tests.
+- Added `Preferences::color_presets`, saved in `preferences.json`, capped at
+  20 and sanitised by `normalise()`. `params::show()` now takes `&mut
+  Preferences` and saves once after a palette edit.
+- Added tests for HSV/RGB round trips, hex parsing, triangle/wheel pointer
+  mapping, preset normalisation and preference round-trip. EN/FR manuals
+  describe the shared picker.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1442 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp`
+  1445 passed, 0 failed, 6 ignored; `scripts/check_shortcuts.py` passes;
+  release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-colour-presets.zip` locally from an
+  isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `f9eefab81b9d20eb36582f1e5675b5e47aeacf5e79537212f06728205a56288e`. ZIP SHA256:
+  `14c26b03f8f9877ee6fde8645627b4f00ebd43591df019ec0213addfbffcfb94`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Compact swatch popup (2026-12-17)
+
+- User reported that clicking a swatch opened a 430 px-wide popup that spilled
+  out of the narrow inspector and had no obvious way to close it.
+- `src/ui/color_picker.rs` now stacks the wheel above the tabs/fields and uses
+  a 196–220 px popup width. The preset grid is 5 columns x 4 rows instead of
+  10 x 2, so all 20 swatches fit the narrow panel. A `×` button closes the
+  popup, and `Escape` closes it explicitly (the old popup only reacted to an
+  outside click).
+- EN/FR manuals mention `Esc` / `×` for closing the picker.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1442 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3; `cargo test --lib --features mcp`
+  1445 passed, 0 failed, 6 ignored; `scripts/check_shortcuts.py` passes;
+  release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-compact-colour-popup.zip` locally
+  from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `b72405c6a1489dd9a0b2998dfdf0592f5243ccf7d187eb7d010f466e307244a7`. ZIP SHA256:
+  `0b3779421dbf874f1d318ae358c5f0aea55a72dc6a7dd335de0280253a849a21`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Branched 4K comp interaction (2026-12-17)
+
+- User reported `C:\Users\MU\Desktop\MHC\MHC\Comp05.noda` was too slow to work
+  on. The comp is 3840x2160 at frame 98 with 55 nodes (10 Merge, 7 FileIn,
+  3 Roto) and no `NodaProxies` folders beside any source media.
+- Measured with a cold renderer at preview scale: viewer 2.88 s at 0.25 and
+  3.80 s at 0.5. Warm self timings showed Merge3 3.34 s, Merge2 1.79 s,
+  Merge10 482 ms and Blur 131 ms at 0.5. Three causes:
+  1. the 256 MB node cache evicted live 37 MB intermediates and re-rendered
+     upstream branches on every edit;
+  2. universal masks were re-rendered under a second format key even when the
+     same pixels were already cached at the result size;
+  3. FileIn nodes had `proxy=True` but no proxy files, so full EXR/DPX decodes
+     ran on every interaction.
+- `src/engine/mod.rs`: node cache is now 1 GiB and source cache 512 MiB;
+  `cached_image_for_size()` reuses a cached frame of the same node/frame whose
+  dimensions match the requested mask size; `apply_mask()` uses direct pixel
+  indexing when baselines align and converts the baseline alpha state once.
+- `src/app.rs`: opening a project now queues background proxy builds for
+  FileIn nodes with Use Proxies enabled and Proxy Scale other than Full at the
+  current frame. Original media is untouched; proxies are PNGs in `NodaProxies`
+  next to each source.
+- Generated the missing proxies for Comp05's seven stills locally. After the
+  fixes: viewer 0.90 s at 0.25 and 1.18 s at 0.5; Merge2 63 ms, Merge3 51 ms,
+  Merge10 21 ms. Cockpit FileIn decodes fell from ~87 ms to ~10-13 ms. Full
+  renders still read originals by design (7.71 s at scale 1.0).
+- EN/FR manuals updated for the cache budgets and proxy rebuild-on-open.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1444 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1447 passed, 0 failed,
+  6 ignored; `scripts/check_shortcuts.py` passes; release build passed.
+- Built `dist/Noda-Portable-0.22-2026-12-17-branch-cache.zip` locally from an
+  isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `4765eb5ea746b8133f6f4e5a302c5676c44412603e38e20faf4ba479da701687`. ZIP SHA256:
+  `784092a6ff822aa09b6f3edc89f1dfa73f14adee0a3d37b17624c649f5453acb`.
+  Extracted `--selftest` passed in a minimal environment.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Static Reformat/Merge checkpoints (2026-12-17)
+
+- User reported `C:\Users\MU\Desktop\MHC\MHC\Comp06.noda` was still too slow
+  and asked that everything before `Reformat3` stop being re-evaluated on each
+  frame, with the same idea after `Merge` where changes may arrive faster.
+- Comp06 is 3840x2160 at frame 98 with 50 nodes. `Reformat3` (id 82) has 27
+  upstream nodes; `Merge12` and `Merge10` have 42 and 45 upstream nodes. All
+  its FileIn nodes are static stills with proxies enabled.
+- Measured at preview scale 0.25 (960x540) with a warm renderer: before this
+  change every scrubbed frame cost ~0.88-0.93 s. After the change the first
+  frame costs ~0.88 s and the next frames cost 1-2 ms because the static
+  prefix is served from a snapshot.
+- `src/engine/mod.rs`: `Renderer` now keeps a bounded, LRU-trimmed snapshot
+  cache in addition to the frame-addressed cache. A `Reformat` or `Merge`
+  whose complete prefix is time-independent stores its final pixels once and
+  reuses them on later frames. The snapshot signature covers every upstream
+  node's kind, params, inputs and bypass flag plus the format and preview
+  scale; any edit, colour-config change, format change or preview change drops
+  the snapshots. Movie/sequence/pattern FileIn, keyed or expressed params,
+  Roto lifetime/track/time-offset nodes and temporal/3D node kinds are
+  deliberately excluded, so animated branches keep per-frame evaluation.
+- Snapshot budget is half the render cache budget (512 MiB with the current
+  1 GiB render cache). Main and snapshot caches share `Arc<Image>` pixels, so
+  a checkpoint hit does not duplicate the image buffer.
+- Added engine tests for: static prefix reuse across frames without rebuilding
+  the upstream node, keyed colour disabling checkpoints, and upstream edits
+  dropping the snapshot. EN/FR manuals describe the checkpoint behaviour.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1447 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1450 passed, 0 failed,
+  6 ignored; `scripts/check_shortcuts.py` passes; release build passed;
+  extracted `--selftest` passed in a minimal environment.
+- Built `dist/Noda-Portable-0.22-2026-12-17-static-checkpoints.zip` locally
+  from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `433d37a20e5890333e4dbae8a0d166b9ba5df27d72898afd748bf4cc52893689`. ZIP SHA256:
+  `6cd91807f87f0f20df8cf80749e0e49e47d35e98158445c48aef488349644767`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Speck despill correction (2026-12-17)
+
+- User asked whether `C:\Users\MU\Documents\Strata\Workspace\shaker\Comps\SpecKeyer.noda`
+  was wired incorrectly or whether Speck itself had a problem. The comp was
+  inspected read-only: `Fg` is the green-screen movie `MEDU_SOURCE_SEQ03PL080.mov`,
+  `C` is its held empty clean plate at frame 72, `Screen Type` is `C-Green`,
+  and the Viewer uses the Speck result over the reformatted background. The
+  wiring is normal and the foreground matte is correct.
+- Diagnostic renders at frames 0 and 72 showed the keyed subject turning
+  pink/magenta (`[193,165,191]` for a neutral foreground sample) before the
+  fix. The cause was in `src/engine/keying.rs`: Speck added the despill bias
+  as a constant offset to the red/blue channels even when the matte was
+  opaque. PIK instead subtracts `(1 - alphaKey) × screen colour / despill
+  bias`, leaving opaque foreground unchanged.
+- Fixed Speck despill to use the PIK formula. Alpha Bias remains a grey
+  reference divided into PFg and the clean plate; Despill Bias is now divided
+  by the alpha-bias luminance and applied only proportionally to remaining
+  screen spill. Added engine tests for opaque foreground colour preservation
+  and for a pure screen pixel being reduced to black. EN/FR manuals updated.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1449 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1452 passed, 0 failed,
+  6 ignored; `scripts/check_shortcuts.py` passes; release build passed;
+  extracted `--selftest` passed in a minimal environment.
+- Built `dist/Noda-Portable-0.22-2026-12-17-speck-despill.zip` locally
+  from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `0fad9bc24c643a1308135a3d2a6df87ddfc268bac4ecfea2775dd35a2e9333d1`. ZIP SHA256:
+  `dd3c91c746da4160f59583803d1f6b11ffd95004992db19c6dcf2b0f906298be`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Speck replace semantics (2026-12-17)
+
+- User confirmed Speck should be IBK-like and reported that the latest build
+  produced only flat white/grey silhouettes in `Comps/SpecKeyer.noda`: the
+  alpha could be extracted, but the despilled foreground colour was gone.
+- Diagnosis: `Screen Replace` and `Inside Replace` were `Soft Color` with a
+  grey 0.5 swatch, but the implementation blended them over every pixel using
+  the whole matte. PIK/IBK apply a replace colour only where the matte was
+  raised by Clip Black/White or by the inside mask. The result washed opaque
+  subjects to grey instead of preserving their colour.
+- `src/engine/keying.rs`: replaced the whole-matte lerps with raise-aware
+  replacement. Screen replacement now uses only the Clip Black/White raise,
+  and inside replacement only the raise from the inside mask. Clip lowering
+  re-premultiplies RGB by the same ratio. Inside/outside masks now use PIK
+  coverage semantics: an unconnected inside mask is absent, an unconnected
+  outside mask is fully open, the inside mask fills key holes and the outside
+  mask removes areas last. No Key now uses source alpha as the key.
+- Added tests for soft replace not washing an opaque foreground and for the
+  inside mask filling a hole without tinting the rest. README, EN/FR manuals
+  and the clean-room keying specification now state that Speck is an
+  IBK-style clean-plate keyer implemented with PIK controls and conventions.
+- Headless render of `SpecKeyer.noda` at frame 72 now shows the two subjects
+  in natural, despilled colour over the background instead of grey
+  silhouettes.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1451 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1454 passed, 0 failed,
+  6 ignored; `scripts/check_shortcuts.py` passes; release build passed;
+  extracted `--selftest` passed in a minimal environment.
+- Built `dist/Noda-Portable-0.22-2026-12-17-speck-replace.zip` locally
+  from an isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `eeabcee6ac9d9581fdc90d53b6ec00593bb176797ca0358b9e10c43542673c9e`. ZIP SHA256:
+  `6ad61893f2be6faa73ccc4e482d8b2579337cfd0831d59507d6eeffc27f34fc2`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Current development batch — Universal node Info UI (2026-12-17)
+
+- User requested that every node expose an **Info** button when there is
+  explanatory text about a tool or workflow, and that such explanations open
+  in a floating window rather than being printed directly in Parameters.
+- `src/ui/params.rs`: added `node_info_button()` to `param_header_actions()`,
+  `node_info_window()` and `node_info_text()`. The window is stable per node
+  id, non-collapsible, resizable, and closes through its own X or **Close**
+  button. The text starts with `NodeKind::describe()` and appends detailed
+  workflow notes plus shared expression, mask and output notes.
+- Moved former in-panel explanations into the Info text: Camera Tracker
+  Auto Tracks/Auto Separation, fSpy, survey requirements and export gating;
+  Grade All slider; VDB units and Fit to Volume; GridWarp viewer mesh; Switch
+  keyed Input; Scene3D sockets; Cryptomatte setup and object syntax; FileOut
+  frame rate; chained mask combine modes; Roto layer/edit/Source guidance;
+  Retime curve editing. `src/ui/roto.rs` and `src/ui/retime.rs` now retain only
+  short state labels in Parameters.
+- Fixed the mismatched delimiter introduced while removing the earlier inline
+  help blocks; the whole inspector body remains inside the vertical
+  `ScrollArea`.
+- Added `info_window_absorbs_in_panel_explanations` to verify the moved hints
+  are present in `node_info_text()` for representative node kinds.
+- EN/FR manuals now describe the Info button and floating help window.
+- Validation: `cargo check --all-targets`; `cargo test --lib` 1452 passed,
+  0 failed, 6 ignored; `cargo test --bins` 3/3;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1455 passed, 0 failed,
+  6 ignored; `scripts/check_shortcuts.py` passes; release build passed;
+  extracted portable `--selftest` passed with system Python removed from PATH.
+- Built `dist/Noda-Portable-0.22-2026-12-17-node-info-ui.zip` locally from an
+  isolated `NODA_PACKAGE_DIR`. ZIP entries: 266; SHA-256 entries: 265;
+  mismatches: 0; no backslashes or directory entries; `PERFORMANCE-PLAN.md`
+  is not in the package. `noda.exe` SHA256:
+  `c6194d3744580937f5c3fd20ed7bf39647f7285292d43e54fbb1d2363264b744`. ZIP SHA256:
+  `dac44a17e1da56f2bd7981c2f23f3b1c9185f69d15065f2288b03ca2125d86f2`.
+- No GitHub action has been taken; the branch remains `roto-paint-brush`.
+
+## Public release batch — Noda 0.1 (2026-12-17)
+
+- Added the requested **3D Model Uniform Scale** control to the Scale drawer
+  and the 3D viewport toolbar, alongside the existing `uniform_scale`
+  parameter and square pivot handle. Updated Info text, EN/FR manuals, README,
+  public notes and the Model3D parameter test.
+- Prepared the first public GitHub release:
+  - version set to `0.1.0` in `Cargo.toml` and MCP server info;
+  - retired product names, old project-extension aliases, old icon assets,
+    backup files and legacy sample comps removed from the shipped package and
+    public tree;
+  - internal Python helper names renamed to `_noda_*`; expression compile
+    filename changed to `<noda>`; UI ids and font catalog id renamed;
+    project dialogs and startup accept `.noda` only;
+  - `assets/filmlook-warm.cube`, `custools/WarmTint.custools`, README, NOTICE,
+    manuals and clean-room docs cleaned;
+  - corrupt project fixtures renamed from `.shk` to `.noda` and their embedded
+    project name updated.
+- Packaging:
+  - `scripts/package_portable.py` now bundles FFmpeg from
+    `NODA_FFMPEG_DIR`, copies `Examples/PythonExpression.noda`, ships
+    `OCIO Reference.noda`, and fails if legacy filenames or text are present
+    in the package.
+  - `scripts/package_unix.py` drops the legacy `.slt` macOS document type,
+    filters retired icon PNGs, ships the OCIO reference comp and example, and
+    allows an empty label so tagged CI builds emit
+    `Noda-Portable-0.1-<platform>-<arch>` asset names.
+  - `.github/workflows/cross-platform.yml` uses empty labels on `v*` tags.
+  - `scripts/create_github_release.py` accepts repeated `--asset` arguments
+    and an explicit `--publish` flag; it stays draft-first and never changes
+    repository visibility.
+- Source validation after cleanup: `cargo check --all-targets`; `cargo test
+  --lib` 1452 passed, 0 failed, 6 ignored; `cargo test --bins` 3 passed;
+  `CARGO_INCREMENTAL=0 cargo test --lib --features mcp` 1455 passed, 0 failed,
+  6 ignored; shortcut check passed; release build passed.
+- Built the clean Windows portable package from a fresh staging directory
+  using the release binary built in the publication worktree:
+  `dist/Noda-Portable-0.1-windows-x64.zip`.
+  ZIP entries: 188; `SHA256SUMS.txt` entries: 187; mismatches: 0; no
+  backslashes or directory entries; legacy scan: 0 hits.
+  `noda.exe` SHA256:
+  `4e43e71f51c967658825222bb699beb9d6cd9039e06f953a78c2e995126e380b`.
+  ZIP SHA256:
+  `ce5d4a6961148c22cc76eef55ec47ef968610337be57359a98f1d4d2647ba988`.
+  Extracted `--selftest` and the embedded-Python example render passed with an
+  isolated PATH.
+- Publication worktree `C://Users//MU//Documents//Strata//Workspace//noda-master-publish`
+  synced with the clean source, curated 39 reference files (37 `.noda` comps, sprite and cube), example,
+  docs, scripts, fixtures and assets. Publication-worktree release build and
+  `--selftest` passed.
+- No GitHub push, release creation, asset upload or repository visibility
+  change has been performed yet. The repository is still private, with the
+  historical `v2026.12.13` release and draft `v0.22` release present; these
+  must be reviewed before making the repository public.
+

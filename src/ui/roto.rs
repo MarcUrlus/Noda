@@ -12,7 +12,7 @@ use crate::ui::{params::auto_key_edit, theme};
 // as 3D Camera, with their own per-node state.
 
 fn roto_drawer_id(node: NodeId, section: &str) -> egui::Id {
-    egui::Id::new(("slate-roto-drawer", node, section.to_string()))
+    egui::Id::new(("noda-roto-drawer", node, section.to_string()))
 }
 
 fn roto_drawer_open(ui: &egui::Ui, node: NodeId, section: &str) -> bool {
@@ -28,7 +28,7 @@ fn set_roto_drawer_open(ui: &egui::Ui, node: NodeId, section: &str, open: bool) 
 }
 
 fn layer_transform_id(node: NodeId, layer: &str) -> egui::Id {
-    egui::Id::new(("slate-roto-layer-transform", node, layer.to_string()))
+    egui::Id::new(("noda-roto-layer-transform", node, layer.to_string()))
 }
 
 fn layer_transform_open(ui: &egui::Ui, node: NodeId, layer: &str) -> bool {
@@ -108,6 +108,21 @@ fn edit_value(
         *changed = true;
         auto_key_edit(param, frame, auto_key, &before);
     }
+}
+
+/// A non-white item tint is only visible when the Roto outputs RGBA. Switching
+/// Components here makes the swatch behave as labelled without ever touching
+/// the matte alpha, and leaves an Alpha output white until the artist picks a
+/// colour explicitly.
+fn enable_rgba_tint(node: &mut Node, frame: i32, auto_key: bool, changed: &mut bool) {
+    edit_value(
+        node,
+        "output_components",
+        frame,
+        auto_key,
+        Value::Enum(1),
+        changed,
+    );
 }
 
 fn sync_canonical(node: &mut Node, shape: &RotoShapeData, frame: i32, auto_key: bool, changed: &mut bool) {
@@ -553,6 +568,17 @@ fn show_brush_controls(
             }
             ui.end_row();
 
+            let mut snap = node.f("edge_snap");
+            ui.label("Edge Snap");
+            if ui
+                .add(egui::Slider::new(&mut snap, 0.0..=1.0))
+                .on_hover_text("Pull each stamp onto the nearest image edge; 0 paints freehand")
+                .changed()
+            {
+                edit_value(node, "edge_snap", frame, auto_key, Value::Float(snap), changed);
+            }
+            ui.end_row();
+
             for (key, label) in [
                 ("build_up", "Build Up"),
                 ("pressure_opacity", "Pressure Opacity"),
@@ -660,9 +686,24 @@ fn show_planar_track(
             }
             ui.end_row();
 
+            let mut auto = node.b("track_auto");
+            ui.label("Auto Tracker");
+            if ui
+                .checkbox(&mut auto, "")
+                .on_hover_text("Use the first 2D / Planar Tracker in the graph when no name is given")
+                .changed()
+            {
+                edit_value(node, "track_auto", frame, auto_key, Value::Bool(auto), changed);
+            }
+            ui.end_row();
+
             let mut name = node.t("track_node");
             ui.label("Tracker Node");
-            if ui.text_edit_singleline(&mut name).changed() {
+            if ui
+                .add_enabled(!auto, egui::TextEdit::singleline(&mut name))
+                .on_hover_text("Exact name of the tracker node; leave empty with Auto Tracker on")
+                .changed()
+            {
                 edit_value(node, "track_node", frame, auto_key, Value::Text(name), changed);
             }
             ui.end_row();
@@ -791,7 +832,7 @@ fn show_layer_stack(
     let shapes = roto::decode(node);
     if shapes.is_empty() {
         ui.label(
-            RichText::new("No shapes yet — add one below to start a mask.")
+            RichText::new("No shapes yet.")
                 .size(theme::scaled(9.5))
                 .color(theme::TEXT_FAINT),
         );
@@ -1062,6 +1103,44 @@ fn show_layer_stack(
                                                     );
                                                 }
                                             }
+                                            // RGB tint for this shape, beside the
+                                            // parent link that shares its row.
+                                            // Alpha is not exposed: the matte is
+                                            // authoritative and stays untouched.
+                                            let mut tint = egui::Rgba::from_rgba_unmultiplied(
+                                                shape.color[0],
+                                                shape.color[1],
+                                                shape.color[2],
+                                                1.0,
+                                            );
+                                            if egui::color_picker::color_edit_button_rgba(
+                                                ui,
+                                                &mut tint,
+                                                egui::color_picker::Alpha::Opaque,
+                                            )
+                                            .on_hover_text(
+                                                "RGB tint for this shape. Picking a colour switches Components to RGBA; the matte alpha is never changed.",
+                                            )
+                                            .changed()
+                                            {
+                                                let c = tint.to_array();
+                                                update_shape(
+                                                    node,
+                                                    *index,
+                                                    frame,
+                                                    auto_key,
+                                                    changed,
+                                                    |s| {
+                                                        s.color = [
+                                                            c[0],
+                                                            c[1],
+                                                            c[2],
+                                                            s.color[3],
+                                                        ]
+                                                    },
+                                                );
+                                                enable_rgba_tint(node, frame, auto_key, changed);
+                                            }
                                         }
                                     });
                                 }
@@ -1120,14 +1199,6 @@ fn show_layer_stack(
                 });
             measured = Some((out.inner_rect.height(), out.content_size.y));
         });
-    ui.label(
-        RichText::new("Scroll for more layers · indented shapes inherit a shape parent · FRONT composites over BACK")
-            .size(theme::scaled(8.5))
-            .color(theme::TEXT_FAINT),
-    )
-    .on_hover_text(
-        "The window holds a fixed height. When the stack is taller than that, a scrollbar appears on its right so no layer is hidden.",
-    );
     measured
 }
 
@@ -1185,7 +1256,7 @@ fn show_paint_toolbar(
     ) && node.inputs.first().copied().flatten().is_none()
     {
         ui.label(
-            RichText::new("Connect a clip to Roto's Source input — Clone/Reveal sample that clip.")
+            RichText::new("Source input is not connected.")
                 .size(theme::scaled(9.5))
                 .color(egui::Color32::from_rgb(232, 190, 64)),
         );
@@ -1238,18 +1309,22 @@ fn show_paint_item(
                 shape.color[0],
                 shape.color[1],
                 shape.color[2],
-                shape.color[3],
+                1.0,
             );
             ui.label("Colour");
             if egui::color_picker::color_edit_button_rgba(
                 ui,
                 &mut color,
-                egui::color_picker::Alpha::OnlyBlend,
+                egui::color_picker::Alpha::Opaque,
             )
+            .on_hover_text("RGB tint only. Picking a colour switches Components to RGBA; the matte alpha is unchanged")
             .changed()
             {
                 let c = color.to_array();
-                update_active(node, frame, auto_key, changed, |s| s.color = c);
+                update_active(node, frame, auto_key, changed, |s| {
+                    s.color = [c[0], c[1], c[2], s.color[3]]
+                });
+                enable_rgba_tint(node, frame, auto_key, changed);
             }
             ui.end_row();
 
@@ -1290,6 +1365,67 @@ fn show_paint_item(
         });
 }
 
+/// First row of the Roto inspector. Project keeps the historical behaviour,
+/// Input follows the connected Source plate, and Custom uses Width/Height.
+fn show_output_format_row(ui: &mut egui::Ui, node: &mut Node, changed: &mut bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new("Format").size(theme::scaled(9.5)));
+        let current = node
+            .e("output_format")
+            .min(roto::OUTPUT_FORMAT_OPTIONS.len() - 1);
+        let mut selected = current;
+        egui::ComboBox::from_id_salt(("roto-output-format", node.id))
+            .selected_text(roto::OUTPUT_FORMAT_OPTIONS[current])
+            .show_ui(ui, |ui| {
+                for (index, label) in roto::OUTPUT_FORMAT_OPTIONS.iter().enumerate() {
+                    ui.selectable_value(&mut selected, index, *label);
+                }
+            });
+        if selected != current {
+            node.param_mut("output_format").unwrap().value = Value::Enum(selected);
+            *changed = true;
+        }
+        if selected == roto::OUTPUT_FORMAT_CUSTOM {
+            let mut width = node.i("output_width").clamp(1, 16384);
+            let mut height = node.i("output_height").clamp(1, 16384);
+            ui.label(RichText::new("W").size(theme::scaled(9.0)));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut width)
+                        .speed(1.0)
+                        .range(1..=16384),
+                )
+                .changed()
+            {
+                node.param_mut("output_width").unwrap().value = Value::Int(width);
+                *changed = true;
+            }
+            ui.label(RichText::new("H").size(theme::scaled(9.0)));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut height)
+                        .speed(1.0)
+                        .range(1..=16384),
+                )
+                .changed()
+            {
+                node.param_mut("output_height").unwrap().value = Value::Int(height);
+                *changed = true;
+            }
+        }
+        ui.label(
+            RichText::new(match selected {
+                roto::OUTPUT_FORMAT_INPUT => "matches the connected Source clip",
+                roto::OUTPUT_FORMAT_CUSTOM => "source is fitted to these dimensions",
+                _ => "uses the project format",
+            })
+            .size(theme::scaled(8.5))
+            .color(theme::TEXT_FAINT),
+        );
+    });
+}
+
 /// Natron-style Roto inspector: the only mask editor now, with item tree,
 /// layer grouping, drawable tools and per-shape shape/transform controls.
 pub fn show(
@@ -1300,6 +1436,8 @@ pub fn show(
     frame: i32,
     auto_key: bool,
 ) {
+    show_output_format_row(ui, node, changed);
+    ui.separator();
     show_tool_tabs(ui, node, changed, frame, auto_key);
     let tab = tool_tab_index(node.e("paint_tool"));
     ui.separator();
@@ -1497,18 +1635,21 @@ pub fn show(
                     shape.color[0],
                     shape.color[1],
                     shape.color[2],
-                    shape.color[3],
+                    1.0,
                 );
                 ui.label("Colour");
                 if egui::color_picker::color_edit_button_rgba(
                     ui,
                     &mut color,
-                    egui::color_picker::Alpha::OnlyBlend,
+                    egui::color_picker::Alpha::Opaque,
                 )
+                .on_hover_text("RGB tint only; the shape's matte alpha is unchanged")
                 .changed()
                 {
                     let c = color.to_array();
-                    update_active(node, frame, auto_key, changed, |s| s.color = c);
+                    update_active(node, frame, auto_key, changed, |s| {
+                        s.color = [c[0], c[1], c[2], s.color[3]]
+                    });
                 }
                 ui.end_row();
 
@@ -1732,6 +1873,16 @@ mod tests {
             });
         });
         assert!(!changed, "drawing must not edit the node");
+    }
+
+    #[test]
+    fn picking_a_roto_tint_enables_rgba_output() {
+        let mut node = Node::new(9, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        assert_eq!(node.e("output_components"), 0);
+        let mut changed = false;
+        enable_rgba_tint(&mut node, 1, false, &mut changed);
+        assert_eq!(node.e("output_components"), 1);
+        assert!(changed, "swatch edit must invalidate the viewer");
     }
 
     #[test]

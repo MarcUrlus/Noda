@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Create a draft GitHub release and upload the portable ZIP as an asset.
+"""Create a draft GitHub release and upload one or more package assets.
 
 The script uses the GitHub credentials already cached by Git for github.com.
-It never prints the token. The release is created as a draft; publishing it is
-a separate, explicit step.
+It never prints the token. The release is created as a draft unless
+``--publish`` is passed explicitly; uploading assets never changes repository
+visibility.
 
     python scripts/create_github_release.py \
-        --tag v2026.12.11 \
-        --title "Noda 2026-12-11 Portable" \
+        --tag v0.1 \
+        --title "Noda 0.1" \
         --notes docs/release/PUBLIC_RELEASE_NOTES.md \
-        --asset dist/Noda-Portable-2026-12-11-public.zip
+        --asset dist/Noda-Portable-0.1-windows-x64.zip \
+        --asset dist/Noda-Portable-0.1-linux-x86_64.tar.gz \
+        --asset dist/Noda-Portable-0.1-macos-arm64.zip
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import json
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -55,7 +59,15 @@ def repo_from_remote() -> tuple[str, str]:
     return owner, repo
 
 
-def request(method: str, url: str, token: str, payload=None, content_type=None, allow_404=False):
+def request(
+    method: str,
+    url: str,
+    token: str,
+    payload=None,
+    content_type=None,
+    allow_404=False,
+    expect_json=True,
+):
     data = None
     headers = {
         "Authorization": f"Bearer {token}",
@@ -71,8 +83,11 @@ def request(method: str, url: str, token: str, payload=None, content_type=None, 
         headers["Content-Type"] = content_type
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=120) as response:
-            return json.load(response)
+        with urllib.request.urlopen(req, timeout=180) as response:
+            raw = response.read()
+            if not expect_json or response.status == 204 or not raw:
+                return None
+            return json.loads(raw)
     except urllib.error.HTTPError as exc:
         if allow_404 and exc.code == 404:
             return None
@@ -80,19 +95,47 @@ def request(method: str, url: str, token: str, payload=None, content_type=None, 
         raise SystemExit(f"{method} {url} failed: HTTP {exc.code}: {body[:500]}")
 
 
+def asset_content_type(path: Path) -> str:
+    name = path.name.lower()
+    if name.endswith(".zip"):
+        return "application/zip"
+    if name.endswith(".tar.gz") or name.endswith(".tgz"):
+        return "application/gzip"
+    return "application/octet-stream"
+
+
+def resolve_path(path: Path) -> Path:
+    return path if path.is_absolute() else (ROOT / path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--title", required=True)
     parser.add_argument("--notes", type=Path, required=True)
-    parser.add_argument("--asset", type=Path, required=True)
+    parser.add_argument(
+        "--asset",
+        type=Path,
+        action="append",
+        required=True,
+        help="package asset to upload; repeat for several platforms",
+    )
     parser.add_argument("--target", default="master")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="publish the release instead of leaving it as a draft",
+    )
     args = parser.parse_args()
 
-    notes = (ROOT / args.notes).read_text(encoding="utf-8")
-    asset = ROOT / args.asset
-    if not asset.is_file():
-        raise SystemExit(f"missing asset: {asset}")
+    notes = resolve_path(args.notes).read_text(encoding="utf-8")
+    assets = [resolve_path(path) for path in args.asset]
+    for asset in assets:
+        if not asset.is_file():
+            raise SystemExit(f"missing asset: {asset}")
+    names = [asset.name for asset in assets]
+    if len(names) != len(set(names)):
+        raise SystemExit("duplicate asset names in --asset list")
 
     token = cached_token()
     owner, repo = repo_from_remote()
@@ -118,21 +161,49 @@ def main() -> int:
         )
         print(f"created draft release: {release['html_url']}")
 
-    if release.get("draft") is False:
+    is_draft = bool(release.get("draft"))
+    if not is_draft:
         print("warning: this release is already published")
 
-    upload_url = release["upload_url"].split("{", 1)[0]
-    upload_url = f"{upload_url}?name={asset.name}"
-    uploaded = request(
-        "POST",
-        upload_url,
-        token,
-        payload=asset.read_bytes(),
-        content_type="application/zip",
-    )
-    print(f"asset: {uploaded['name']} ({uploaded['size']} bytes)")
+    # Replace assets of the same name only while the release is a draft.
+    for old in release.get("assets", []):
+        if old.get("name") not in names:
+            continue
+        if not is_draft:
+            raise SystemExit(
+                f"published release already has asset {old['name']}; refusing to replace it"
+            )
+        request(
+            "DELETE",
+            f"{base}/releases/assets/{old['id']}",
+            token,
+            expect_json=False,
+        )
+        print(f"removed old draft asset: {old['name']}")
+
+    upload_base = release["upload_url"].split("{", 1)[0]
+    for asset in assets:
+        upload_url = f"{upload_base}?name={urllib.parse.quote(asset.name)}"
+        uploaded = request(
+            "POST",
+            upload_url,
+            token,
+            payload=asset.read_bytes(),
+            content_type=asset_content_type(asset),
+        )
+        print(f"asset: {uploaded['name']} ({uploaded['size']} bytes)")
+
+    if args.publish and is_draft:
+        release = request(
+            "PATCH",
+            f"{base}/releases/{release['id']}",
+            token,
+            {"draft": False},
+        )
+        print("published: yes")
+    else:
+        print(f"draft: {'yes' if release.get('draft') else 'no'}")
     print(f"release url: {release['html_url']}")
-    print("draft: yes")
     return 0
 
 

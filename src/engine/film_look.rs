@@ -72,7 +72,7 @@ impl Default for FilmLookParams {
 }
 
 /// Parsed Adobe `.cube` LUT. The format is a published data specification, so
-/// Slate parses it directly rather than depending on a third-party library.
+/// Noda parses it directly rather than depending on a third-party library.
 #[derive(Clone, Debug)]
 pub struct CubeLut {
     size: usize,

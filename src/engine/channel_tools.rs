@@ -144,6 +144,7 @@ mod tests {
             h: 1,
             px,
             channels: std::collections::BTreeMap::new(),
+            alpha_state: crate::engine::AlphaState::Premultiplied,
         }
     }
 

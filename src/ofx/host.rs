@@ -9,10 +9,12 @@ use crate::ofx::properties::{self, PropertySet, PROPERTY_SUITE};
 use libloading::{Library, Symbol};
 use openfx::sys::colour::kOfxImageEffectPropColourManagementStyle;
 use openfx::sys::core::{
-    kOfxActionCreateInstance, kOfxActionDescribe, kOfxActionDestroyInstance, kOfxActionLoad,
-    kOfxBitDepthFloat, kOfxPluginPropFilePath, kOfxPropAPIVersion,
-    kOfxPropHostOSHandle, kOfxPropInstanceData, kOfxPropLabel, kOfxPropName, kOfxPropTime,
-    kOfxPropType, kOfxPropVersion, kOfxPropVersionLabel, kOfxStatErrBadHandle, kOfxStatErrBadIndex,
+    kOfxActionBeginInstanceChanged, kOfxActionCreateInstance, kOfxActionDescribe,
+    kOfxActionDestroyInstance, kOfxActionEndInstanceChanged, kOfxActionInstanceChanged,
+    kOfxActionLoad, kOfxBitDepthFloat, kOfxChangeUserEdited, kOfxPluginPropFilePath,
+    kOfxPropAPIVersion, kOfxPropChangeReason, kOfxPropEffectInstance, kOfxPropHostOSHandle,
+    kOfxPropInstanceData, kOfxPropLabel, kOfxPropName, kOfxPropTime, kOfxPropType, kOfxPropVersion,
+    kOfxPropVersionLabel, kOfxStatErrBadHandle, kOfxStatErrBadIndex,
     kOfxStatErrFatal, kOfxStatErrMemory, kOfxStatErrMissingHostFeature, kOfxStatErrUnknown,
     kOfxStatOK, OfxHost, OfxPropertySetHandle, OfxRectD, OfxStatus,
 };
@@ -26,9 +28,10 @@ use openfx::sys::image_effect::{
     kOfxImageEffectOutputClipName, kOfxImageEffectPropComponents, kOfxImageEffectPropContext,
     kOfxImageEffectPropFrameRange, kOfxImageEffectPropFrameRate, kOfxImageEffectPropFrameStep,
     kOfxImageEffectPropPixelDepth, kOfxImageEffectPropPluginHandle,
-    kOfxImageEffectPropPreMultiplication, kOfxImageEffectPropProjectExtent,
-    kOfxImageEffectPropProjectOffset, kOfxImageEffectPropProjectPixelAspectRatio,
-    kOfxImageEffectPropProjectSize, kOfxImageEffectPropRenderQualityDraft,
+    kOfxImageEffectPluginPropOverlayInteractV1, kOfxImageEffectPropPreMultiplication,
+    kOfxImageEffectPropProjectExtent, kOfxImageEffectPropProjectOffset,
+    kOfxImageEffectPropProjectPixelAspectRatio, kOfxImageEffectPropProjectSize,
+    kOfxImageEffectPropRenderQualityDraft, kOfxImageEffectPropRenderScale,
     kOfxImageEffectPropRenderWindow, kOfxImageEffectPropSetableFielding,
     kOfxImageEffectPropSetableFrameRate, kOfxImageEffectPropSupportedComponents,
     kOfxImageEffectPropSupportedContexts, kOfxImageEffectPropSupportedPixelDepths,
@@ -39,6 +42,11 @@ use openfx::sys::image_effect::{
     kOfxImagePropRegionOfDefinition, kOfxImagePropRowBytes, kOfxImagePropUniqueIdentifier,
     OfxImageClipHandle, OfxImageEffectHandle, OfxImageEffectSuiteV1, OfxImageMemoryHandle,
 };
+use openfx::sys::interact::{
+    kOfxActionCreateInstanceInteract, kOfxActionDestroyInstanceInteract,
+    kOfxActionDescribeInteract, kOfxInteractPropBackgroundColour, kOfxInteractPropPixelScale,
+    kOfxInteractPropSlaveToParam,
+};
 use openfx::sys::message::kOfxMessageLog;
 use openfx::sys::param::{
     kOfxParamHostPropMaxPages, kOfxParamHostPropMaxParameters, kOfxParamHostPropPageRowColumnCount,
@@ -46,8 +54,9 @@ use openfx::sys::param::{
     kOfxParamHostPropSupportsCustomAnimation, kOfxParamHostPropSupportsCustomInteract,
     kOfxParamHostPropSupportsStrChoice, kOfxParamHostPropSupportsStrChoiceAnimation,
     kOfxParamHostPropSupportsStringAnimation, kOfxParamPropChoiceOption, kOfxParamPropDefault,
-    kOfxParamPropMax, kOfxParamPropMin, kOfxParamPropType, kOfxParamTypeBoolean,
-    kOfxParamTypeChoice, kOfxParamTypeDouble, kOfxParamTypeInteger, kOfxParamTypeString,
+    kOfxParamPropInteractV1, kOfxParamPropMax, kOfxParamPropMin, kOfxParamPropType,
+    kOfxParamTypeBoolean, kOfxParamTypeChoice, kOfxParamTypeDouble, kOfxParamTypeInteger,
+    kOfxParamTypePushButton, kOfxParamTypeString,
     OfxParamSetHandle, OfxParameterSuiteV1,
 };
 use openfx::sys::parametric_param::kOfxParamHostPropSupportsParametricAnimation;
@@ -82,7 +91,7 @@ pub struct OfxParamDesc {
 }
 
 /// Plugins that advertise CPU rendering but still abort inside their own
-/// `CreateInstance` when hosted by a CPU-only renderer. Slate still discovers
+/// `CreateInstance` when hosted by a CPU-only renderer. Noda still discovers
 /// and describes them so projects can be inspected, but `render()` refuses to
 /// instantiate them.
 const UNSUPPORTED_RENDER_PLUGINS: &[(&str, &str)] = &[
@@ -109,7 +118,7 @@ pub fn unsupported_render_error(identifier: &str) -> Option<String> {
         .map(|(_, reason)| format!("{}: {}", identifier.trim(), reason))
 }
 
-/// True for plugins that must never be offered as Slate nodes: they either
+/// True for plugins that must never be offered as Noda nodes: they either
 /// abort the process or return an unsupported-status from Render.
 pub fn is_suppressed_ofx_plugin(identifier: &str) -> bool {
     unsupported_render_error(identifier).is_some()
@@ -344,7 +353,7 @@ pub fn plugin_has_clip(identifier: &str, clip: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Parameters for a new OFX node: the plugin id first, then one typed Slate
+/// Parameters for a new OFX node: the plugin id first, then one typed Noda
 /// parameter for each plugin parameter discovered from the bundle.
 pub fn default_params_for(identifier: &str) -> Vec<Param> {
     let mut out = vec![Param::text("plugin", "OFX Plugin", identifier)];
@@ -393,6 +402,327 @@ pub fn params_from_descriptor(desc: &OfxDescriptor) -> Vec<Param> {
             }
         })
         .collect()
+}
+
+/// True when the host advertises the OFX custom-interact capability.
+pub fn host_supports_custom_interact() -> bool {
+    with_state(|s| {
+        s.prop(s.host_props)
+            .and_then(|p| {
+                p.get_int(kOfxParamHostPropSupportsCustomInteract.to_str().unwrap())
+            })
+            .unwrap_or(0)
+            != 0
+    })
+}
+
+/// True when a discovered parameter is an OFX push button rather than a value.
+pub fn is_push_button(identifier: &str, param_name: &str) -> bool {
+    plugin_descriptor(identifier)
+        .map(|desc| {
+            desc.params.iter().any(|p| {
+                p.name == param_name && p.kind == kOfxParamTypePushButton.to_str().unwrap()
+            })
+        })
+        .unwrap_or(false)
+}
+
+type RawEntryPoint = unsafe extern "C" fn(
+    *const c_char,
+    *const c_void,
+    *mut c_void,
+    *mut c_void,
+) -> OfxStatus;
+
+unsafe fn call_interact_entry(
+    raw: usize,
+    action: &CStr,
+    handle: usize,
+    in_args: Option<usize>,
+) -> OfxStatus {
+    if raw == 0 {
+        return kOfxStatErrMissingHostFeature;
+    }
+    let entry: RawEntryPoint = std::mem::transmute(raw as *const ());
+    let inp = in_args.map(|h| h as *mut c_void).unwrap_or(std::ptr::null_mut());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        entry(
+            action.as_ptr(),
+            handle as *const c_void,
+            inp,
+            std::ptr::null_mut(),
+        )
+    }));
+    result.unwrap_or(kOfxStatErrFatal)
+}
+
+fn interact_props(
+    param: Option<&str>,
+    effect_instance: usize,
+    frame: i32,
+    fps: f64,
+    width: usize,
+    height: usize,
+) -> PropertySet {
+    let mut props = PropertySet::new();
+    props.set_string(kOfxPropType.to_str().unwrap(), "OfxTypeInteract");
+    props.set_pointer(
+        kOfxPropEffectInstance.to_str().unwrap(),
+        effect_instance as *mut c_void,
+    );
+    props.set_int("OfxPropIsInteractive", 1);
+    props.set_double(kOfxPropTime.to_str().unwrap(), frame as f64);
+    props.set_double(kOfxImageEffectPropFrameRate.to_str().unwrap(), fps);
+    props.set_double(kOfxInteractPropPixelScale.to_str().unwrap(), 1.0);
+    props.set_double_at(kOfxInteractPropPixelScale.to_str().unwrap(), 1, 1.0);
+    for i in 0..3 {
+        props.set_double_at(kOfxInteractPropBackgroundColour.to_str().unwrap(), i, 0.0);
+    }
+    props.set_double(kOfxImageEffectPropRenderScale.to_str().unwrap(), 1.0);
+    props.set_double_at(kOfxImageEffectPropRenderScale.to_str().unwrap(), 1, 1.0);
+    props.set_int(kOfxImageEffectPropProjectSize.to_str().unwrap(), width as i32);
+    props.set_int_at(
+        kOfxImageEffectPropProjectSize.to_str().unwrap(),
+        1,
+        height as i32,
+    );
+    if let Some(name) = param {
+        props.set_string(kOfxInteractPropSlaveToParam.to_str().unwrap(), name);
+    }
+    props
+}
+
+/// Create the custom parameter interacts advertised by a plugin. No OpenGL
+/// drawing is attempted here: Noda owns the widget that hosts the control. The
+/// lifecycle callbacks let the plugin allocate and later release interact data,
+/// and the InteractSuite gives it a real redraw/property-set path.
+unsafe fn create_custom_interacts(
+    effect_instance: usize,
+    frame: i32,
+    fps: f64,
+    width: usize,
+    height: usize,
+) -> Vec<(usize, usize)> {
+    let entries: Vec<(String, usize)> = with_state(|s| {
+        s.interact_entries
+            .iter()
+            .map(|(name, entry)| (name.clone(), *entry))
+            .collect()
+    });
+    let mut created = Vec::new();
+    for (param, entry) in entries {
+        let descriptor = interact_props(Some(&param), effect_instance, frame, fps, width, height);
+        let dh = with_state(|s| s.put_prop(descriptor));
+        let status = call_interact_entry(entry, kOfxActionDescribeInteract, dh, None);
+        if status != kOfxStatOK && status != 14 {
+            continue;
+        }
+        let instance = interact_props(Some(&param), effect_instance, frame, fps, width, height);
+        let (ih, _) = with_state(|s| {
+            let handle = s.handle();
+            let prop_handle = s.put_prop(instance);
+            s.interact_props.insert(handle, prop_handle);
+            (handle, prop_handle)
+        });
+        let status = call_interact_entry(entry, kOfxActionCreateInstanceInteract, ih, None);
+        if status == kOfxStatOK || status == 14 {
+            created.push((ih, entry));
+        } else {
+            with_state(|s| {
+                s.interact_props.remove(&ih);
+            });
+        }
+    }
+    created
+}
+
+unsafe fn destroy_custom_interacts(interacts: &[(usize, usize)]) {
+    for (handle, entry) in interacts {
+        let _ = call_interact_entry(*entry, kOfxActionDestroyInstanceInteract, *handle, None);
+        with_state(|s| {
+            s.interact_props.remove(handle);
+        });
+    }
+}
+
+/// Press an OFX push-button parameter. A short-lived instance is created, the
+/// standard Begin/InstanceChanged/End bracket is sent with the button name in
+/// `OfxPropName`, then the instance is destroyed. This is how plugins such as
+/// Mocha Pro expose "Launch UI" and similar host actions.
+pub fn press_push_button(node: &crate::model::Node, key: &str, frame: i32) -> Result<(), String> {
+    let identifier = node.t("plugin");
+    if identifier.trim().is_empty() {
+        return Err("no OFX plugin selected".into());
+    }
+    let plugin = find_plugin(&identifier)
+        .ok_or_else(|| format!("OFX plugin '{}' is not installed", identifier))?;
+    if is_suppressed_ofx_plugin(&identifier) {
+        return Err(format!("OFX plugin '{}' is not supported in Noda", identifier));
+    }
+    let _guard = plugin_guard();
+    ensure_host(&plugin);
+    ensure_loaded(&plugin)?;
+    let desc = plugin_descriptor(&identifier)?;
+    // Refresh the thread-local descriptor state so custom interact entry points
+    // are available even when the descriptor came from the discovery cache.
+    let _ = describe_inner(&plugin)?;
+    let name = key.strip_prefix(OFX_PARAM_PREFIX).unwrap_or(key).to_string();
+    if !is_push_button(&identifier, &name) {
+        return Err(format!("{} is not a push-button parameter", name));
+    }
+    let mut values = Vec::new();
+    for p in &desc.params {
+        let full = format!("{}{}", OFX_PARAM_PREFIX, p.name);
+        if let Some(param) = node.param(&full) {
+            values.push((p.name.as_str(), value_for_param(param, p)));
+        }
+    }
+    let time = frame as f64;
+    let fps = 24.0;
+    let (width, height) = (1920usize, 1080usize);
+    let mut in_args = PropertySet::new();
+    in_args.set_string(kOfxPropName.to_str().unwrap(), &identifier);
+    in_args.set_string(
+        kOfxImageEffectPropContext.to_str().unwrap(),
+        kOfxImageEffectContextFilter.to_str().unwrap(),
+    );
+    let in_h = with_state(|s| s.put_prop(in_args));
+    let instance = with_state(|s| {
+        let instance = s.handle();
+        let mut props = PropertySet::new();
+        props.set_string(kOfxPropType.to_str().unwrap(), "OfxTypeImageEffectInstance");
+        if let Some(p) = plugin.bundle.to_str() {
+            props.set_string(kOfxPluginPropFilePath.to_str().unwrap(), p);
+        }
+        props.set_string(
+            kOfxImageEffectPropContext.to_str().unwrap(),
+            kOfxImageEffectContextFilter.to_str().unwrap(),
+        );
+        props.set_int("OfxPropIsInteractive", 1);
+        props.set_pointer(kOfxPropInstanceData.to_str().unwrap(), std::ptr::null_mut());
+        props.set_pointer(
+            kOfxImageEffectPropPluginHandle.to_str().unwrap(),
+            plugin.raw as *mut c_void,
+        );
+        props.set_double(kOfxPropTime.to_str().unwrap(), time);
+        props.set_double(kOfxImageEffectPropFrameRate.to_str().unwrap(), fps);
+        props.set_double(kOfxImageEffectPropProjectSize.to_str().unwrap(), width as f64);
+        props.set_double_at(kOfxImageEffectPropProjectSize.to_str().unwrap(), 1, height as f64);
+        props.set_double(kOfxImageEffectPropProjectExtent.to_str().unwrap(), width as f64);
+        props.set_double_at(kOfxImageEffectPropProjectExtent.to_str().unwrap(), 1, height as f64);
+        props.set_double(kOfxImageEffectPropProjectOffset.to_str().unwrap(), 0.0);
+        props.set_double_at(kOfxImageEffectPropProjectOffset.to_str().unwrap(), 1, 0.0);
+        props.set_double(kOfxImageEffectPropProjectPixelAspectRatio.to_str().unwrap(), 1.0);
+        props.set_double(kOfxImageEffectInstancePropEffectDuration.to_str().unwrap(), 1.0);
+        props.set_ints(kOfxImageEffectPropFrameRange.to_str().unwrap(), &[0, 100000]);
+        props.set_double(kOfxImageEffectPropFrameStep.to_str().unwrap(), 1.0);
+        let props_h = s.put_prop(props);
+        let params_h = s.put_prop(PropertySet::new());
+        let mut clip_handles = HashMap::new();
+        let mut clip_names = HashMap::new();
+        for clip in &desc.clips {
+            let mut cp = PropertySet::new();
+            cp.set_string(kOfxPropType.to_str().unwrap(), "OfxTypeClip");
+            cp.set_string(kOfxPropName.to_str().unwrap(), clip);
+            cp.set_string(
+                kOfxImageEffectPropPixelDepth.to_str().unwrap(),
+                kOfxBitDepthFloat.to_str().unwrap(),
+            );
+            cp.set_string(
+                kOfxImageEffectPropComponents.to_str().unwrap(),
+                kOfxImageComponentRGBA.to_str().unwrap(),
+            );
+            let h = s.put_prop(cp);
+            clip_handles.insert(clip.clone(), h);
+            clip_names.insert(h, clip.clone());
+        }
+        s.active_descriptor = None;
+        s.instances.insert(
+            instance,
+            Instance {
+                props: props_h,
+                params: params_h,
+                clip_handles,
+                clip_names,
+            },
+        );
+        s.time = time;
+        s.fps = fps;
+        s.width = width;
+        s.height = height;
+        s.param_handle_map.clear();
+        s.param_name_handles.clear();
+        for (i, p) in desc.params.iter().enumerate() {
+            let value = values
+                .iter()
+                .find(|(n, _)| *n == p.name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| p.default.clone());
+            let mut pp = PropertySet::new();
+            pp.set_string(kOfxPropType.to_str().unwrap(), &p.kind);
+            pp.set_string(kOfxParamPropType.to_str().unwrap(), &p.kind);
+            pp.set_string(kOfxPropName.to_str().unwrap(), &p.name);
+            pp.set_string(kOfxPropLabel.to_str().unwrap(), &p.label);
+            let descriptor = s.put_prop(pp);
+            s.param_states.insert(
+                p.name.clone(),
+                ParamState {
+                    kind: p.kind.clone(),
+                    value,
+                    descriptor,
+                },
+            );
+            let handle = 0x2000 + i;
+            s.param_handle_map.insert(handle, p.name.clone());
+            s.param_name_handles.insert(p.name.clone(), handle);
+        }
+        s.active_descriptor = None;
+        instance
+    });
+    let status = unsafe { call_entry(&plugin, kOfxActionCreateInstance, instance, Some(in_h), None) };
+    if status != kOfxStatOK && status != 14 {
+        return Err(format!("create instance failed: {}", status));
+    }
+    let interact_instances = unsafe {
+        create_custom_interacts(instance, frame, 24.0, 1920, 1080)
+    };
+    let mut args = PropertySet::new();
+    args.set_string(kOfxPropName.to_str().unwrap(), &name);
+    args.set_string(
+        kOfxPropChangeReason.to_str().unwrap(),
+        kOfxChangeUserEdited.to_str().unwrap(),
+    );
+    args.set_double(kOfxPropTime.to_str().unwrap(), time);
+    let args_h = with_state(|s| s.put_prop(args));
+    unsafe {
+        let _ = call_entry(
+            &plugin,
+            kOfxActionBeginInstanceChanged,
+            instance,
+            Some(args_h),
+            None,
+        );
+        let status = call_entry(
+            &plugin,
+            kOfxActionInstanceChanged,
+            instance,
+            Some(args_h),
+            None,
+        );
+        let _ = call_entry(
+            &plugin,
+            kOfxActionEndInstanceChanged,
+            instance,
+            Some(args_h),
+            None,
+        );
+        destroy_custom_interacts(&interact_instances);
+        let _ = call_entry(&plugin, kOfxActionDestroyInstance, instance, None, None);
+        if status != kOfxStatOK && status != 14 {
+            return Err(format!("push-button action failed: {}", status));
+        }
+    }
+    Ok(())
 }
 
 impl OfxValue {
@@ -606,6 +936,10 @@ struct State {
     param_handle_map: HashMap<usize, String>,
     param_name_handles: HashMap<String, usize>,
     param_desc_handles: HashMap<String, usize>,
+    /// Param name -> custom OFX interact entry point advertised during Describe.
+    interact_entries: HashMap<String, usize>,
+    /// Interact handle -> its property set handle.
+    interact_props: HashMap<usize, usize>,
     suites: Option<Suites>,
 }
 
@@ -646,6 +980,8 @@ impl State {
             param_handle_map: HashMap::new(),
             param_name_handles: HashMap::new(),
             param_desc_handles: HashMap::new(),
+            interact_entries: HashMap::new(),
+            interact_props: HashMap::new(),
             suites: None,
         };
         let mut host = PropertySet::new();
@@ -684,7 +1020,10 @@ impl State {
             kOfxParamHostPropSupportsStringAnimation.to_str().unwrap(),
             0,
         );
-        host.set_int(kOfxParamHostPropSupportsCustomInteract.to_str().unwrap(), 0);
+        // Minimal host support: the InteractSuite and custom-interact lifecycle
+        // are available. Drawing is driven by Noda's own widgets; plugins may
+        // also use an OFX push button to open a plugin-owned window.
+        host.set_int(kOfxParamHostPropSupportsCustomInteract.to_str().unwrap(), 1);
         host.set_int(
             kOfxParamHostPropSupportsChoiceAnimation.to_str().unwrap(),
             0,
@@ -868,7 +1207,7 @@ unsafe extern "C" fn message(
 ) -> OfxStatus {
     let kind = str_param(message_type);
     let text = str_param(format);
-    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+    if std::env::var_os("NODA_OFX_TRACE").is_some() {
         eprintln!("OFX message [{}] {}", kind, text);
     }
     if kind == kOfxMessageLog.to_str().unwrap() {
@@ -934,19 +1273,6 @@ unsafe extern "C" fn dummy_fn() -> OfxStatus {
 }
 const DUMMY_FN: unsafe extern "C" fn() -> OfxStatus = dummy_fn;
 
-fn dummy_suite() -> &'static [usize; 512] {
-    static D: OnceLock<Box<[usize; 512]>> = OnceLock::new();
-    D.get_or_init(|| {
-        let mut b = Box::new([0usize; 512]);
-        let f = dummy_fn as unsafe extern "C" fn() -> OfxStatus as usize;
-        for x in b.iter_mut() {
-            *x = f;
-        }
-        b
-    })
-    .as_ref()
-}
-
 const MESSAGE_FN: unsafe extern "C" fn(
     *mut c_void,
     *const c_char,
@@ -954,10 +1280,51 @@ const MESSAGE_FN: unsafe extern "C" fn(
     *const c_char,
 ) -> OfxStatus = message;
 
+unsafe extern "C" fn interact_swap_buffers(
+    _handle: *mut openfx::sys::interact::OfxInteract,
+) -> OfxStatus {
+    // Noda draws custom parameters through its own widgets. A plugin request to
+    // swap an OpenGL buffer is accepted without touching a foreign GL context.
+    kOfxStatOK
+}
+
+unsafe extern "C" fn interact_redraw(
+    handle: *mut openfx::sys::interact::OfxInteract,
+) -> OfxStatus {
+    let trace = std::env::var_os("NODA_OFX_TRACE").is_some();
+    if trace {
+        eprintln!("OFX interact redraw requested for {:?}", handle);
+    }
+    kOfxStatOK
+}
+
+unsafe extern "C" fn interact_get_property_set(
+    handle: *mut openfx::sys::interact::OfxInteract,
+    property: *mut OfxPropertySetHandle,
+) -> OfxStatus {
+    if property.is_null() {
+        return kOfxStatErrBadHandle;
+    }
+    let prop = with_state(|s| {
+        s.interact_props
+            .get(&(handle as usize))
+            .copied()
+            .filter(|h| s.props.contains_key(h))
+            .unwrap_or(0)
+    });
+    *property = prop as OfxPropertySetHandle;
+    if prop == 0 {
+        kOfxStatErrBadHandle
+    } else {
+        kOfxStatOK
+    }
+}
+
 struct Suites {
     property: &'static openfx::sys::property::OfxPropertySuiteV1,
     image_effect: Box<OfxImageEffectSuiteV1>,
     parameter: Box<OfxParameterSuiteV1>,
+    interact: Box<openfx::sys::interact::OfxInteractSuiteV1>,
     memory: Box<openfx::sys::memory::OfxMemorySuiteV1>,
     message: Box<openfx::sys::message::OfxMessageSuiteV1>,
     multi_thread: Box<openfx::sys::multi_thread::OfxMultiThreadSuiteV1>,
@@ -1086,6 +1453,11 @@ fn build_suites() -> Suites {
             imageMemoryUnlock: Some(image_memory_unlock),
         }),
         parameter: Box::new(parameter),
+        interact: Box::new(openfx::sys::interact::OfxInteractSuiteV1 {
+            interactSwapBuffers: Some(interact_swap_buffers),
+            interactRedraw: Some(interact_redraw),
+            interactGetPropertySet: Some(interact_get_property_set),
+        }),
         memory: Box::new(openfx::sys::memory::OfxMemorySuiteV1 {
             memoryAlloc: Some(memory_alloc),
             memoryFree: Some(memory_free),
@@ -1149,7 +1521,7 @@ unsafe extern "C" fn fetch_suite(
     version: c_int,
 ) -> *const c_void {
     let name = str_param(name);
-    let trace = std::env::var_os("COMPFACTORY_OFX_TRACE").is_some();
+    let trace = std::env::var_os("NODA_OFX_TRACE").is_some();
     with_state(|s| {
         let suites = s.suites.get_or_insert_with(build_suites);
         let ptr: *const c_void = match name.as_str() {
@@ -1164,8 +1536,14 @@ unsafe extern "C" fn fetch_suite(
             "OfxProgressSuite" if version == 2 => &*suites.progress_v2 as *const _ as *const c_void,
             "OfxProgressSuite" => &*suites.progress as *const _ as *const c_void,
             "OfxParametricParameterSuite" => &*suites.parametric as *const _ as *const c_void,
+            "OfxInteractSuite" if version == 1 => {
+                &*suites.interact as *const _ as *const c_void
+            }
             "OfxImageEffectOpenGLRenderSuite" => &*suites.opengl as *const _ as *const c_void,
-            _ => dummy_suite().as_ptr() as *const c_void,
+            // Unsupported suites must be reported as missing. Returning a
+            // dummy all-OK suite made plugins believe optional features
+            // existed, then silently did nothing when they called them.
+            _ => std::ptr::null(),
         };
         if trace {
             eprintln!(
@@ -1653,7 +2031,7 @@ unsafe extern "C" fn param_get_value(
     param: openfx::sys::param::OfxParamHandle,
     ptr: *mut c_void,
 ) -> OfxStatus {
-    if std::env::var_os("COMPFACTORY_OFX_TRACE").is_some() {
+    if std::env::var_os("NODA_OFX_TRACE").is_some() {
         let name = with_state(|s| s.param_handle_map.get(&(param as usize)).cloned());
         eprintln!(
             "OFX paramGetValue h={} name={:?} ptr={:p}",
@@ -1774,7 +2152,7 @@ unsafe fn call_entry(
     in_args: Option<usize>,
     out_args: Option<usize>,
 ) -> OfxStatus {
-    let trace = std::env::var_os("COMPFACTORY_OFX_TRACE").is_some();
+    let trace = std::env::var_os("NODA_OFX_TRACE").is_some();
     let Some(entry) = plugin.entry else {
         if trace {
             eprintln!("OFX call_entry {} -> NO ENTRY", action.to_string_lossy());
@@ -2022,8 +2400,17 @@ fn describe_inner(plugin: &OfxPlugin) -> Result<OfxDescriptor, String> {
         }
 
         let result = with_state(|s| {
+            s.interact_entries.clear();
+            s.interact_props.clear();
             let mut params = Vec::new();
             for (name, dh) in &s.param_desc_handles {
+                let custom_entry = s
+                    .prop(*dh)
+                    .and_then(|x| x.get_pointer(kOfxParamPropInteractV1.to_str().unwrap()))
+                    .map(|entry| entry as usize);
+                if let Some(entry) = custom_entry {
+                    s.interact_entries.insert(name.clone(), entry);
+                }
                 let p = s.prop(*dh);
                 // paramDefine passes the type as an argument; the support
                 // library may not write it into the descriptor property set.
@@ -2095,6 +2482,21 @@ fn describe_inner(plugin: &OfxPlugin) -> Result<OfxDescriptor, String> {
                     }
                 }
             }
+            for name in s.interact_entries.keys() {
+                props.insert(format!("Noda:CustomInteract:{}", name), "1".into());
+            }
+            if s.prop(desc)
+                .and_then(|p| {
+                    p.get_pointer(
+                        kOfxImageEffectPluginPropOverlayInteractV1
+                            .to_str()
+                            .unwrap(),
+                    )
+                })
+                .is_some()
+            {
+                props.insert("Noda:OverlayInteract".into(), "1".into());
+            }
             s.active_descriptor = None;
             OfxDescriptor {
                 label,
@@ -2125,7 +2527,7 @@ pub fn render(
     // Hold the plugin-wide guard for describe + instance + render + unload so
     // a UI-thread describe cannot interleave with this worker-thread render.
     let _guard = plugin_guard();
-    let trace = std::env::var_os("COMPFACTORY_OFX_TRACE").is_some();
+    let trace = std::env::var_os("NODA_OFX_TRACE").is_some();
     ensure_host(plugin);
     ensure_loaded(plugin)?;
     // Reuse the cached descriptor instead of re-running Describe/DescribeInContext
@@ -2508,6 +2910,17 @@ mod tests {
             plugin_list_label("net.sf.cimg.CImgPlasma", "Plasma".into()),
             "Plasma"
         );
+    }
+
+    #[test]
+    fn custom_interact_capability_and_suite_are_exposed() {
+        assert!(host_supports_custom_interact());
+        let suite = CString::new("OfxInteractSuite").unwrap();
+        let ptr = unsafe { fetch_suite(std::ptr::null_mut(), suite.as_ptr(), 1) };
+        assert!(!ptr.is_null(), "Mocha-style plugins require this suite");
+        let unknown = CString::new("OfxMadeUpSuite").unwrap();
+        let missing = unsafe { fetch_suite(std::ptr::null_mut(), unknown.as_ptr(), 1) };
+        assert!(missing.is_null(), "unsupported suites must stay missing");
     }
 
     #[test]

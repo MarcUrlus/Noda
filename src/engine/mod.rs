@@ -1,6 +1,7 @@
 pub mod channel_tools;
 pub mod color_lookup;
 pub mod degrain;
+pub mod deform;
 pub mod depth_map;
 pub mod dpx_io;
 pub mod exr_io;
@@ -14,14 +15,17 @@ pub mod ocio;
 pub mod ops;
 pub mod procedural_depth;
 pub mod relight;
+pub mod relight3d;
 pub mod renderer_rt;
 pub mod output;
 pub mod channels_manager;
+pub mod file_proxy;
 pub mod fspy;
 pub mod fbx;
 #[deprecated(note = "Use engine::channels_manager; the node is Channels Manager")]
 pub mod shuffle;
 pub mod roto;
+pub mod roto_brush;
 pub mod scene;
 pub mod sequence;
 pub mod text;
@@ -79,7 +83,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::model::custools::CustoolDefinition;
-use crate::model::{Format, Graph, Interp, MaskPoint, Node, NodeId, NodeKind, Project, Value};
+use crate::model::{
+    multimerge_blend_key, multimerge_fg_mask_slot, multimerge_fg_slot,
+    multimerge_foreground_count, multimerge_mask_channel_key, multimerge_mask_invert_key,
+    multimerge_opacity_key, Format, Graph, Interp, MaskPoint, Node, NodeId, NodeKind, Project,
+    Value,
+};
 use crate::ofx::{self, OfxValue};
 
 use self::exr_io::CryptomatteSet;
@@ -146,16 +155,32 @@ pub const LUMA_MATH_OPTIONS: &[&str] = &[
     "Max",
 ];
 
-/// A full 1920x1080 f32 RGBA image is ~33 MB. Keep a few of those, not one
-/// per frame of a 100-frame render.
-const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
-const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
+/// A full 1920x1080 f32 RGBA image is ~33 MB and a 4K one is ~132 MB. A
+/// 4K comp routinely holds a dozen branched intermediates at once, so the old
+/// 256 MB budget evicted live upstreams and re-rendered them on every edit.
+/// Keep a full working set instead; the cache is LRU-trimmed and never grows
+/// past this budget.
+const MAX_CACHE_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 /// Consecutive movie frames one FFmpeg process streams before a new one is
 /// opened. Long enough to amortise the process launch during playback, short
 /// enough that a random seek never keeps a long-lived decoder alive.
 const MOVIE_PLAYBACK_BATCH: usize = 16;
 
 pub type CacheKey = (NodeId, i32, u32, u32);
+/// A static-prefix snapshot. The string is a signature of every upstream node
+/// plus the render format, so an edit automatically misses the old snapshot.
+type CheckpointKey = (NodeId, String);
+
+/// Display channel selectors shared by the CPU encoder, GPU preview and the
+/// Viewer menus. `0` keeps the historical meaning (RGBA) so file proxies and
+/// output encoders are unchanged; opaque RGB is a separate mode.
+pub const DISPLAY_CHANNEL_RGBA: usize = 0;
+pub const DISPLAY_CHANNEL_R: usize = 1;
+pub const DISPLAY_CHANNEL_G: usize = 2;
+pub const DISPLAY_CHANNEL_B: usize = 3;
+pub const DISPLAY_CHANNEL_A: usize = 4;
+pub const DISPLAY_CHANNEL_RGB: usize = 5;
 
 // ---------------------------------------------------------------------------
 // Image: linear float RGBA, premultiplied, bottom-left origin is irrelevant
@@ -175,6 +200,49 @@ pub enum DisplayEncode {
     /// OpenColorIO display/view chain, applied to scene-linear RGB.
     Ocio(ocio::Processor),
 }
+
+/// How the RGB planes relate to alpha. Noda's compositing convention remains
+/// premultiplied, but images may be explicitly marked straight (Natron's
+/// `UnPreMultiplied` state) or opaque. The state travels with `Image` so the
+/// Viewer, GPU preview, Premult/Unpremult nodes and writers can agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlphaState {
+    /// RGB has already been multiplied by alpha. Merge expects this state.
+    Premultiplied,
+    /// RGB is straight / unassociated. Display and writers must not divide it
+    /// by alpha, so `RGB > 0` with `A = 0` remains a visible colour.
+    Straight,
+    /// The image has no meaningful alpha; treat it as straight with `A = 1`.
+    Opaque,
+}
+
+impl AlphaState {
+    /// Stable index used by the GPU display shader.
+    pub fn gpu_code(self) -> i32 {
+        match self {
+            AlphaState::Premultiplied => 0,
+            AlphaState::Straight => 1,
+            AlphaState::Opaque => 2,
+        }
+    }
+
+    /// True when display should use RGB as stored instead of dividing by alpha.
+    pub fn is_straight(self) -> bool {
+        !matches!(self, AlphaState::Premultiplied)
+    }
+
+    /// Build from the shared `ALPHA_STATE_OPTIONS` index.
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => AlphaState::Straight,
+            2 => AlphaState::Opaque,
+            _ => AlphaState::Premultiplied,
+        }
+    }
+}
+
+/// Selector options shared by Channel Manager's output alpha state.
+pub const ALPHA_STATE_OPTIONS: &[&str] = &["Premultiplied", "Straight", "Opaque"];
 
 impl DisplayEncode {
     /// Transform one straight (un-premultiplied) linear RGB triple in place.
@@ -211,6 +279,9 @@ pub struct Image {
     /// FileIn extract one channel at a time. Ordinary operators regenerate
     /// this sidecar and keep only their RGBA pixels.
     pub channels: BTreeMap<String, Vec<f32>>,
+    /// Alpha convention of the RGB planes. Defaults to premultiplied so every
+    /// existing buffer keeps its historical interpretation.
+    pub alpha_state: AlphaState,
 }
 
 impl Image {
@@ -220,6 +291,7 @@ impl Image {
             h: h.max(1),
             px: vec![[0.0; 4]; w.max(1) * h.max(1)],
             channels: BTreeMap::new(),
+            alpha_state: AlphaState::Premultiplied,
         }
     }
 
@@ -227,6 +299,76 @@ impl Image {
         let mut img = Image::new(w, h);
         img.px.fill(c);
         img
+    }
+
+    pub fn with_alpha_state(mut self, state: AlphaState) -> Self {
+        self.alpha_state = state;
+        self
+    }
+
+    /// Copy another image's alpha convention onto a freshly built result of
+    /// the same size. Used by ops that allocate a new buffer.
+    pub fn inherit_alpha_state(&mut self, source: &Image) {
+        self.alpha_state = source.alpha_state;
+    }
+
+    /// Return an equivalent image whose RGB is premultiplied. Straight pixels
+    /// are multiplied by alpha; opaque pixels are already compatible.
+    pub fn as_premultiplied(&self) -> Image {
+        let mut out = self.clone();
+        if self.alpha_state == AlphaState::Straight {
+            for p in &mut out.px {
+                let a = p[3].clamp(0.0, 1.0);
+                p[0] *= a;
+                p[1] *= a;
+                p[2] *= a;
+            }
+        }
+        out.alpha_state = AlphaState::Premultiplied;
+        out
+    }
+
+    /// Return an equivalent image whose RGB is straight. Premultiplied pixels
+    /// are divided by alpha, with zero-alpha pixels falling back to zero.
+    pub fn as_straight(&self) -> Image {
+        let mut out = self.clone();
+        if self.alpha_state == AlphaState::Premultiplied {
+            for p in &mut out.px {
+                let a = p[3].clamp(0.0, 1.0);
+                if a > EPS {
+                    p[0] /= a;
+                    p[1] /= a;
+                    p[2] /= a;
+                } else {
+                    p[0] = 0.0;
+                    p[1] = 0.0;
+                    p[2] = 0.0;
+                }
+            }
+        }
+        out.alpha_state = AlphaState::Straight;
+        out
+    }
+
+    /// Return an equivalent image using `state` as its alpha convention. Unlike
+    /// `as_premultiplied` / `as_straight`, this also supports `Opaque`, which
+    /// behaves as straight colour with alpha forced to one.
+    pub fn as_alpha_state(&self, state: AlphaState) -> Image {
+        if self.alpha_state == state {
+            return self.clone();
+        }
+        match state {
+            AlphaState::Premultiplied => self.as_premultiplied(),
+            AlphaState::Straight => self.as_straight(),
+            AlphaState::Opaque => {
+                let mut out = self.as_straight();
+                for p in &mut out.px {
+                    p[3] = 1.0;
+                }
+                out.alpha_state = AlphaState::Opaque;
+                out
+            }
+        }
     }
 
     pub fn get_clamped(&self, x: isize, y: isize) -> [f32; 4] {
@@ -273,7 +415,9 @@ impl Image {
     }
 
     /// Convert to 8-bit display data. `exposure` is in stops (0 = neutral).
-    /// `channel`: 0 RGB, 1 R, 2 G, 3 B, 4 A.
+    /// `channel` uses the `DISPLAY_CHANNEL_*` constants: RGBA, R, G, B, A or
+    /// opaque RGB. Straight and opaque images display their stored RGB; only
+    /// premultiplied images are divided by alpha.
     ///
     /// This is the legacy gamma path; `to_rgba8_display` takes an explicit
     /// encoder so the viewer can hand over an OpenColorIO chain instead.
@@ -297,45 +441,64 @@ impl Image {
             .zip(self.px.par_iter())
             .for_each(|(o, p)| {
                 let a = p[3].clamp(0.0, 1.0);
-                let inv = if a > EPS { 1.0 / a } else { 0.0 };
+                let gain = if self.alpha_state.is_straight() {
+                    ev
+                } else if a > EPS {
+                    ev / a
+                } else {
+                    0.0
+                };
                 let mut rgb = [
-                    (p[0] * inv * ev).max(0.0),
-                    (p[1] * inv * ev).max(0.0),
-                    (p[2] * inv * ev).max(0.0),
+                    (p[0] * gain).max(0.0),
+                    (p[1] * gain).max(0.0),
+                    (p[2] * gain).max(0.0),
                 ];
                 encode.apply(&mut rgb);
+                let out_a = if self.alpha_state == AlphaState::Opaque {
+                    1.0
+                } else {
+                    a
+                };
                 let enc = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                 match channel {
-                    1 => {
+                    DISPLAY_CHANNEL_R => {
                         o[0] = enc(rgb[0]);
                         o[1] = o[0];
                         o[2] = o[0];
                         o[3] = 255;
                     }
-                    2 => {
+                    DISPLAY_CHANNEL_G => {
                         o[0] = enc(rgb[1]);
                         o[1] = o[0];
                         o[2] = o[0];
                         o[3] = 255;
                     }
-                    3 => {
+                    DISPLAY_CHANNEL_B => {
                         o[0] = enc(rgb[2]);
                         o[1] = o[0];
                         o[2] = o[0];
                         o[3] = 255;
                     }
-                    4 => {
-                        let v = enc(a);
+                    DISPLAY_CHANNEL_A => {
+                        let v = enc(out_a);
                         o[0] = v;
                         o[1] = v;
                         o[2] = v;
                         o[3] = 255;
                     }
-                    _ => {
+                    DISPLAY_CHANNEL_RGB => {
                         o[0] = enc(rgb[0]);
                         o[1] = enc(rgb[1]);
                         o[2] = enc(rgb[2]);
-                        o[3] = enc(a);
+                        o[3] = 255;
+                    }
+                    _ => {
+                        // RGBA and any legacy caller using an out-of-range
+                        // selector keep the original behaviour.
+                        o[0] = enc(rgb[0]);
+                        o[1] = enc(rgb[1]);
+                        o[2] = enc(rgb[2]);
+                        o[3] = enc(out_a);
                     }
                 }
             });
@@ -364,6 +527,7 @@ impl Image {
         let w = w.max(1);
         let h = h.max(1);
         let mut out = Image::new(w, h);
+        out.inherit_alpha_state(self);
         let sx = self.w as f32 / w as f32;
         let sy = self.h as f32 / h as f32;
         out.px
@@ -723,7 +887,7 @@ enum TrackOutput {
 /// `Add Jitter` pushes it further along its own high-frequency deviation.
 fn tracking2d_transform(img: &Image, n: &Node, frame: f32) -> Image {
     let dim = [img.w, img.h];
-    match tracking2d_output(n, frame, dim) {
+    match tracking2d_image_output(n, frame, dim) {
         TrackOutput::Identity => img.clone(),
         TrackOutput::Shift(d) => {
             ops::move2d(img, d[0] * img.w as f32, d[1] * img.h as f32, false)
@@ -735,8 +899,10 @@ fn tracking2d_transform(img: &Image, n: &Node, frame: f32) -> Image {
     }
 }
 
-/// Decide the tracker's output transform for `frame` without touching pixels.
-fn tracking2d_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
+/// Raw reference -> current motion, independent of how the node chooses to
+/// transform its own image. Roto's Track Paint needs this direction even when
+/// the node is in Steady / Affine Steady mode.
+fn tracking2d_motion_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
     let current = points_at(n, "points", frame);
     let reference = points_at(n, "points", n.f("reference"));
     if current.is_empty() || reference.is_empty() {
@@ -745,26 +911,20 @@ fn tracking2d_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
     let mode = n.e("mode");
     use tracking::motion;
 
-    // Natron's "None" motion type: keep the tracks, leave the image alone.
-    if mode == motion::NONE {
-        return TrackOutput::Identity;
-    }
-
-    if mode == motion::PATH || mode == motion::STEADY {
+    if matches!(mode, motion::PATH | motion::STEADY | motion::NONE) {
         let index = (n.i("track").max(0) as usize)
             .min(current.len() - 1)
             .min(reference.len() - 1);
-        let sign = if mode == motion::STEADY { -1.0 } else { 1.0 };
         return TrackOutput::Shift([
-            sign * (current[index][0] - reference[index][0]),
-            sign * (current[index][1] - reference[index][1]),
+            current[index][0] - reference[index][0],
+            current[index][1] - reference[index][1],
         ]);
     }
 
     // Jitter modes compare the live path with a smoothed copy of itself. The
     // correspondences are current -> smoothed for removal, and current ->
     // current + deviation for addition, matching Natron's extraction.
-    let (from_points, to_points, steady) = match mode {
+    let (from_points, to_points) = match mode {
         motion::REMOVE_JITTER | motion::ADD_JITTER => {
             let smoothed = smoothed_points(n, frame, n.i("jitter"));
             let mut dst = Vec::with_capacity(current.len());
@@ -775,14 +935,9 @@ fn tracking2d_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
                     dst.push(*s);
                 }
             }
-            (current.clone(), dst, false)
+            (current.clone(), dst)
         }
-        motion::AFFINE | motion::AFFINE_STEADY => {
-            (reference.clone(), current.clone(), mode == motion::AFFINE_STEADY)
-        }
-        // Every other index has already returned above; a future motion type
-        // falls back to the plain reference-to-current correspondence.
-        _ => (reference.clone(), current.clone(), false),
+        _ => (reference.clone(), current.clone()),
     };
 
     let model = n.e("model");
@@ -792,26 +947,53 @@ fn tracking2d_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
         dim,
         model,
     ) else {
-        return active_track_shift(n, &reference, &current, steady);
+        return active_track_shift(n, &reference, &current, false);
     };
     // A fit that most markers disagree with is not a description of the
     // motion, so trust it no further than a plain translation. Natron raises a
     // fitting-error warning in the same situation.
     if fit.total >= 4 && fit.inliers * 2 < fit.total {
-        return active_track_shift(n, &reference, &current, steady);
+        return active_track_shift(n, &reference, &current, false);
     }
-    if !steady {
-        return TrackOutput::Model(fit);
+    TrackOutput::Model(fit)
+}
+
+fn invert_track_output(out: TrackOutput) -> TrackOutput {
+    match out {
+        TrackOutput::Identity => TrackOutput::Identity,
+        TrackOutput::Shift(d) => TrackOutput::Shift([-d[0], -d[1]]),
+        TrackOutput::Model(model) => match tracking::invert_homography(&model.matrix) {
+            Some(matrix) => TrackOutput::Model(tracking::TrackModel {
+                matrix,
+                inliers: model.inliers,
+                total: model.total,
+            }),
+            None => TrackOutput::Identity,
+        },
     }
-    // Stabilising is the same transform run backwards, so the image is warped
-    // by the inverse rather than by a second, differently solved model.
-    match tracking::invert_homography(&fit.matrix) {
-        Some(inverse) => TrackOutput::Model(tracking::TrackModel {
-            matrix: inverse,
-            inliers: fit.inliers,
-            total: fit.total,
-        }),
-        None => active_track_shift(n, &reference, &current, steady),
+}
+
+/// The transform a 2D tracker applies to its own image. Steady modes run the
+/// raw motion backwards; `None` keeps the tracks but leaves the pixels alone.
+fn tracking2d_image_output(n: &Node, frame: f32, dim: [usize; 2]) -> TrackOutput {
+    use tracking::motion;
+    let mode = n.e("mode");
+    if mode == motion::NONE {
+        return TrackOutput::Identity;
+    }
+    let raw = tracking2d_motion_output(n, frame, dim);
+    if matches!(mode, motion::STEADY | motion::AFFINE_STEADY) {
+        invert_track_output(raw)
+    } else {
+        raw
+    }
+}
+
+fn track_output_to_map(out: TrackOutput, dim: [usize; 2]) -> Option<TrackPointMap> {
+    match out {
+        TrackOutput::Identity => None,
+        TrackOutput::Shift(d) => Some(TrackPointMap::translation(d)),
+        TrackOutput::Model(model) => Some(TrackPointMap::from_pixel(model.matrix, dim)),
     }
 }
 
@@ -887,16 +1069,34 @@ impl TrackPointMap {
 
 /// The transform a tracker node applies to its own input at `frame`.
 ///
-/// `None` means the node passes its input through, so the overlay already
-/// matches what the viewer shows.
+/// This is the image-space map: Steady / Stabilize are reversed, and
+/// `Track Only` / `None` pass the image through. The viewer uses it so its
+/// overlay stays glued to the picture on screen.
 pub fn tracker_output_map(n: &Node, frame: f32, dim: [usize; 2]) -> Option<TrackPointMap> {
     let map = match n.kind {
-        NodeKind::Tracking2D => match tracking2d_output(n, frame, dim) {
-            TrackOutput::Identity => return None,
-            TrackOutput::Shift(d) => TrackPointMap::translation(d),
-            TrackOutput::Model(model) => TrackPointMap::from_pixel(model.matrix, dim),
-        },
-        NodeKind::PlanarTracker => planar_tracker_map(n, frame)?,
+        NodeKind::Tracking2D => {
+            track_output_to_map(tracking2d_image_output(n, frame, dim), dim)?
+        }
+        NodeKind::PlanarTracker => planar_tracker_image_map(n, frame)?,
+        _ => return None,
+    };
+    if map.is_identity() {
+        None
+    } else {
+        Some(map)
+    }
+}
+
+/// The reference -> current motion carried by the tracker, regardless of how
+/// its own image is transformed. Roto's Track Paint uses this so a shape drawn
+/// on the reference frame follows the surface even in Steady, Stabilize or
+/// Track Only mode.
+pub fn tracker_motion_map(n: &Node, frame: f32, dim: [usize; 2]) -> Option<TrackPointMap> {
+    let map = match n.kind {
+        NodeKind::Tracking2D => {
+            track_output_to_map(tracking2d_motion_output(n, frame, dim), dim)?
+        }
+        NodeKind::PlanarTracker => planar_tracker_motion_map(n, frame)?,
         _ => return None,
     };
     if map.is_identity() {
@@ -1046,33 +1246,167 @@ pub fn apply_track_transform(node: &mut Node, transform: &TrackTransform) {
     }
 }
 
-/// The planar tracker's output as a normalised-space map: the corner
-/// homography for the pin modes, the centroid shift for translate.
-fn planar_tracker_map(n: &Node, frame: f32) -> Option<TrackPointMap> {
+/// The planar tracker's raw reference -> current homography. This is the
+/// motion a painted shape must follow, whatever the node's image Output mode.
+fn planar_tracker_motion_map(n: &Node, frame: f32) -> Option<TrackPointMap> {
     let current = points_at(n, "points", frame);
     let reference = points_at(n, "points", n.f("reference"));
     let (cur, reference) = (four_corners(&current)?, four_corners(&reference)?);
-    let map = match n.e("mode") {
-        0 => ops::quad_homography(&reference, &cur),
-        1 => ops::quad_homography(&cur, &reference),
-        _ => {
-            let average = |q: &[[f32; 2]; 4]| -> [f32; 2] {
-                [
-                    q.iter().map(|p| p[0]).sum::<f32>() / 4.0,
-                    q.iter().map(|p| p[1]).sum::<f32>() / 4.0,
-                ]
-            };
-            let a = average(&reference);
-            let b = average(&cur);
-            return Some(TrackPointMap::translation([b[0] - a[0], b[1] - a[1]]));
+    Some(TrackPointMap {
+        m: ops::quad_homography(&reference, &cur),
+    })
+}
+
+/// How a planar tracker transforms its own image. `Track Only` deliberately
+/// returns `None`: the corners still carry a homography for Roto and Transform
+/// exports, but the pixels are left alone.
+fn planar_tracker_image_map(n: &Node, frame: f32) -> Option<TrackPointMap> {
+    use tracking::planar_mode;
+    match n.e("mode") {
+        planar_mode::CORNER_PIN | planar_mode::TRANSLATE => planar_tracker_motion_map(n, frame),
+        planar_mode::STABILIZE => planar_tracker_motion_map(n, frame)?.inverse(),
+        _ => None,
+    }
+}
+
+/// Resolve the tracker used by Roto's Track Paint. An explicit `track_node`
+/// name still wins; `track_auto` falls back to the first 2D/planar tracker in
+/// the graph so a painter does not have to type a node name by hand.
+fn roto_tracker_node<'a>(g: &'a Graph, base: &Node) -> Option<&'a Node> {
+    let name = base.t("track_node");
+    let mut fallback = None;
+    for t in &g.nodes {
+        if !matches!(t.kind, NodeKind::Tracking2D | NodeKind::PlanarTracker) {
+            continue;
         }
+        if t.name == name {
+            return Some(t);
+        }
+        if fallback.is_none() {
+            fallback = Some(t);
+        }
+    }
+    if base.b("track_auto") {
+        fallback
+    } else {
+        None
+    }
+}
+
+/// Find the outer `Transform3D` rig feeding a camera, if any. Compiling from
+/// that root preserves the rig transform in `Camera::world()`.
+fn camera_branch_root(g: &Graph, mut id: NodeId) -> NodeId {
+    let mut seen = HashSet::new();
+    while seen.insert(id) {
+        let parent = g.nodes.iter().find(|n| {
+            n.kind == NodeKind::Transform3D && n.inputs.iter().flatten().any(|input| *input == id)
+        });
+        match parent {
+            Some(n) => id = n.id,
+            None => break,
+        }
+    }
+    id
+}
+
+fn first_camera_in_branch(g: &Graph, root: NodeId) -> Option<NodeId> {
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let n = g.node(id)?;
+        if n.kind == NodeKind::Camera3D {
+            return Some(id);
+        }
+        stack.extend(n.inputs.iter().flatten().copied());
+    }
+    None
+}
+
+fn named_camera_node(g: &Graph, name: &str) -> Option<NodeId> {
+    if name.is_empty() {
+        return None;
+    }
+    g.nodes
+        .iter()
+        .find(|n| n.kind == NodeKind::Camera3D && n.name == name)
+        .map(|n| n.id)
+}
+
+/// Resolve the camera used by Relight3D. A wired Camera input wins; a typed
+/// Camera Node overrides it; Auto Camera falls back to the first Camera3D in
+/// the graph. Missing cameras return the compositor default with a warning so
+/// the node still produces a usable image.
+fn relight3d_camera(
+    g: &Graph,
+    n: &Node,
+    frame: i32,
+    fmt: &Format,
+) -> (scene::Camera, Option<String>) {
+    let eg = crate::script::eval_graph(g, fmt, frame as f32);
+    let wired = n.inputs.get(1).copied().flatten();
+    let mut scene_root = None;
+    let mut camera_root = None;
+    let mut preferred = None;
+
+    if let Some(root) = wired {
+        match eg.node(root).map(|node| node.kind) {
+            Some(NodeKind::Camera3D) => {
+                preferred = Some(root);
+                camera_root = Some(camera_branch_root(&eg, root));
+            }
+            Some(_) => {
+                scene_root = Some(root);
+                preferred = scene::scene_camera(&eg, Some(root))
+                    .or_else(|| first_camera_in_branch(&eg, root));
+                camera_root = preferred.map(|id| camera_branch_root(&eg, id));
+            }
+            None => {}
+        }
+    }
+
+    let named = if n.b("auto_camera") {
+        None
+    } else {
+        named_camera_node(&eg, &n.t("camera_node"))
     };
-    Some(TrackPointMap { m: map })
+    if let Some(id) = named {
+        if eg.node(id).map(|node| node.kind) == Some(NodeKind::Camera3D) {
+            preferred = Some(id);
+            camera_root = Some(camera_branch_root(&eg, id));
+        }
+    } else if preferred.is_none() && n.b("auto_camera") {
+        preferred = eg
+            .nodes
+            .iter()
+            .find(|node| node.kind == NodeKind::Camera3D)
+            .map(|node| node.id);
+        camera_root = preferred.map(|id| camera_branch_root(&eg, id));
+    }
+
+    let aspect = fmt.width as f32 / fmt.height.max(1) as f32;
+    let plan = scene::compile_with_aspect(&eg, scene_root, camera_root, Some(aspect));
+    if let Some(camera) = plan.active_camera(preferred) {
+        return (camera.camera, None);
+    }
+    if let Some(id) = preferred.or(wired) {
+        if let Some(node) = eg.node(id) {
+            if node.kind == NodeKind::Camera3D {
+                return (scene::camera_from_node(node), None);
+            }
+        }
+    }
+    (
+        scene::Camera::default(),
+        Some("no Camera3D in the scene; using the default camera".to_string()),
+    )
 }
 
 /// Apply a planar tracker's homography (or its inverse) to its input image.
 fn planar_tracker_transform(img: &Image, n: &Node, frame: f32) -> Image {
-    match planar_tracker_map(n, frame) {
+    match planar_tracker_image_map(n, frame) {
         Some(map) => ops::warp_homography(img, &map.m),
         None => img.clone(),
     }
@@ -1265,6 +1599,13 @@ pub struct Renderer {
     cache_order: VecDeque<CacheKey>,
     cache_bytes: usize,
     cache_limit: usize,
+    /// Frame-independent snapshots taken at Reformat/Merge boundaries. A static
+    /// prefix is rendered once and reused on later frames until an upstream
+    /// node changes, so scrubbing does not rebuild a nearly finished comp.
+    checkpoints: HashMap<CheckpointKey, Arc<Image>>,
+    checkpoint_order: VecDeque<CheckpointKey>,
+    checkpoint_bytes: usize,
+    checkpoint_limit: usize,
     files: HashMap<String, Arc<Image>>,
     /// Native dimensions of decoded files, kept even when an interaction
     /// preview was decoded smaller so the UI can report the real frame size.
@@ -1324,6 +1665,11 @@ pub struct Renderer {
     /// the emitter config changes so a slider edit cannot reuse old state.
     particle_cpu: scene::particle_system::CpuSimulator,
     particle_config: Option<scene::particle_system::EmitterConfig>,
+    /// Reference-frame mattes for WizaM temporal propagation. The key
+    /// includes the stroke table and segmentation knobs so an edit always
+    /// invalidates the cached matte for that reference frame.
+    roto_brush_cache: HashMap<(NodeId, i32, String), Arc<Image>>,
+    roto_brush_cache_order: VecDeque<(NodeId, i32, String)>,
     pub log: Vec<String>,
     /// Most recent expression failure, surfaced in the status bar once per
     /// rebuild. The full history stays in `log` for headless diagnostics.
@@ -1336,13 +1682,83 @@ impl Default for Renderer {
     }
 }
 
+/// True when an operator's result keeps the alpha convention of its primary
+/// input. This is the Natron-style state propagation that lets a Straight
+/// image from Channels Manager survive downstream Blur, Transform, Grade and
+/// similar tools without every operator having to rebuild its own treatment.
+///
+/// Sources, keyers, compositing nodes and explicit conversion nodes are
+/// excluded because they define their own state. The renderer still lets each
+/// operator keep its own metadata when it has deliberately changed the state.
+fn inherits_primary_input_alpha_state(kind: NodeKind) -> bool {
+    if kind.is_source() {
+        return false;
+    }
+    !matches!(
+        kind,
+        NodeKind::FileOut
+            | NodeKind::DrawMask
+            | NodeKind::Roto
+            | NodeKind::RotoBrush
+            | NodeKind::Text
+            | NodeKind::LumaKey
+            | NodeKind::ChromaKey
+            | NodeKind::DiffKey
+            | NodeKind::Speck
+            | NodeKind::SpeckColor
+            | NodeKind::Cryptomatte
+            | NodeKind::Merge
+            | NodeKind::MultiMerge
+            | NodeKind::KeyMix
+            | NodeKind::ZCompose
+            | NodeKind::Lightwrap
+            | NodeKind::Premult
+            | NodeKind::Unpremult
+            | NodeKind::ChannelsManager
+            | NodeKind::Switch
+            | NodeKind::ContactSheet
+            | NodeKind::Precomp
+            | NodeKind::DepthMap
+            | NodeKind::NormalMap
+            | NodeKind::Relight2D
+            | NodeKind::Custools
+            | NodeKind::Ofx
+            | NodeKind::Camera3D
+            | NodeKind::CameraTracker3D
+            | NodeKind::Projector3D
+            | NodeKind::Light3D
+            | NodeKind::Card3D
+            | NodeKind::Scene3D
+            | NodeKind::Transform3D
+            | NodeKind::Model3D
+            | NodeKind::Material3D
+            | NodeKind::Text3D
+            | NodeKind::Particle3D
+            | NodeKind::VdbIn
+            | NodeKind::ScanlineRender
+            | NodeKind::RaytraceRender
+            | NodeKind::Relight3D
+            | NodeKind::Backdrop
+    )
+}
+
 /// Input used as the "before" image for Strength and Mask blending. Most
 /// two-image tools blend against their background, but Defocus's second image
 /// input is a depth pass and must never become the visual baseline.
 fn effect_baseline_slot(n: &Node) -> usize {
-    // Defocus's second input is depth; Roto's second input is its mask. Both
-    // must blend Strength against the first (visual) input.
-    if matches!(n.kind, NodeKind::Defocus | NodeKind::Roto) {
+    // Defocus's second input is depth; Roto's second input is its mask;
+    // Relight3D's second input is a 3D camera. All must blend Strength against
+    // the first (visual) input.
+    if matches!(
+        n.kind,
+        NodeKind::Defocus
+        | NodeKind::Roto
+        | NodeKind::RotoBrush
+        | NodeKind::MultiMerge
+        | NodeKind::Relight3D
+    ) {
+        // MultiMerge slot 1 is FG0 and slot 2 is its matte. Strength must
+        // always blend against BG, never against a paired matte socket.
         0
     } else if n.kind.image_input_count() >= 2 {
         1
@@ -1351,29 +1767,135 @@ fn effect_baseline_slot(n: &Node) -> usize {
     }
 }
 
-/// Linear interpolation of Retime's normalized Warp curve. Points are stored
-/// as normalized (time, time) pairs; the identity curve is (0,0) to (1,1).
-fn retime_warp_value(points: &[MaskPoint], t: f32) -> f32 {
+/// A Retime point becomes Bezier only after it has explicit handle offsets.
+/// Legacy Warp curves carry zero offsets on every point and must stay linear.
+pub fn retime_point_is_bezier(point: &MaskPoint) -> bool {
+    point.smooth && (point.in_handle != [0.0, 0.0] || point.out_handle != [0.0, 0.0])
+}
+
+fn retime_sorted_points(points: &[MaskPoint]) -> Vec<MaskPoint> {
+    let mut curve = points.to_vec();
+    curve.sort_by(|a, b| {
+        a.pos[0]
+            .partial_cmp(&b.pos[0])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    curve
+}
+
+/// Cubic Bezier control points for one Warp segment, in normalized time space.
+/// Only endpoints that the artist promoted to Bezier contribute handles.
+fn retime_segment_controls(curve: &[MaskPoint], index: usize) -> [[f32; 2]; 4] {
+    let a = &curve[index];
+    let b = &curve[index + 1];
+    let prev = if index > 0 { curve[index - 1].pos } else { a.pos };
+    let next_b = if index + 2 < curve.len() {
+        curve[index + 2].pos
+    } else {
+        b.pos
+    };
+    let out = if retime_point_is_bezier(a) {
+        a.effective_handles(prev, b.pos).1
+    } else {
+        [0.0, 0.0]
+    };
+    let incoming = if retime_point_is_bezier(b) {
+        b.effective_handles(a.pos, next_b).0
+    } else {
+        [0.0, 0.0]
+    };
+    [
+        a.pos,
+        [a.pos[0] + out[0], a.pos[1] + out[1]],
+        [b.pos[0] + incoming[0], b.pos[1] + incoming[1]],
+        b.pos,
+    ]
+}
+
+fn retime_cubic(seg: &[[f32; 2]; 4], u: f32) -> [f32; 2] {
+    let v = 1.0 - u;
+    let a = v * v * v;
+    let b = 3.0 * v * v * u;
+    let c = 3.0 * v * u * u;
+    let d = u * u * u;
+    [
+        seg[0][0] * a + seg[1][0] * b + seg[2][0] * c + seg[3][0] * d,
+        seg[0][1] * a + seg[1][1] * b + seg[2][1] * c + seg[3][1] * d,
+    ]
+}
+
+/// Invert the curve's X coordinate. A coarse scan finds the right branch if a
+/// hand-dragged handle made X non-monotonic, then bisection refines it.
+fn retime_bezier_u(seg: &[[f32; 2]; 4], x: f32) -> f32 {
+    let mut best_u = 0.0;
+    let mut best_error = f32::MAX;
+    for i in 0..=32 {
+        let u = i as f32 / 32.0;
+        let error = (retime_cubic(seg, u)[0] - x).abs();
+        if error < best_error {
+            best_error = error;
+            best_u = u;
+        }
+    }
+    let step = 1.0 / 32.0;
+    let mut lo = (best_u - step).max(0.0);
+    let mut hi = (best_u + step).min(1.0);
+    for _ in 0..18 {
+        let mid = (lo + hi) * 0.5;
+        if retime_cubic(seg, mid)[0] < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) * 0.5
+}
+
+/// Interpolate Retime's normalized Warp curve. Legacy zero-handle points stay
+/// linear; promoted Bezier points use the same cubic model as Roto splines.
+pub fn retime_warp_value(points: &[MaskPoint], t: f32) -> f32 {
     if points.is_empty() {
         return t;
     }
-    let mut curve: Vec<(f32, f32)> = points.iter().map(|p| (p.pos[0], p.pos[1])).collect();
-    curve.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let curve = retime_sorted_points(points);
     let t = t.clamp(0.0, 1.0);
-    if t <= curve[0].0 {
-        return curve[0].1;
+    if t <= curve[0].pos[0] {
+        return curve[0].pos[1];
     }
-    if t >= curve[curve.len() - 1].0 {
-        return curve[curve.len() - 1].1;
+    if t >= curve[curve.len() - 1].pos[0] {
+        return curve[curve.len() - 1].pos[1];
     }
-    for pair in curve.windows(2) {
-        if t >= pair[0].0 && t <= pair[1].0 {
-            let span = (pair[1].0 - pair[0].0).max(1.0e-6);
-            let f = (t - pair[0].0) / span;
-            return pair[0].1 + (pair[1].1 - pair[0].1) * f;
+    for (i, pair) in curve.windows(2).enumerate() {
+        if t >= pair[0].pos[0] && t <= pair[1].pos[0] {
+            let span = (pair[1].pos[0] - pair[0].pos[0]).max(1.0e-6);
+            if !retime_point_is_bezier(&pair[0]) && !retime_point_is_bezier(&pair[1]) {
+                let f = (t - pair[0].pos[0]) / span;
+                return pair[0].pos[1] + (pair[1].pos[1] - pair[0].pos[1]) * f;
+            }
+            let seg = retime_segment_controls(&curve, i);
+            let u = retime_bezier_u(&seg, t);
+            return retime_cubic(&seg, u)[1];
         }
     }
     t
+}
+
+/// Bezier samples for the Warp editor. Sampling by curve parameter keeps the
+/// drawn curve exactly on the same cubic segments the renderer evaluates.
+pub fn retime_warp_samples(points: &[MaskPoint], steps_per_segment: usize) -> Vec<[f32; 2]> {
+    let curve = retime_sorted_points(points);
+    if curve.is_empty() {
+        return vec![[0.0, 0.0], [1.0, 1.0]];
+    }
+    let steps = steps_per_segment.max(1);
+    let mut out = vec![curve[0].pos];
+    for i in 0..curve.len().saturating_sub(1) {
+        let seg = retime_segment_controls(&curve, i);
+        for step in 1..=steps {
+            out.push(retime_cubic(&seg, step as f32 / steps as f32));
+        }
+    }
+    out
 }
 
 fn precomp_output_format(path: &str) -> output::OutputFormat {
@@ -1396,6 +1918,10 @@ impl Renderer {
             cache_order: VecDeque::new(),
             cache_bytes: 0,
             cache_limit,
+            checkpoints: HashMap::new(),
+            checkpoint_order: VecDeque::new(),
+            checkpoint_bytes: 0,
+            checkpoint_limit: cache_limit / 2,
             files: HashMap::new(),
             source_sizes: HashMap::new(),
             files_order: VecDeque::new(),
@@ -1423,6 +1949,8 @@ impl Renderer {
             volumes: scene::VolumeCache::new(3),
             particle_cpu: scene::particle_system::CpuSimulator::new(),
             particle_config: None,
+            roto_brush_cache: HashMap::new(),
+            roto_brush_cache_order: VecDeque::new(),
             log: Vec::new(),
             last_expression_error: None,
         }
@@ -1443,8 +1971,10 @@ impl Renderer {
         }
         self.ocio_config = config;
         // Colour-space names and their transforms belong to one config, so a
-        // change of config invalidates every resolved chain.
+        // change of config invalidates every resolved chain. Cached prefixes
+        // may contain converted pixels and must be rebuilt as well.
         self.ocio_cache.clear();
+        self.clear_checkpoints();
     }
 
     /// Resolve (and memoise) a colour-space pair. Building an ACES chain copies
@@ -1470,14 +2000,22 @@ impl Renderer {
     /// normal full-resolution render; the app sets this to the interaction
     /// proxy scale before a preview rebuild.
     pub fn set_preview_scale(&mut self, scale: f32) {
-        self.preview_scale = scale.clamp(0.05, 1.0);
+        let scale = scale.clamp(0.05, 1.0);
+        if self.preview_scale != scale {
+            self.clear_checkpoints();
+            self.preview_scale = scale;
+        }
     }
 
     /// Cap the longest side of still images decoded for this renderer's
     /// interactive previews. `None` keeps native resolution. Only previews
     /// are affected: full-resolution rebuilds and export decodes are unchanged.
     pub fn set_file_decode_limit(&mut self, limit: Option<usize>) {
-        self.file_decode_limit = limit.filter(|v| *v > 0);
+        let limit = limit.filter(|v| *v > 0);
+        if self.file_decode_limit != limit {
+            self.clear_checkpoints();
+            self.file_decode_limit = limit;
+        }
     }
 
     /// Native dimensions of a file that has been loaded by this renderer.
@@ -1556,10 +2094,12 @@ impl Renderer {
         n.v2(key).map(|v| v * self.preview_scale)
     }
 
-    /// The file cache always keeps a full-resolution decoded frame. Every
-    /// consumer — cache hits included — must see the current interaction
-    /// proxy, otherwise cached footage is combined with pixel-scaled
-    /// Transform offsets and jumps while sliders are being dragged.
+    /// Uncapped file cache entries keep a full-resolution decoded frame.
+    /// Every consumer — cache hits included — must see the current
+    /// interaction proxy, otherwise cached footage is combined with
+    /// pixel-scaled Transform offsets and jumps while sliders are being
+    /// dragged. Capped preview entries (see `set_file_decode_limit`) are
+    /// already at interaction size and bypass this resize.
     fn file_frame_for_preview(&self, img: &Arc<Image>) -> Arc<Image> {
         if self.preview_scale >= 1.0 {
             return Arc::clone(img);
@@ -1577,6 +2117,7 @@ impl Renderer {
         self.cache.clear();
         self.cache_order.clear();
         self.cache_bytes = 0;
+        self.clear_checkpoints();
         self.visiting.clear();
         self.last_expression_error = None;
     }
@@ -1610,6 +2151,10 @@ impl Renderer {
         });
         self.cache_order.retain(|(id, _, _, _)| !affected.contains(id));
         self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
+        // A snapshot holds pixels from the changed node or from nodes feeding
+        // it. Rebuilding it on the next frame is cheap compared with serving
+        // stale pixels, so drop every prefix snapshot on any graph edit.
+        self.clear_checkpoints();
         self.visiting.clear();
         self.last_expression_error = None;
     }
@@ -1994,8 +2539,12 @@ impl Renderer {
         // A planar tracker tracks the same way, just over a grid of features
         // inside its quad instead of the user's points. Sharing the matcher is
         // what gives the plane the same prediction, wide retry and lock checks.
-        let (tracked_points, start_grid) = if kind == NodeKind::PlanarTracker {
-            let quad = four_corners(&start_points).ok_or("a planar tracker needs four corners")?;
+        let quad_for_planar = if kind == NodeKind::PlanarTracker {
+            Some(four_corners(&start_points).ok_or("a planar tracker needs four corners")?)
+        } else {
+            None
+        };
+        let (tracked_points, start_grid) = if let Some(quad) = quad_for_planar {
             let grid_points = tracking::planar_grid(&quad, grid);
             (grid_points.clone(), grid_points)
         } else {
@@ -2003,6 +2552,12 @@ impl Renderer {
         };
         let mut pattern_tracker =
             tracking::PatternTracker::new(&reference, &tracked_points, pattern_options());
+        let mut previous_quad = quad_for_planar.unwrap_or([
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+        ]);
         let mut frames = 0usize;
         let mut held = 0usize;
         let mut frame = from;
@@ -2030,8 +2585,17 @@ impl Renderer {
             if point_tracker {
                 working = matches.iter().map(|m| m.pos).collect();
             } else {
-                let quad = four_corners(&start_points).ok_or("a planar tracker needs four corners")?;
-                let (_, corners) = tracking::fit_planar(&start_grid, &matches, quad, min_score);
+                let quad = quad_for_planar.ok_or("a planar tracker needs four corners")?;
+                let corners = tracking::fit_planar(
+                    &start_grid,
+                    &matches,
+                    quad,
+                    previous_quad,
+                    [analysis_w, analysis_h],
+                    search_half,
+                    min_score,
+                );
+                previous_quad = corners;
                 working = corners.to_vec();
             }
             working = sanitize_points(&working);
@@ -2072,6 +2636,33 @@ impl Renderer {
             }
         } else {
             self.cache_order.push_back(key);
+        }
+    }
+
+    fn clear_checkpoints(&mut self) {
+        self.checkpoints.clear();
+        self.checkpoint_order.clear();
+        self.checkpoint_bytes = 0;
+    }
+
+    fn touch_checkpoint(&mut self, key: CheckpointKey) {
+        if let Some(pos) = self.checkpoint_order.iter().position(|k| k == &key) {
+            if let Some(k) = self.checkpoint_order.remove(pos) {
+                self.checkpoint_order.push_back(k);
+            }
+        } else {
+            self.checkpoint_order.push_back(key);
+        }
+    }
+
+    fn trim_checkpoints(&mut self) {
+        while self.checkpoint_bytes > self.checkpoint_limit {
+            let Some(key) = self.checkpoint_order.pop_front() else {
+                break;
+            };
+            if let Some(img) = self.checkpoints.remove(&key) {
+                self.checkpoint_bytes = self.checkpoint_bytes.saturating_sub(image_bytes(&img));
+            }
         }
     }
 
@@ -2150,6 +2741,46 @@ impl Renderer {
             };
             if let Some(img) = self.cache.remove(&k) {
                 self.cache_bytes = self.cache_bytes.saturating_sub(image_bytes(&img));
+            }
+        }
+    }
+
+    /// Find an already-rendered frame of `id` whose pixel dimensions match
+    /// the requested size. The normal cache key includes the format used for
+    /// the render, so a mask rendered inside a Merge can otherwise be
+    /// recomputed at a second format even though the exact pixels are already
+    /// resident. Matching by node, frame and dimensions is safe: the cached
+    /// image is the same node's output at the frame we want.
+    fn cached_image_for_size(
+        &mut self,
+        id: NodeId,
+        frame: i32,
+        w: usize,
+        h: usize,
+    ) -> Option<Arc<Image>> {
+        let key = self.cache.iter().find_map(|(k, img)| {
+            if k.0 == id && k.1 == frame && img.w == w && img.h == h {
+                Some(*k)
+            } else {
+                None
+            }
+        })?;
+        let img = self.cache.get(&key)?.clone();
+        self.touch_cache(key);
+        Some(img)
+    }
+
+    fn touch_roto_brush_cache(&mut self, key: (NodeId, i32, String)) {
+        if let Some(pos) = self.roto_brush_cache_order.iter().position(|k| k == &key) {
+            if let Some(k) = self.roto_brush_cache_order.remove(pos) {
+                self.roto_brush_cache_order.push_back(k);
+            }
+        } else {
+            self.roto_brush_cache_order.push_back(key);
+        }
+        while self.roto_brush_cache_order.len() > 32 {
+            if let Some(old) = self.roto_brush_cache_order.pop_front() {
+                self.roto_brush_cache.remove(&old);
             }
         }
     }
@@ -2233,6 +2864,150 @@ impl Renderer {
         self.last_expression_error.take()
     }
 
+    /// True when a node's pixels are the same on every frame for a fixed set
+    /// of parameters. The list is deliberately conservative: nodes that read
+    /// time implicitly (retime, trackers, particles, temporal filters and 3D
+    /// scenes) are excluded even when their own knobs are static.
+    fn node_is_checkpoint_static(n: &Node) -> bool {
+        if n
+            .params
+            .iter()
+            .any(|p| !p.keys.is_empty() || p.expression.is_some())
+        {
+            return false;
+        }
+        match n.kind {
+            NodeKind::FileIn => {
+                let raw = n.t("path");
+                !video::is_video(&raw)
+                    && !n.b("sequence")
+                    && expand_path(&raw, 0) == expand_path(&raw, 1)
+            }
+            NodeKind::Roto => {
+                !n.b("track_enable")
+                    && roto::decode(n)
+                        .iter()
+                        .all(|s| s.lifetime == 0 && s.time_offset == 0)
+            }
+            NodeKind::Background
+            | NodeKind::ColorWheel
+            | NodeKind::Ramp
+            | NodeKind::Noise
+            | NodeKind::Checkerboard
+            | NodeKind::DrawMask
+            | NodeKind::Text
+            | NodeKind::Add
+            | NodeKind::Brightness
+            | NodeKind::ContrastLum
+            | NodeKind::ContrastRGB
+            | NodeKind::Gamma
+            | NodeKind::Invert
+            | NodeKind::Fade
+            | NodeKind::Expand
+            | NodeKind::Compress
+            | NodeKind::Clamp
+            | NodeKind::AdjustHSV
+            | NodeKind::HueCurves
+            | NodeKind::ColorCorrect
+            | NodeKind::ColorSpace
+            | NodeKind::ColorLookup
+            | NodeKind::Grade
+            | NodeKind::ChannelsManager
+            | NodeKind::ColorSuppress
+            | NodeKind::Saturation
+            | NodeKind::Blur
+            | NodeKind::Sharpen
+            | NodeKind::Glow
+            | NodeKind::Defocus
+            | NodeKind::Erode
+            | NodeKind::IDistort
+            | NodeKind::DirectionalBlur
+            | NodeKind::Godray
+            | NodeKind::Soften
+            | NodeKind::GridWarp
+            | NodeKind::Deform
+            | NodeKind::LensDistorsion
+            | NodeKind::STMap
+            | NodeKind::EdgeDetect
+            | NodeKind::NormalMap
+            | NodeKind::Relight2D
+            | NodeKind::Normalize
+            | NodeKind::LumaKey
+            | NodeKind::ChromaKey
+            | NodeKind::DiffKey
+            | NodeKind::Speck
+            | NodeKind::SpeckColor
+            | NodeKind::Cryptomatte
+            | NodeKind::Lightwrap
+            | NodeKind::Merge
+            | NodeKind::MultiMerge
+            | NodeKind::KeyMix
+            | NodeKind::ZCompose
+            | NodeKind::Premult
+            | NodeKind::Unpremult
+            | NodeKind::Switch
+            | NodeKind::Transform
+            | NodeKind::Move2D
+            | NodeKind::Rotate
+            | NodeKind::Scale
+            | NodeKind::CornerPin
+            | NodeKind::Crop
+            | NodeKind::Reformat
+            | NodeKind::Null => true,
+            _ => false,
+        }
+    }
+
+    /// Signature of a complete static prefix ending at `id`. `None` means the
+    /// branch is time-dependent and must keep using the frame-addressed cache.
+    fn checkpoint_signature(&self, g: &Graph, id: NodeId, fmt: &Format) -> Option<String> {
+        #[derive(serde::Serialize)]
+        struct SigNode<'a> {
+            id: NodeId,
+            kind: NodeKind,
+            params: &'a [crate::model::Param],
+            inputs: &'a [Option<NodeId>],
+            bypass: bool,
+        }
+        #[derive(serde::Serialize)]
+        struct Sig<'a> {
+            format: &'a Format,
+            preview_scale: u32,
+            nodes: Vec<SigNode<'a>>,
+        }
+
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        let mut nodes = Vec::new();
+        while let Some(node_id) = stack.pop() {
+            if !seen.insert(node_id) {
+                continue;
+            }
+            let n = g.node(node_id)?;
+            if n.kind == NodeKind::Backdrop {
+                continue;
+            }
+            if !Self::node_is_checkpoint_static(n) {
+                return None;
+            }
+            nodes.push(SigNode {
+                id: n.id,
+                kind: n.kind,
+                params: &n.params,
+                inputs: &n.inputs,
+                bypass: n.bypass,
+            });
+            stack.extend(n.inputs.iter().flatten().copied());
+        }
+        nodes.sort_unstable_by_key(|n| n.id);
+        serde_json::to_string(&Sig {
+            format: fmt,
+            preview_scale: self.preview_scale.to_bits(),
+            nodes,
+        })
+        .ok()
+    }
+
     pub fn render(
         &mut self,
         g: &Graph,
@@ -2245,6 +3020,24 @@ impl Renderer {
             self.touch_cache(key);
             return Some(img);
         }
+        // Reformat and Merge are natural edit boundaries. When everything
+        // feeding one is time-independent, reuse its last rendered pixels on
+        // later frames instead of rebuilding the whole prefix. Animated or
+        // temporal branches simply keep the normal frame-addressed behaviour.
+        let checkpoint_key = if matches!(
+            g.node(id).map(|n| n.kind),
+            Some(NodeKind::Reformat | NodeKind::Merge)
+        ) {
+            self.checkpoint_signature(g, id, fmt).map(|sig| (id, sig))
+        } else {
+            None
+        };
+        if let Some(key) = checkpoint_key.as_ref() {
+            if let Some(img) = self.checkpoints.get(key).cloned() {
+                self.touch_checkpoint(key.clone());
+                return Some(img);
+            }
+        }
         // Resolve expressions and animation for this frame. The clone then
         // feeds every existing typed accessor unchanged (f/c/v2/points/...).
         // Failures are reported instead of silently falling back to the stored
@@ -2256,8 +3049,23 @@ impl Renderer {
         if !self.visiting.insert(id) {
             return None;
         }
-        let img = self.eval(g, &node, frame, fmt);
+        // Operators that merely transform pixels should keep the incoming
+        // alpha convention even when their internal helper allocates a fresh
+        // buffer. Resolve it before eval so the input is still cached from the
+        // operator's own connection pass.
+        let inherited_alpha_state = if inherits_primary_input_alpha_state(node.kind) {
+            self.slot(g, &node, 0, frame, fmt)
+                .map(|img| img.alpha_state)
+        } else {
+            None
+        };
+        let mut img = self.eval(g, &node, frame, fmt);
         self.visiting.remove(&id);
+        if let Some(state) = inherited_alpha_state {
+            if img.alpha_state != state {
+                img = Arc::new(img.as_ref().clone().with_alpha_state(state));
+            }
+        }
         let img = self.apply_strength(g, &node, &img, frame, fmt);
         // OFX nodes with a Mask clip receive the graph mask as a real OFX
         // clip; applying the universal mask again would square soft edges.
@@ -2272,6 +3080,14 @@ impl Renderer {
         self.cache_order.push_back(key);
         self.cache_bytes += image_bytes(&img);
         self.trim_cache();
+        if let Some(key) = checkpoint_key {
+            let bytes = image_bytes(&img);
+            if self.checkpoints.insert(key.clone(), img.clone()).is_none() {
+                self.checkpoint_bytes += bytes;
+            }
+            self.touch_checkpoint(key);
+            self.trim_checkpoints();
+        }
         Some(img)
     }
 
@@ -2291,7 +3107,7 @@ impl Renderer {
     }
 
     /// Render a Precomp either from its pre-rendered frame sequence or by
-    /// loading the referenced `.slt` project and rendering its output node.
+    /// loading the referenced `.noda` project and rendering its output node.
     fn render_precomp(&mut self, n: &Node, frame: i32, fmt: &Format) -> Image {
         let (fw, fh) = (fmt.width as usize, fmt.height as usize);
         let path = n.t("project");
@@ -2520,8 +3336,12 @@ impl Renderer {
             start: fmt.start,
             end: fmt.end,
         };
-        let Some(mask) = self.render(g, mask_id, frame, &mask_fmt) else {
-            return Arc::new(result.clone());
+        let mask = match self.cached_image_for_size(mask_id, frame, result.w, result.h) {
+            Some(img) => img,
+            None => match self.render(g, mask_id, frame, &mask_fmt) {
+                Some(img) => img,
+                None => return Arc::new(result.clone()),
+            },
         };
         // Source masks keep their intrinsic size; fit them to the result so
         // the sampling below compares matching pixel coordinates.
@@ -2540,33 +3360,58 @@ impl Renderer {
         } else {
             self.slot(g, n, baseline_slot, frame, fmt)
         };
+        // Strength/mask blending operates on stored pixels. Bring the baseline
+        // into the result's alpha convention first so a Straight result is not
+        // mixed with premultiplied colour (and vice versa).
+        let baseline = baseline.map(|b| Arc::new(b.as_alpha_state(result.alpha_state)));
+        let baseline = baseline.as_deref();
 
         let mut out = Image::new(result.w, result.h);
+        out.alpha_state = result.alpha_state;
         // Sidecar passes such as DepthMap's Z channel are data, not colour;
         // a universal mask changes the visible RGBA result but not the pass.
         out.channels = result.channels.clone();
-        out.px
-            .par_chunks_mut(out.w)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for (x, p) in row.iter_mut().enumerate() {
-                    let k = mask_value(
-                        mask.get_transparent(x as isize, y as isize),
-                        channel,
-                        invert,
-                    );
-                    let before = baseline
-                        .as_ref()
-                        .map(|b| b.get_transparent(x as isize, y as isize))
-                        .unwrap_or([0.0; 4]);
-                    *p = combine_mask(
-                        before,
-                        result.get_transparent(x as isize, y as isize),
-                        k,
-                        combine,
-                    );
-                }
-            });
+        let direct = baseline
+            .map(|b| b.w == result.w && b.h == result.h)
+            .unwrap_or(true);
+        if direct {
+            out.px
+                .par_chunks_mut(out.w)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let base = y * out.w;
+                    for (x, p) in row.iter_mut().enumerate() {
+                        let idx = base + x;
+                        let k = mask_value(mask.px[idx], channel, invert);
+                        let before = baseline
+                            .map(|b| b.px[idx])
+                            .unwrap_or([0.0; 4]);
+                        *p = combine_mask(before, result.px[idx], k, combine);
+                    }
+                });
+        } else {
+            out.px
+                .par_chunks_mut(out.w)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    for (x, p) in row.iter_mut().enumerate() {
+                        let k = mask_value(
+                            mask.get_transparent(x as isize, y as isize),
+                            channel,
+                            invert,
+                        );
+                        let before = baseline
+                            .map(|b| b.get_transparent(x as isize, y as isize))
+                            .unwrap_or([0.0; 4]);
+                        *p = combine_mask(
+                            before,
+                            result.get_transparent(x as isize, y as isize),
+                            k,
+                            combine,
+                        );
+                    }
+                });
+        }
         Arc::new(out)
     }
 
@@ -2595,7 +3440,9 @@ impl Renderer {
         } else {
             self.slot(g, n, baseline_slot, frame, fmt)
         };
+        let baseline = baseline.map(|b| Arc::new(b.as_alpha_state(result.alpha_state)));
         let mut out = Image::new(result.w, result.h);
+        out.alpha_state = result.alpha_state;
         // Strength blends the visible image. Keep auxiliary passes alive and
         // blend any channel that exists on both sides so a faded DepthMap
         // still feeds a sensible Z to ZCompose and Defocus.
@@ -2665,6 +3512,74 @@ impl Renderer {
                     self.source_sizes
                         .insert(path.clone(), (w as usize, h as usize));
                 }
+
+                // A File In with proxies enabled reads the small PNG during
+                // interaction instead of opening the 8K original. Full renders
+                // and headless exports never take this branch. The proxy is
+                // resized to the same size the capped preview would have had,
+                // so Transform offsets and masks stay aligned while editing.
+                let proxy_divisor = if n.b("proxy")
+                    && target.is_none()
+                    && self.preview_scale < 1.0
+                {
+                    file_proxy::divisor_for_index(n.e("proxy_scale"))
+                } else {
+                    None
+                };
+                if let Some(divisor) = proxy_divisor {
+                    let proxy = file_proxy::proxy_path(
+                        Path::new(&path),
+                        divisor,
+                        &n.t("proxy_folder"),
+                    );
+                    if proxy.is_file() {
+                        let proxy_text = proxy.to_string_lossy().into_owned();
+                        let proxy_key = format!(
+                            "proxy|{}|{}|{}",
+                            proxy_text, premult, linear
+                        );
+                        let decoded = if let Some(img) = self.files.get(&proxy_key).cloned() {
+                            self.touch_file(&proxy_key);
+                            img
+                        } else {
+                            match load_image_scaled(&proxy_text, premult, linear, None) {
+                                Ok(img) => {
+                                    let bytes = image_bytes(&img);
+                                    let arc = Arc::new(img);
+                                    self.files.insert(proxy_key.clone(), arc.clone());
+                                    self.files_order.push_back(proxy_key);
+                                    self.files_bytes += bytes;
+                                    self.trim_files();
+                                    arc
+                                }
+                                Err(e) => {
+                                    self.note(format!("FileIn proxy: {}: {}", proxy.display(), e));
+                                    Arc::new(Image::missing(pw, ph))
+                                }
+                            }
+                        };
+                        let desired = native_dims
+                            .and_then(|dims| {
+                                self.file_decode_limit
+                                    .and_then(|limit| proxy_dimensions(dims, limit))
+                            })
+                            .or_else(|| {
+                                native_dims.map(|(w, h)| {
+                                    (
+                                        ((w as f32 * self.preview_scale).round() as u32).max(1),
+                                        ((h as f32 * self.preview_scale).round() as u32).max(1),
+                                    )
+                                })
+                            });
+                        return match desired {
+                            Some((w, h)) if w as usize != decoded.w || h as usize != decoded.h => {
+                                Arc::new(decoded.resized(w as usize, h as usize))
+                            }
+                            _ => decoded,
+                        };
+                    }
+                }
+
                 // Interaction previews decode oversized stills at a bounded
                 // size before converting to f32. Movies already seek at the
                 // requested size, and EXR/HDR need their full float payload.
@@ -2722,7 +3637,16 @@ impl Renderer {
                 if target.is_none() {
                     if let Some(img) = self.files.get(&cache_key).cloned() {
                         self.touch_file(&cache_key);
-                        return self.file_frame_for_preview(&img);
+                        // Capped preview entries are already decoded at
+                        // interaction size: resizing them again would halve
+                        // the frame on every cache hit and make the viewer
+                        // jump until the delayed full rebuild. Only
+                        // full-resolution entries need the proxy resize.
+                        return if decoded_target.is_some() {
+                            img
+                        } else {
+                            self.file_frame_for_preview(&img)
+                        };
                     }
                 }
                 // Playback and scrubbing hit `files` first. On a miss, ask
@@ -3404,7 +4328,33 @@ impl Renderer {
             Roto => {
                 let base = g.node(n.id).unwrap_or(n);
                 let source_id = base.inputs.first().copied().flatten();
-                let source = source_id.and_then(|id| self.render(g, id, frame, fmt));
+                let mut source = source_id.and_then(|id| self.render(g, id, frame, fmt));
+
+                // The output format is an authored property of the Roto node,
+                // not of the current comp format. Input follows the connected
+                // plate so an 8K roto stays 8K inside a 2K comp; Custom scales
+                // its Width/Height with the interaction proxy like Reformat.
+                let format_mode = base.e("output_format");
+                let (out_w, out_h) = match format_mode {
+                    roto::OUTPUT_FORMAT_INPUT => source
+                        .as_ref()
+                        .map(|img| (img.w, img.h))
+                        .unwrap_or((fmt.width.max(1) as usize, fmt.height.max(1) as usize)),
+                    roto::OUTPUT_FORMAT_CUSTOM => (
+                        self.pi(base, "output_width").max(1) as usize,
+                        self.pi(base, "output_height").max(1) as usize,
+                    ),
+                    _ => (fmt.width.max(1) as usize, fmt.height.max(1) as usize),
+                };
+                if format_mode == roto::OUTPUT_FORMAT_CUSTOM {
+                    source = source.map(|img| Arc::new(img.resized(out_w, out_h)));
+                }
+                let roto_fmt = Format {
+                    width: out_w as u32,
+                    height: out_h as u32,
+                    ..fmt.clone()
+                };
+
                 // Clone/Reveal can read any frame of the Source clip. Cache one
                 // image per distinct offset so a layered stroke stays cheap.
                 let mut offset_sources = HashMap::new();
@@ -3415,25 +4365,19 @@ impl Renderer {
                             && matches!(item.item_type, roto::ITEM_CLONE | roto::ITEM_REVEAL);
                         if needs_offset && seen.insert(item.time_offset) {
                             if let Some(img) = self.render(g, id, frame + item.time_offset, fmt) {
+                                let img = if format_mode == roto::OUTPUT_FORMAT_CUSTOM {
+                                    Arc::new(img.resized(out_w, out_h))
+                                } else {
+                                    img
+                                };
                                 offset_sources.insert(item.time_offset, img);
                             }
                         }
                     }
                 }
                 let tracker_map = if base.b("track_enable") {
-                    let name = base.t("track_node");
-                    g.nodes
-                        .iter()
-                        .find(|t| {
-                            t.name == name
-                                && matches!(t.kind, NodeKind::Tracking2D | NodeKind::PlanarTracker)
-                        })
-                        .and_then(|t| {
-                            tracker_output_map(t, frame as f32, [
-                                fmt.width.max(1) as usize,
-                                fmt.height.max(1) as usize,
-                            ])
-                        })
+                    roto_tracker_node(g, base)
+                        .and_then(|t| tracker_motion_map(t, frame as f32, [out_w, out_h]))
                 } else {
                     None
                 };
@@ -3443,7 +4387,55 @@ impl Renderer {
                     tracker: tracker_map.as_ref(),
                     preview_scale: self.preview_scale,
                 };
-                Arc::new(roto::render(base, frame, fmt, &ctx))
+                Arc::new(roto::render(base, frame, &roto_fmt, &ctx))
+            }
+            RotoBrush => {
+                let params = roto_brush::Params::from_node(n);
+                let blank = self.blank(fmt);
+                let source = self
+                    .slot(g, n, 0, frame, fmt)
+                    .unwrap_or_else(|| blank.clone());
+                let mut reference = None;
+                let mut cached_matte = None;
+                if params.propagate && frame != params.propagate_source {
+                    if let Some(id) = n.inputs.first().copied().flatten() {
+                        reference = self.render(g, id, params.propagate_source, fmt);
+                        let key = (
+                            n.id,
+                            params.propagate_source,
+                            roto_brush::cache_signature(n, params.propagate_source),
+                        );
+                        if let Some(img) = self.roto_brush_cache.get(&key).cloned() {
+                            cached_matte = Some(img);
+                            self.touch_roto_brush_cache(key);
+                        } else if let Some(reference_image) = reference.as_deref() {
+                            let empty = roto_brush::RotoBrushContext {
+                                reference_source: None,
+                                reference_matte: None,
+                            };
+                            let matte = Arc::new(roto_brush::render(
+                                n,
+                                reference_image,
+                                params.propagate_source,
+                                fmt,
+                                &empty,
+                            ));
+                            self.roto_brush_cache.insert(key.clone(), matte.clone());
+                            self.roto_brush_cache_order.push_back(key);
+                            while self.roto_brush_cache_order.len() > 32 {
+                                if let Some(old) = self.roto_brush_cache_order.pop_front() {
+                                    self.roto_brush_cache.remove(&old);
+                                }
+                            }
+                            cached_matte = Some(matte);
+                        }
+                    }
+                }
+                let brush_ctx = roto_brush::RotoBrushContext {
+                    reference_source: reference.as_deref(),
+                    reference_matte: cached_matte.as_deref(),
+                };
+                Arc::new(roto_brush::render(n, source.as_ref(), frame, fmt, &brush_ctx))
             }
             Text => Arc::new(text::render(
                 pw,
@@ -3723,6 +4715,27 @@ impl Renderer {
                     &params,
                 ))
             }
+            Relight3D => {
+                let src = self
+                    .slot(g, n, 0, frame, fmt)
+                    .unwrap_or_else(|| self.blank(fmt));
+                let normal = self.slot(g, n, 2, frame, fmt);
+                let z = self.slot(g, n, 3, frame, fmt);
+                let position = self.slot(g, n, 4, frame, fmt);
+                let (camera, warning) = relight3d_camera(g, n, frame, fmt);
+                if let Some(message) = warning {
+                    self.note(format!("Relight3D {}: {}", n.name, message));
+                }
+                let aspect = fmt.width as f32 / fmt.height.max(1) as f32;
+                let params = relight3d::params_from_node(n, camera, aspect);
+                Arc::new(relight3d::render(
+                    &src,
+                    normal.as_deref(),
+                    z.as_deref(),
+                    position.as_deref(),
+                    &params,
+                ))
+            }
             Degrain => {
                 let src = self
                     .slot(g, n, 0, frame, fmt)
@@ -3736,6 +4749,10 @@ impl Renderer {
                     motion_threshold: n.f("motion_threshold"),
                     edge_threshold: n.f("edge_threshold"),
                     mix: n.f("mix"),
+                    profile_gain: n.f_or("profile_gain", 1.0),
+                    chroma_amount: n.f_or("chroma_amount", 0.55),
+                    flicker_amount: n.f_or("flicker_amount", 0.25),
+                    sharpen_amount: n.f_or("sharpen_amount", 0.0),
                 };
                 let mut owned_neighbours: Vec<Option<Arc<Image>>> = Vec::new();
                 if params.method != 2 && params.temporal_frames > 0 {
@@ -3845,15 +4862,56 @@ impl Renderer {
                         let bg = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
                         Arc::new(ops::merge(&fg, &bg, n.f("opacity"), n.e("mode")))
                     }
-                    Under => {
-                        let fg = a.unwrap_or_else(|| self.blank(fmt));
-                        let bg = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
-                        Arc::new(ops::merge(&bg, &fg, n.f("opacity"), 0))
-                    }
-                    Mix => {
-                        let aa = a.unwrap_or_else(|| self.blank(fmt));
-                        let bb = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
-                        Arc::new(ops::mix(&aa, &bb, n.f("mix")))
+                    MultiMerge => {
+                        // Slot 0 is BG. Each FG owns a paired Mask slot, then
+                        // merges over the running result with its own Blend
+                        // and Opacity knobs. There is no universal Mask here.
+                        let bg = a.unwrap_or_else(|| self.blank(fmt));
+                        let mut result = (*bg).clone();
+                        for index in 0..multimerge_foreground_count(n.inputs.len()) {
+                            let fg_slot = multimerge_fg_slot(index);
+                            let mut fg = self
+                                .slot(g, n, fg_slot, frame, fmt)
+                                .unwrap_or_else(|| self.blank(fmt));
+                            let mask_slot = multimerge_fg_mask_slot(index);
+                            if let Some(mask_id) = n.inputs.get(mask_slot).copied().flatten() {
+                                let mask_fmt = Format {
+                                    width: fg.w.max(1) as u32,
+                                    height: fg.h.max(1) as u32,
+                                    fps: fmt.fps,
+                                    start: fmt.start,
+                                    end: fmt.end,
+                                };
+                                if let Some(mask) = self.render(g, mask_id, frame, &mask_fmt) {
+                                    let mask = if mask.w == fg.w && mask.h == fg.h {
+                                        mask
+                                    } else {
+                                        Arc::new(mask.resized(fg.w, fg.h))
+                                    };
+                                    let channel = n.e(&multimerge_mask_channel_key(index));
+                                    let invert = n.b(&multimerge_mask_invert_key(index));
+                                    let mut masked = (*fg).clone();
+                                    masked
+                                        .px
+                                        .par_iter_mut()
+                                        .zip(mask.px.par_iter())
+                                        .for_each(|(pixel, matte)| {
+                                            let k = mask_value(*matte, channel, invert);
+                                            for c in 0..4 {
+                                                pixel[c] *= k;
+                                            }
+                                        });
+                                    fg = Arc::new(masked);
+                                }
+                            }
+                            result = ops::merge(
+                                &fg,
+                                &result,
+                                n.f(&multimerge_opacity_key(index)),
+                                n.e(&multimerge_blend_key(index)),
+                            );
+                        }
+                        Arc::new(result)
                     }
                     KeyMix => {
                         let aa = a.unwrap_or_else(|| self.blank(fmt));
@@ -3903,7 +4961,7 @@ impl Renderer {
                                 n.t("channel_a"),
                             ],
                             n.e("components"),
-                            n.b("unpremultiply"),
+                            n.e("alpha_state"),
                             &n.t("output_layer"),
                             channels_manager::UvMapping::from_index(n.e("uv_mapping")),
                         ))
@@ -3962,6 +5020,69 @@ impl Renderer {
                             n.f("mix"),
                         ))
                     }
+                    Deform => {
+                        let src = a.unwrap_or_else(|| self.blank(fmt));
+                        let uv = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
+                        let mode = n.e("deformer").min(3);
+                        let result = match mode {
+                            0 => warp::heat_distortion(
+                                &src,
+                                self.pf(n, "heat_amplitude"),
+                                self.pf(n, "heat_scale"),
+                                n.i("heat_octaves"),
+                                n.i("heat_seed"),
+                                n.f("heat_evolution"),
+                                frame,
+                                n.e("heat_direction"),
+                                n.b("clamp"),
+                                n.f("mix"),
+                            ),
+                            1 => uv_warp::i_distort(
+                                &src,
+                                &uv,
+                                n.e("channel_u"),
+                                n.e("channel_v"),
+                                n.e("channel_a"),
+                                n.b("unpremult_uv"),
+                                n.v2("uv_offset"),
+                                n.v2("uv_scale"),
+                                n.e("filter"),
+                                n.b("clamp"),
+                                n.b("black_outside"),
+                                n.b("unpremult"),
+                                n.f("mix"),
+                            ),
+                            2 => deform::wobble(
+                                &src,
+                                n.f("jaggedness"),
+                                n.f("phase"),
+                                n.f("x_scale"),
+                                n.f("y_scale"),
+                                n.i("random_seed"),
+                                n.f("wobble_strength"),
+                                n.f("wobble_amount"),
+                                n.f("wobble_speed"),
+                                frame,
+                                n.b("clamp"),
+                                n.f("mix"),
+                            ),
+                            _ => deform::wave(
+                                &src,
+                                n.f("wave_amplitude"),
+                                n.f("wave_cycles"),
+                                n.f("wave_speed"),
+                                n.f("wave_phase"),
+                                n.e("wave_shape"),
+                                n.e("wave_axis"),
+                                n.v2("wave_center"),
+                                n.f("wave_width"),
+                                frame,
+                                n.b("clamp"),
+                                n.f("mix"),
+                            ),
+                        };
+                        Arc::new(result)
+                    }
                     HeatDistortion => {
                         let src = a.unwrap_or_else(|| self.blank(fmt));
                         Arc::new(warp::heat_distortion(
@@ -4018,12 +5139,25 @@ impl Renderer {
                     Speck => {
                         let aa = a.unwrap_or_else(|| self.blank(fmt));
                         let pfg = self.slot(g, n, 1, frame, fmt);
-                        let clean = self.slot(g, n, 2, frame, fmt);
+                        let screen_type = n.e("screenType");
+                        let screen_color = n.c("color");
+                        // PIK's Pick mode uses the Screen Colour parameter as
+                        // the screen reference and ignores the C clip. Using
+                        // the clean plate there collapses the key whenever the
+                        // plate is nearly identical to the source, as in a
+                        // still clean frame against a moving shot.
+                        let clean = if screen_type == keying::SPECK_SCREEN_PICK {
+                            Some(Arc::new(
+                                Image::filled(aa.w, aa.h, screen_color)
+                                    .with_alpha_state(aa.alpha_state),
+                            ))
+                        } else {
+                            self.slot(g, n, 2, frame, fmt)
+                        };
                         let bg = self.slot(g, n, 3, frame, fmt);
                         let inside = self.slot(g, n, 4, frame, fmt);
                         let outside = self.slot(g, n, 5, frame, fmt);
-                        let screen_color = n.c("color");
-                        let screen = match n.e("screenType") {
+                        let screen = match screen_type {
                             0 => keying::SpeckScreen::Green,
                             1 => keying::SpeckScreen::Blue,
                             _ => keying::SpeckScreen::from_pick(screen_color),
@@ -4109,7 +5243,7 @@ impl Renderer {
                                 n.f("gamma"),
                                 n.f("gain"),
                                 n.f("saturation"),
-                                n.f("mix"),
+                                1.0,
                             )),
                             ColorSpace => {
                                 // Mode 4 is the OCIO branch: the two named
@@ -4209,12 +5343,12 @@ impl Renderer {
                                 };
                                 Arc::new(film_look::apply(&img, &params))
                             }
-                            Premult => Arc::new(ops::premultiply_by(
+                            Premult => Arc::new(ops::premultiply_state(
                                 &img,
                                 n.e("channel"),
                                 n.b("clamp"),
                             )),
-                            Unpremult => Arc::new(ops::unpremultiply_by(
+                            Unpremult => Arc::new(ops::unpremultiply_state(
                                 &img,
                                 n.e("channel"),
                                 n.b("clamp"),
@@ -4230,24 +5364,17 @@ impl Renderer {
                                 n.b("black_outside"),
                             )),
                             Reformat => {
-                                // The node's Width/Height always declare the
-                                // output format. Type only decides how the
-                                // source aspect is fitted into that format;
-                                // Scale is the exception and uses Scale X/Y.
+                                // Width/Height always declare the output format;
+                                // Type only decides how the source aspect is
+                                // fitted into that format. Scale was removed.
                                 let mode = n.e("mode");
-                                let node_w = self.pi(n, "width").max(1) as usize;
-                                let node_h = self.pi(n, "height").max(1) as usize;
-                                let (target_w, target_h) = match mode {
-                                    2 => (pw, ph),
-                                    _ => (node_w, node_h),
-                                };
+                                let target_w = self.pi(n, "width").max(1) as usize;
+                                let target_h = self.pi(n, "height").max(1) as usize;
                                 Arc::new(ops::reformat(
                                     &img,
                                     mode,
                                     target_w,
                                     target_h,
-                                    n.f("scale_x"),
-                                    n.f("scale_y"),
                                     n.b("force"),
                                     n.b("center"),
                                     n.b("black_outside"),
@@ -4525,6 +5652,11 @@ fn load_image_scaled(
     let raw = rgba.into_raw();
     let linear = force_linear || float_input || lower.ends_with(".hdr");
     let mut out = Image::new(w as usize, h as usize);
+    out.alpha_state = if premultiply {
+        AlphaState::Premultiplied
+    } else {
+        AlphaState::Straight
+    };
     let mut max_a = 0.0f32;
     for i in 0..(w * h) as usize {
         let a = raw[i * 4 + 3];
@@ -4544,6 +5676,7 @@ fn load_image_scaled(
             let (r, g, b) = (p[0], p[1], p[2]);
             *p = [r, g, b, 1.0];
         }
+        out.alpha_state = AlphaState::Opaque;
     }
     Ok(out)
 }
@@ -4729,13 +5862,236 @@ pub fn write_png_display(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ExpressionLanguage, NodeKind, SCENE_CAM_SLOT, SCENE_OBJECT_START};
+    use crate::model::{
+        multimerge_fg_mask_slot, multimerge_fg_slot, multimerge_mask_channel_key,
+        multimerge_mask_invert_key, ExpressionLanguage, NodeKind, Value, MULTIMERGE_BG_SLOT,
+        SCENE_CAM_SLOT, SCENE_OBJECT_START,
+    };
 
     fn tiny_format() -> Format {
         Format {
             width: 4,
             height: 4,
             ..Format::default()
+        }
+    }
+
+    #[test]
+    fn display_modes_separate_opaque_rgb_from_rgba() {
+        let img = Image::filled(1, 1, [0.5, 0.25, 0.0, 0.5]);
+        let encode = DisplayEncode::Gamma(1.0);
+
+        let rgba = img.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &encode);
+        let rgb = img.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGB, &encode);
+
+        assert_eq!(&rgba[..3], &rgb[..3]);
+        assert_eq!(rgba[3], 128);
+        assert_eq!(rgb[3], 255);
+    }
+
+    #[test]
+    fn channel_views_unpremultiply_rgb_before_greyscale() {
+        let mut img = Image::new(3, 1);
+        img.px[0] = [0.5, 0.0, 0.0, 0.5];
+        img.px[1] = [0.0, 0.5, 0.0, 0.5];
+        img.px[2] = [0.0, 0.0, 0.5, 0.5];
+        let encode = DisplayEncode::Gamma(1.0);
+
+        for (channel, component) in [
+            (DISPLAY_CHANNEL_R, 0),
+            (DISPLAY_CHANNEL_G, 1),
+            (DISPLAY_CHANNEL_B, 2),
+        ] {
+            let out = img.to_rgba8_display(0.0, channel, &encode);
+            for pixel in 0..3 {
+                let expected = if pixel == component { 255 } else { 0 };
+                assert_eq!(out[pixel * 4], expected);
+                assert_eq!(out[pixel * 4 + 1], expected);
+                assert_eq!(out[pixel * 4 + 2], expected);
+                assert_eq!(out[pixel * 4 + 3], 255);
+            }
+        }
+
+        let alpha = img.to_rgba8_display(0.0, DISPLAY_CHANNEL_A, &encode);
+        for pixel in 0..3 {
+            assert_eq!(alpha[pixel * 4], 128);
+            assert_eq!(alpha[pixel * 4 + 3], 255);
+        }
+    }
+
+    #[test]
+    fn straight_alpha_zero_keeps_rgb_visible() {
+        let encode = DisplayEncode::Gamma(1.0);
+        let straight = Image::filled(1, 1, [1.0, 0.0, 0.0, 0.0])
+            .with_alpha_state(AlphaState::Straight);
+        let premultiplied = Image::filled(1, 1, [1.0, 0.0, 0.0, 0.0])
+            .with_alpha_state(AlphaState::Premultiplied);
+
+        let out = straight.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &encode);
+        assert_eq!(out, [255, 0, 0, 0]);
+
+        let out = premultiplied.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &encode);
+        assert_eq!(out, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn opaque_state_displays_stored_rgb_and_opaque_alpha() {
+        let img = Image::filled(1, 1, [0.5, 0.0, 0.0, 0.0])
+            .with_alpha_state(AlphaState::Opaque);
+        let out = img.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &DisplayEncode::Gamma(1.0));
+        assert!(out[0] > 0);
+        assert_eq!(out[3], 255);
+    }
+
+    #[test]
+    fn premultiply_and_unpremultiply_conversions_round_trip() {
+        let straight = Image::filled(1, 1, [0.5, 0.25, 0.0, 0.5])
+            .with_alpha_state(AlphaState::Straight);
+        let premultiplied = straight.as_premultiplied();
+        assert_eq!(premultiplied.alpha_state, AlphaState::Premultiplied);
+        assert!((premultiplied.px[0][0] - 0.25).abs() < 1e-6);
+        assert!((premultiplied.px[0][1] - 0.125).abs() < 1e-6);
+
+        let back = premultiplied.as_straight();
+        assert_eq!(back.alpha_state, AlphaState::Straight);
+        assert!((back.px[0][0] - 0.5).abs() < 1e-6);
+        assert!((back.px[0][1] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn channels_manager_alpha_feeds_grid_warp_mesh_coverage() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let source = g.add_node(NodeKind::ColorWheel, [0.0, 0.0]);
+        let channels = g.add_node(NodeKind::ChannelsManager, [100.0, 0.0]);
+        let warp = g.add_node(NodeKind::GridWarp, [200.0, 0.0]);
+        g.connect(source, channels, 0).unwrap();
+        g.connect(channels, warp, 0).unwrap();
+        {
+            let node = g.node_mut(channels).unwrap();
+            node.set_text("channel_r", "A.Color.R");
+            node.set_text("channel_g", "A.Color.G");
+            node.set_text("channel_b", "A.Color.B");
+            node.set_text("channel_a", "One");
+        }
+        {
+            let node = g.node_mut(warp).unwrap();
+            node.param_mut("columns").unwrap().value = Value::Int(3);
+            node.param_mut("rows").unwrap().value = Value::Int(3);
+            let mut points = crate::model::node::grid_warp_points(3, 3);
+            for (point, pos) in points.iter_mut().zip([
+                [0.25, 0.25],
+                [0.5, 0.2],
+                [0.75, 0.25],
+                [0.2, 0.5],
+                [0.5, 0.5],
+                [0.8, 0.5],
+                [0.25, 0.75],
+                [0.5, 0.8],
+                [0.75, 0.75],
+            ]) {
+                point.pos = pos;
+            }
+            node.set_points("points", points);
+        }
+        let out = Renderer::new().render(&g, warp, 1, &fmt).unwrap();
+        assert!(out.pixel_at(0, 0)[3] < 0.05, "outside mesh must be transparent");
+        assert!(out.pixel_at(2, 2)[3] > 0.95, "inside mesh must stay opaque");
+
+        // This is the exact configuration in GrdiWarpProb.noda: Alpha = Zero
+        // erases coverage before GridWarp ever sees the plate.
+        g.node_mut(channels).unwrap().set_text("channel_a", "Zero");
+        let out = Renderer::new().render(&g, warp, 1, &fmt).unwrap();
+        assert!(out.pixel_at(2, 2)[3] < 0.05, "zero alpha must stay transparent");
+    }
+
+    #[test]
+    fn channels_manager_can_render_straight_rgba_with_empty_alpha() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let source = g.add_node(NodeKind::Background, [0.0, 0.0]);
+        let channels = g.add_node(NodeKind::ChannelsManager, [100.0, 0.0]);
+        g.connect(source, channels, 0).unwrap();
+        g.node_mut(source).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 0.0, 0.0, 1.0]);
+        {
+            let node = g.node_mut(channels).unwrap();
+            node.set_text("channel_r", "A.Color.R");
+            node.set_text("channel_g", "A.Color.G");
+            node.set_text("channel_b", "A.Color.B");
+            node.set_text("channel_a", "Zero");
+            node.param_mut("alpha_state").unwrap().value = Value::Int(1);
+        }
+
+        let out = Renderer::new().render(&g, channels, 1, &fmt).unwrap();
+        assert_eq!(out.alpha_state, AlphaState::Straight);
+        assert_eq!(out.pixel_at(2, 2)[3], 0.0);
+        assert!(out.pixel_at(2, 2)[0] > 0.0);
+
+        let display = out.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &DisplayEncode::Gamma(1.0));
+        assert!(display[0] > 0, "straight RGB must remain visible at alpha 0");
+        assert_eq!(display[3], 0);
+    }
+
+    #[test]
+    fn straight_state_survives_downstream_effects() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let source = g.add_node(NodeKind::Background, [0.0, 0.0]);
+        let channels = g.add_node(NodeKind::ChannelsManager, [100.0, 0.0]);
+        let blur = g.add_node(NodeKind::Blur, [200.0, 0.0]);
+        g.connect(source, channels, 0).unwrap();
+        g.connect(channels, blur, 0).unwrap();
+        g.node_mut(source).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 0.0, 0.0, 1.0]);
+        {
+            let node = g.node_mut(channels).unwrap();
+            node.set_text("channel_r", "A.Color.R");
+            node.set_text("channel_g", "A.Color.G");
+            node.set_text("channel_b", "A.Color.B");
+            node.set_text("channel_a", "Zero");
+            node.param_mut("alpha_state").unwrap().value = Value::Int(1);
+        }
+        g.node_mut(blur).unwrap().param_mut("radius").unwrap().value = Value::Float(1.0);
+
+        let out = Renderer::new().render(&g, blur, 1, &fmt).unwrap();
+        assert_eq!(out.alpha_state, AlphaState::Straight);
+        let display = out.to_rgba8_display(0.0, DISPLAY_CHANNEL_RGBA, &DisplayEncode::Gamma(1.0));
+        assert!(display[0] > 0, "blur must not reinterpret straight RGB as premultiplied");
+        assert_eq!(display[3], 0);
+    }
+
+    fn roto_with_track(track_node: &str, auto: bool) -> Node {
+        let mut node = Node::new(99, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        node.set_text("track_node", track_node);
+        if let Some(p) = node.param_mut("track_auto") {
+            p.value = Value::Bool(auto);
+        }
+        node
+    }
+
+    #[test]
+    fn roto_track_paint_picks_an_explicit_tracker_or_the_first_one() {
+        let mut g = Graph::new();
+        let first = g.add_node_named(NodeKind::Tracking2D, "Tracker1".into(), [0.0, 0.0]);
+        let second = g.add_node_named(NodeKind::PlanarTracker, "Tracker2".into(), [0.0, 0.0]);
+
+        let explicit = roto_with_track("Tracker2", false);
+        assert_eq!(roto_tracker_node(&g, &explicit).map(|t| t.id), Some(second));
+
+        let auto = roto_with_track("", true);
+        assert_eq!(roto_tracker_node(&g, &auto).map(|t| t.id), Some(first));
+
+        let manual = roto_with_track("", false);
+        assert!(roto_tracker_node(&g, &manual).is_none());
+    }
+
+    fn assert_pixel_near(actual: [f32; 4], expected: [f32; 4]) {
+        for channel in 0..4 {
+            assert!(
+                (actual[channel] - expected[channel]).abs() < 1.0e-5,
+                "channel {channel}: expected {expected:?}, got {actual:?}"
+            );
         }
     }
 
@@ -4829,6 +6185,114 @@ mod tests {
         let bg = g.add_node(NodeKind::Background, [0.0, 0.0]);
         g.node_mut(bg).unwrap().param_mut("color").unwrap().value = crate::model::Value::Color(c);
         bg
+    }
+
+    #[test]
+    fn multimerge_composites_foregrounds_in_slot_order_with_own_opacity() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [0.0, 0.0, 1.0, 1.0]);
+        let red = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let green = colour_background(&mut g, [0.0, 1.0, 0.0, 1.0]);
+        let merge = g.add_node(NodeKind::MultiMerge, [200.0, 0.0]);
+        g.connect(bg, merge, MULTIMERGE_BG_SLOT).unwrap();
+        g.connect(red, merge, multimerge_fg_slot(0)).unwrap();
+        g.connect(green, merge, multimerge_fg_slot(1)).unwrap();
+
+        // FG0 disabled: the second foreground lands directly on BG.
+        g.node_mut(merge).unwrap().set_f("fg0_opacity", 0.0);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [0.0, 1.0, 0.0, 1.0]);
+
+        // FG1 disabled: the first foreground wins instead.
+        let n = g.node_mut(merge).unwrap();
+        n.set_f("fg0_opacity", 1.0);
+        n.set_f("fg1_opacity", 0.0);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn multimerge_applies_each_foreground_mask_only_to_its_foreground() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [0.0, 0.0, 1.0, 1.0]);
+        let red = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let green = colour_background(&mut g, [0.0, 1.0, 0.0, 1.0]);
+        let mask0 = colour_background(&mut g, [1.0, 1.0, 1.0, 0.25]);
+        let mask1 = colour_background(&mut g, [1.0, 1.0, 1.0, 0.5]);
+        let merge = g.add_node(NodeKind::MultiMerge, [200.0, 0.0]);
+        g.connect(bg, merge, MULTIMERGE_BG_SLOT).unwrap();
+        g.connect(red, merge, multimerge_fg_slot(0)).unwrap();
+        g.connect(green, merge, multimerge_fg_slot(1)).unwrap();
+        g.connect(mask0, merge, multimerge_fg_mask_slot(0))
+            .unwrap();
+        g.connect(mask1, merge, multimerge_fg_mask_slot(1))
+            .unwrap();
+
+        // red @ 0.25 over blue, then green @ 0.5 over that result.
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [0.125, 0.5, 0.375, 1.0]);
+
+        // Removing Mask0 kills only FG0. FG1 remains visible at full strength.
+        g.node_mut(mask0).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 1.0, 1.0, 0.0]);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [0.0, 0.5, 0.5, 1.0]);
+
+        // Conversely, removing Mask1 leaves only the masked red foreground.
+        g.node_mut(mask0).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 1.0, 1.0, 1.0]);
+        g.node_mut(mask1).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 1.0, 1.0, 0.0]);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn multimerge_foreground_mask_channel_and_invert_are_independent() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [0.0, 0.0, 1.0, 1.0]);
+        let red = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        // Low alpha but full red: Alpha and Red produce very different mattes.
+        let mask = colour_background(&mut g, [1.0, 0.0, 0.0, 0.25]);
+        let merge = g.add_node(NodeKind::MultiMerge, [200.0, 0.0]);
+        g.connect(bg, merge, MULTIMERGE_BG_SLOT).unwrap();
+        g.connect(red, merge, multimerge_fg_slot(0)).unwrap();
+        g.connect(mask, merge, multimerge_fg_mask_slot(0))
+            .unwrap();
+
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [0.25, 0.0, 0.75, 1.0]);
+
+        g.node_mut(merge)
+            .unwrap()
+            .param_mut(&multimerge_mask_channel_key(0))
+            .unwrap()
+            .value = Value::Enum(1);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [1.0, 0.0, 0.0, 1.0]);
+
+        g.node_mut(merge)
+            .unwrap()
+            .param_mut(&multimerge_mask_invert_key(0))
+            .unwrap()
+            .value = Value::Bool(true);
+        let img = Renderer::new().render(&g, merge, 1, &fmt).unwrap();
+        assert_pixel_near(img.pixel_at(1, 1), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn multimerge_has_no_universal_mask_socket() {
+        assert_eq!(NodeKind::MultiMerge.mask_slot(), usize::MAX);
+        let node = Node::new(1, NodeKind::MultiMerge, "MultiMerge1".into(), [0.0, 0.0]);
+        assert_eq!(
+            node.input_labels(),
+            vec!["Background", "FG0", "Mask0"]
+        );
+        // Strength still blends against BG, not against the first matte.
+        assert_eq!(effect_baseline_slot(&node), MULTIMERGE_BG_SLOT);
     }
 
     #[test]
@@ -5502,6 +6966,67 @@ mod tests {
     }
 
     #[test]
+    fn speck_combined_matte_keeps_the_foreground_and_drops_the_screen() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let fg = g.add_node(NodeKind::Background, [0.0, 0.0]);
+        let clean = g.add_node(NodeKind::Background, [0.0, 100.0]);
+        let speck = g.add_node(NodeKind::Speck, [200.0, 0.0]);
+
+        for id in [fg, clean] {
+            g.node_mut(id).unwrap().param_mut("color").unwrap().value =
+                Value::Color([0.0, 1.0, 0.0, 1.0]);
+        }
+        g.node_mut(speck).unwrap().param_mut("screenType").unwrap().value = Value::Enum(0);
+        g.node_mut(speck).unwrap().param_mut("show").unwrap().value = Value::Enum(6);
+        g.connect(fg, speck, 0).unwrap();
+        g.connect(clean, speck, 2).unwrap();
+
+        let screen = Renderer::new().render(&g, speck, 1, &fmt).unwrap();
+        assert!(screen.pixel_at(0, 0)[0] < 0.001, "pure screen must be transparent");
+
+        g.node_mut(fg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 0.0, 0.0, 1.0]);
+        let foreground = Renderer::new().render(&g, speck, 1, &fmt).unwrap();
+        assert!(foreground.pixel_at(0, 0)[0] > 0.999, "foreground became transparent");
+    }
+
+    #[test]
+    fn speck_pick_uses_the_screen_colour_not_the_c_clip() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let fg = g.add_node(NodeKind::Background, [0.0, 0.0]);
+        let clean = g.add_node(NodeKind::Background, [0.0, 100.0]);
+        let speck = g.add_node(NodeKind::Speck, [200.0, 0.0]);
+
+        // The C clip is red, which would never key a green screen. Pick mode
+        // must instead use the green Screen Colour parameter as its reference.
+        g.node_mut(fg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([0.0, 1.0, 0.0, 1.0]);
+        g.node_mut(clean).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 0.0, 0.0, 1.0]);
+        {
+            let node = g.node_mut(speck).unwrap();
+            node.param_mut("screenType").unwrap().value = Value::Enum(keying::SPECK_SCREEN_PICK);
+            node.param_mut("color").unwrap().value = Value::Color([0.0, 1.0, 0.0, 1.0]);
+            node.param_mut("show").unwrap().value = Value::Enum(6);
+        }
+        g.connect(fg, speck, 0).unwrap();
+        g.connect(clean, speck, 2).unwrap();
+
+        let screen = Renderer::new().render(&g, speck, 1, &fmt).unwrap();
+        assert!(screen.pixel_at(0, 0)[0] < 0.001, "green screen must be transparent");
+
+        g.node_mut(fg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([1.0, 0.0, 0.0, 1.0]);
+        let foreground = Renderer::new().render(&g, speck, 1, &fmt).unwrap();
+        assert!(
+            foreground.pixel_at(0, 0)[0] > 0.999,
+            "Pick mode used the C clip instead of Screen Colour"
+        );
+    }
+
+    #[test]
     fn speckcolor_renders_a_clean_plate_from_its_source() {
         let fmt = tiny_format();
         let mut g = Graph::new();
@@ -5632,6 +7157,72 @@ mod tests {
     }
 
     #[test]
+    fn colour_operators_leave_alpha_untouched() {
+        let fmt = tiny_format();
+        let kinds = [
+            NodeKind::Add,
+            NodeKind::Brightness,
+            NodeKind::ContrastLum,
+            NodeKind::ContrastRGB,
+            NodeKind::Gamma,
+            NodeKind::Invert,
+            NodeKind::Fade,
+            NodeKind::Compress,
+            NodeKind::Clamp,
+            NodeKind::AdjustHSV,
+            NodeKind::ColorCorrect,
+            NodeKind::ColorSpace,
+            NodeKind::Grade,
+            NodeKind::Saturation,
+        ];
+        for kind in kinds {
+            let mut g = Graph::new();
+            let source = g.add_node(NodeKind::Background, [0.0, 0.0]);
+            g.node_mut(source).unwrap().param_mut("color").unwrap().value =
+                Value::Color([0.12, 0.24, 0.36, 0.5]);
+            let id = g.add_node(kind, [100.0, 0.0]);
+            g.connect(source, id, 0).unwrap();
+            {
+                let node = g.node_mut(id).unwrap();
+                if kind == NodeKind::Fade {
+                    node.set_f("amount", 0.25);
+                    node.param_mut("color").unwrap().value = Value::Color([1.0, 0.0, 0.0, 1.0]);
+                }
+                if kind == NodeKind::Grade {
+                    // Non-identity alpha controls must still leave alpha alone.
+                    for key in [
+                        "black_point",
+                        "white_point",
+                        "lift",
+                        "gain",
+                        "multiply",
+                        "offset",
+                        "gamma",
+                    ] {
+                        if let Some(p) = node.param_mut(key) {
+                            if let Value::Color(mut c) = p.value {
+                                c[3] = 2.0;
+                                p.value = Value::Color(c);
+                            }
+                        }
+                    }
+                }
+            }
+            let out = Renderer::new().render(&g, id, 1, &fmt).unwrap();
+            let src = Renderer::new().render(&g, source, 1, &fmt).unwrap();
+            let got = out.pixel_at(0, 0)[3];
+            let want = src.pixel_at(0, 0)[3];
+            assert!(
+                (got - want).abs() < 1e-5,
+                "{:?} changed alpha: {} -> {}",
+                kind,
+                want,
+                got
+            );
+        }
+    }
+
+    #[test]
     fn defocus_uses_z_input_only_when_connected() {
         let fmt = Format {
             width: 32,
@@ -5742,6 +7333,23 @@ mod tests {
     }
 
     #[test]
+    fn switch_renders_a_high_zero_based_input() {
+        use crate::model::Value;
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let green = g.add_node(NodeKind::Background, [0.0, 0.0]);
+        g.node_mut(green).unwrap().param_mut("color").unwrap().value =
+            Value::Color([0.0, 1.0, 0.0, 1.0]);
+        let switch = g.add_node(NodeKind::Switch, [200.0, 0.0]);
+        g.node_mut(switch).unwrap().set_switch_inputs(12);
+        g.connect(green, switch, 11).unwrap();
+        g.node_mut(switch).unwrap().param_mut("which").unwrap().value = Value::Int(11);
+
+        let out = Renderer::new().render(&g, switch, 1, &fmt).unwrap();
+        assert_eq!(out.pixel_at(1, 1), [0.0, 1.0, 0.0, 1.0]);
+    }
+
+    #[test]
     fn roto_node_renders_layered_matte_through_the_renderer() {
         let fmt = Format {
             width: 64,
@@ -5757,6 +7365,58 @@ mod tests {
         assert!(out.pixel_at(32, 32)[3] > 0.5);
         assert!(out.pixel_at(0, 0)[3] < 0.5);
         assert_eq!(RotoShapeData::default().layer, "Layer 1");
+    }
+
+    #[test]
+    fn roto_output_format_can_follow_the_source_or_use_custom_dimensions() {
+        use crate::model::Value;
+
+        let dir = std::env::temp_dir().join(format!("noda-roto-format-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("plate.png");
+        let source = Image::filled(64, 32, [1.0, 0.0, 0.0, 1.0]);
+        image::RgbaImage::from_raw(64, 32, source.to_rgba8(0.0, 1.0, 0))
+            .unwrap()
+            .save(&path)
+            .unwrap();
+
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        g.node_mut(file)
+            .unwrap()
+            .set_text("path", &path.to_string_lossy());
+        let roto = g.add_node(NodeKind::Roto, [200.0, 0.0]);
+        g.connect(file, roto, 0).unwrap();
+        let node = g.node_mut(roto).unwrap();
+        node.param_mut("shapes").unwrap().value = Value::Text("[]".into());
+        node.param_mut("layers").unwrap().value = Value::Text("[]".into());
+
+        let project = Format {
+            width: 1920,
+            height: 1080,
+            ..Format::default()
+        };
+        let mut renderer = Renderer::new();
+        let project_out = renderer.render(&g, roto, 1, &project).unwrap();
+        assert_eq!((project_out.w, project_out.h), (1920, 1080));
+
+        g.node_mut(roto).unwrap().param_mut("output_format").unwrap().value =
+            Value::Enum(roto::OUTPUT_FORMAT_INPUT);
+        renderer.clear();
+        let input_out = renderer.render(&g, roto, 1, &project).unwrap();
+        assert_eq!((input_out.w, input_out.h), (64, 32));
+        assert!(input_out.pixel_at(32, 16)[0] > 0.9, "Input mode keeps the plate");
+
+        let node = g.node_mut(roto).unwrap();
+        node.param_mut("output_format").unwrap().value = Value::Enum(roto::OUTPUT_FORMAT_CUSTOM);
+        node.param_mut("output_width").unwrap().value = Value::Int(32);
+        node.param_mut("output_height").unwrap().value = Value::Int(16);
+        renderer.clear();
+        let custom_out = renderer.render(&g, roto, 1, &project).unwrap();
+        assert_eq!((custom_out.w, custom_out.h), (32, 16));
+        assert!(custom_out.pixel_at(16, 8)[0] > 0.9, "Custom mode fits the plate");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -6141,6 +7801,157 @@ mod tests {
         let map = tracker_output_map(g.node(tracker).unwrap(), 2.0, dim).unwrap();
         let back = map.apply([0.625, 0.5]);
         assert!((back[0] - 0.5).abs() < 1e-3, "x = {}", back[0]);
+    }
+
+    #[test]
+    fn planar_tracker_separates_track_motion_from_image_output() {
+        use crate::model::Interp;
+        use tracking::planar_mode;
+
+        let dim = [64usize, 64usize];
+        let mut g = Graph::new();
+        let tracker = g.add_node_named(NodeKind::PlanarTracker, "Plane".into(), [0.0, 0.0]);
+        let quad = [
+            [0.25f32, 0.25],
+            [0.55, 0.25],
+            [0.55, 0.55],
+            [0.25, 0.55],
+        ];
+        let moved = quad.map(|p| [p[0] + 0.10, p[1]]);
+        {
+            let p = g.node_mut(tracker).unwrap().param_mut("points").unwrap();
+            p.set_key(
+                1.0,
+                Value::Points(quad.iter().map(|p| MaskPoint::new(*p, 0.0)).collect()),
+                Interp::Linear,
+            );
+            p.set_key(
+                2.0,
+                Value::Points(moved.iter().map(|p| MaskPoint::new(*p, 0.0)).collect()),
+                Interp::Linear,
+            );
+        }
+        g.node_mut(tracker)
+            .unwrap()
+            .param_mut("reference")
+            .unwrap()
+            .value = Value::Int(1);
+        let set_mode = |g: &mut Graph, mode: usize| {
+            g.node_mut(tracker).unwrap().param_mut("mode").unwrap().value = Value::Enum(mode);
+        };
+        // Track motion is always reference -> current, even when the image
+        // output is reversed or disabled.
+        for mode in [
+            planar_mode::CORNER_PIN,
+            planar_mode::STABILIZE,
+            planar_mode::TRANSLATE,
+            planar_mode::TRACK_ONLY,
+        ] {
+            set_mode(&mut g, mode);
+            let map = tracker_motion_map(g.node(tracker).unwrap(), 2.0, dim).unwrap();
+            let p = map.apply(quad[0]);
+            assert!((p[0] - 0.35).abs() < 2e-3, "mode {} x = {}", mode, p[0]);
+            assert!((p[1] - 0.25).abs() < 2e-3, "mode {} y = {}", mode, p[1]);
+        }
+
+        let mut img = Image::filled(64, 64, [1.0, 0.0, 0.0, 1.0]);
+        for y in 0..64 {
+            for x in 0..32 {
+                img.px[y * 64 + x] = [0.0, 0.0, 1.0, 1.0];
+            }
+        }
+        for (mode, warps) in [
+            (planar_mode::CORNER_PIN, true),
+            (planar_mode::STABILIZE, true),
+            (planar_mode::TRANSLATE, true),
+            (planar_mode::TRACK_ONLY, false),
+        ] {
+            set_mode(&mut g, mode);
+            assert_eq!(
+                tracker_output_map(g.node(tracker).unwrap(), 2.0, dim).is_some(),
+                warps,
+                "mode {}",
+                mode
+            );
+            let out = planar_tracker_transform(&img, g.node(tracker).unwrap(), 2.0);
+            if !warps {
+                assert_eq!(out.pixel_at(16, 32), img.pixel_at(16, 32));
+                assert_eq!(out.pixel_at(48, 32), img.pixel_at(48, 32));
+            }
+        }
+
+        // Stabilize runs the plate backwards while Roto still moves forward.
+        set_mode(&mut g, planar_mode::STABILIZE);
+        let back = tracker_output_map(g.node(tracker).unwrap(), 2.0, dim)
+            .unwrap()
+            .apply(moved[0]);
+        assert!((back[0] - 0.25).abs() < 2e-3, "x = {}", back[0]);
+        let forward = tracker_motion_map(g.node(tracker).unwrap(), 2.0, dim)
+            .unwrap()
+            .apply(quad[0]);
+        assert!((forward[0] - 0.35).abs() < 2e-3, "x = {}", forward[0]);
+    }
+
+    #[test]
+    fn roto_track_paint_follows_a_track_only_planar_tracker() {
+        use crate::engine::roto as roto_engine;
+        use crate::model::Interp;
+
+        let fmt = Format {
+            width: 64,
+            height: 64,
+            fps: 24.0,
+            start: 1,
+            end: 2,
+        };
+        let mut g = Graph::new();
+        let tracker = g.add_node_named(NodeKind::PlanarTracker, "Plane".into(), [0.0, 0.0]);
+        let roto = g.add_node_named(NodeKind::Roto, "Roto1".into(), [100.0, 0.0]);
+        let quad = [
+            [0.25f32, 0.25],
+            [0.55, 0.25],
+            [0.55, 0.55],
+            [0.25, 0.55],
+        ];
+        let moved = quad.map(|p| [p[0] + 0.10, p[1]]);
+        {
+            let p = g.node_mut(tracker).unwrap().param_mut("points").unwrap();
+            p.set_key(
+                1.0,
+                Value::Points(quad.iter().map(|p| MaskPoint::new(*p, 0.0)).collect()),
+                Interp::Linear,
+            );
+            p.set_key(
+                2.0,
+                Value::Points(moved.iter().map(|p| MaskPoint::new(*p, 0.0)).collect()),
+                Interp::Linear,
+            );
+        }
+        g.node_mut(tracker)
+            .unwrap()
+            .param_mut("mode")
+            .unwrap()
+            .value = Value::Enum(tracking::planar_mode::TRACK_ONLY);
+        {
+            let node = g.node_mut(roto).unwrap();
+            node.set_text("track_node", "Plane");
+            node.param_mut("track_enable").unwrap().value = Value::Bool(true);
+            roto_engine::set_paint_tool(node, roto_engine::ITEM_BRUSH);
+            node.param_mut("brush_size").unwrap().value = Value::Float(10.0);
+            node.param_mut("brush_hardness").unwrap().value = Value::Float(1.0);
+            roto_engine::append_paint_stamp(node, [0.30, 0.50], [64, 64], 1, false);
+        }
+
+        let mut renderer = Renderer::new();
+        let img = renderer.render(&g, roto, 2, &fmt).unwrap();
+        assert!(
+            img.pixel_at(26, 32)[3] > 0.9,
+            "paint should follow the tracked surface"
+        );
+        assert!(
+            img.pixel_at(19, 32)[3] < 0.1,
+            "paint should leave its authored position"
+        );
     }
 
     #[test]
@@ -6779,7 +8590,7 @@ mod tests {
         let dir =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_tracker_pattern.mp4");
+        let path = dir.join("noda_tracker_pattern.mp4");
         let path_str = path.to_string_lossy().to_string();
         let mut writer =
             MovieWriter::new(&path_str, OutputFormat::H264, width, height, 24.0).unwrap();
@@ -7016,7 +8827,7 @@ mod tests {
         let default = Renderer::new().render(&g, reformat, 1, &fmt).unwrap();
         assert_eq!((default.w, default.h), (7, 3));
 
-        for mode in [0, 1, 7] {
+        for mode in [0, 1, 6] {
             g.node_mut(reformat).unwrap().param_mut("mode").unwrap().value = Value::Int(mode);
             let out = Renderer::new().render(&g, reformat, 1, &fmt).unwrap();
             assert_eq!((out.w, out.h), (7, 3), "mode {mode} ignored Width/Height");
@@ -7024,27 +8835,22 @@ mod tests {
 
         // Fit keeps the source aspect but Force This Shape pads/crops to the
         // exact node format.
-        g.node_mut(reformat).unwrap().param_mut("mode").unwrap().value = Value::Int(5);
+        g.node_mut(reformat).unwrap().param_mut("mode").unwrap().value = Value::Int(4);
         g.node_mut(reformat).unwrap().param_mut("force").unwrap().value = Value::Bool(true);
         let fitted = Renderer::new().render(&g, reformat, 1, &fmt).unwrap();
         assert_eq!((fitted.w, fitted.h), (7, 3));
     }
 
     #[test]
-    fn reformat_scale_mode_still_uses_scale_factors() {
-        use crate::model::Value;
-        let fmt = tiny_format();
+    fn reformat_has_no_scale_mode() {
         let mut g = Graph::new();
-        let source = g.add_node(NodeKind::Background, [0.0, 0.0]);
         let reformat = g.add_node(NodeKind::Reformat, [100.0, 0.0]);
-        g.connect(source, reformat, 0).unwrap();
-        let node = g.node_mut(reformat).unwrap();
-        node.param_mut("mode").unwrap().value = Value::Int(2);
-        node.param_mut("scale_x").unwrap().value = Value::Float(1.5);
-        node.param_mut("scale_y").unwrap().value = Value::Float(0.5);
-
-        let out = Renderer::new().render(&g, reformat, 1, &fmt).unwrap();
-        assert_eq!((out.w, out.h), (6, 2));
+        let node = g.node(reformat).unwrap();
+        assert!(node.param("scale_x").is_none());
+        assert!(node.param("scale_y").is_none());
+        let mode = node.param("mode").unwrap();
+        assert_eq!(mode.options.get(2).map(String::as_str), Some("Width"));
+        assert!(!mode.options.iter().any(|o| o == "Scale"));
     }
 
     #[test]
@@ -7129,7 +8935,7 @@ mod tests {
         let add = inner.add_node(NodeKind::Add, [0.0, 0.0]);
         let definition =
             custools::build_from_graph(&inner, &[add], "Tint step", "").unwrap();
-        let dir = std::env::temp_dir().join(format!("slate-custool-engine-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("noda-custool-engine-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("TintStep.custools");
         definition.save(&path).unwrap();
@@ -7202,7 +9008,7 @@ mod tests {
     #[test]
     fn file_in_proxy_keeps_transform_aligned_with_full_render() {
         let mut path = std::env::temp_dir();
-        path.push(format!("slate-filein-proxy-{}.png", std::process::id()));
+        path.push(format!("noda-filein-proxy-{}.png", std::process::id()));
         image::RgbaImage::from_raw(64, 32, Image::filled(64, 32, [1.0, 0.5, 0.0, 1.0]).to_rgba8(0.0, 1.0, 0))
             .unwrap()
             .save(&path)
@@ -7299,6 +9105,166 @@ mod tests {
         let full = renderer.render(&g, file, 1, &full_fmt).unwrap();
         assert_eq!((full.w, full.h), (64, 32), "export-scale decode stays native");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn capped_preview_keeps_its_size_on_cache_hits_and_after_full_render() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("noda-filein-preview-size-{}.png", std::process::id()));
+        image::RgbaImage::from_raw(
+            64,
+            32,
+            Image::filled(64, 32, [1.0, 0.5, 0.0, 1.0])
+                .to_rgba8(0.0, 1.0, 0),
+        )
+        .unwrap()
+        .save(&path)
+        .unwrap();
+
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        g.node_mut(file)
+            .unwrap()
+            .set_text("path", &path.to_string_lossy());
+
+        let proxy_fmt = Format {
+            width: 32,
+            height: 16,
+            ..Format::default()
+        };
+        let full_fmt = Format {
+            width: 64,
+            height: 32,
+            ..Format::default()
+        };
+        let mut renderer = Renderer::new();
+        renderer.set_preview_scale(0.5);
+        renderer.set_file_decode_limit(Some(16));
+
+        let first = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!((first.w, first.h), (16, 8));
+        // A cache hit on a capped preview must return the same interaction
+        // size; shrinking it a second time made the viewer drop to half size
+        // on the next drag tick until the delayed full rebuild.
+        let hit = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!(
+            (hit.w, hit.h),
+            (16, 8),
+            "capped preview cache hits must keep their size"
+        );
+
+        renderer.set_preview_scale(1.0);
+        renderer.clear();
+        let full = renderer.render(&g, file, 1, &full_fmt).unwrap();
+        assert_eq!((full.w, full.h), (64, 32));
+
+        renderer.set_preview_scale(0.5);
+        renderer.clear();
+        let after_full = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!(
+            (after_full.w, after_full.h),
+            (16, 8),
+            "a preview after a full render keeps the interaction size"
+        );
+        let after_full_hit = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!((after_full_hit.w, after_full_hit.h), (16, 8));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn uncapped_preview_resizes_full_cache_entries_consistently() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("noda-filein-uncapped-size-{}.png", std::process::id()));
+        image::RgbaImage::from_raw(
+            32,
+            16,
+            Image::filled(32, 16, [1.0, 0.5, 0.0, 1.0])
+                .to_rgba8(0.0, 1.0, 0),
+        )
+        .unwrap()
+        .save(&path)
+        .unwrap();
+
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        g.node_mut(file)
+            .unwrap()
+            .set_text("path", &path.to_string_lossy());
+
+        let proxy_fmt = Format {
+            width: 16,
+            height: 8,
+            ..Format::default()
+        };
+        let full_fmt = Format {
+            width: 32,
+            height: 16,
+            ..Format::default()
+        };
+        let mut renderer = Renderer::new();
+        renderer.set_preview_scale(1.0);
+        renderer.set_file_decode_limit(Some(64));
+        let full = renderer.render(&g, file, 1, &full_fmt).unwrap();
+        assert_eq!((full.w, full.h), (32, 16));
+
+        renderer.set_preview_scale(0.5);
+        renderer.clear();
+        let first = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!((first.w, first.h), (16, 8));
+        let hit = renderer.render(&g, file, 1, &proxy_fmt).unwrap();
+        assert_eq!((hit.w, hit.h), (16, 8));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn file_in_reads_a_generated_proxy_only_during_interaction() {
+        let dir = std::env::temp_dir().join(format!("noda-proxy-read-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let source = dir.join("plate.png");
+        let write = |path: &Path, w: u32, h: u32, rgb: [f32; 3]| {
+            let mut px = Image::new(w as usize, h as usize);
+            for p in &mut px.px {
+                *p = [rgb[0], rgb[1], rgb[2], 1.0];
+            }
+            image::RgbaImage::from_raw(w, h, px.to_rgba8(0.0, 1.0, 0))
+                .unwrap()
+                .save(path)
+                .unwrap();
+        };
+        write(&source, 64, 32, [1.0, 0.0, 0.0]);
+        let proxy = file_proxy::proxy_path(&source, 2, &dir.to_string_lossy());
+        write(&proxy, 32, 16, [0.0, 1.0, 0.0]);
+
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        let node = g.node_mut(file).unwrap();
+        node.set_text("path", &source.to_string_lossy());
+        node.param_mut("proxy").unwrap().value = crate::model::Value::Bool(true);
+        node.param_mut("proxy_scale").unwrap().value = crate::model::Value::Enum(1);
+        node.set_text("proxy_folder", &dir.to_string_lossy());
+
+        let mut renderer = Renderer::new();
+        renderer.set_preview_scale(0.5);
+        renderer.set_file_decode_limit(Some(16));
+        let fmt = Format { width: 16, height: 8, ..Format::default() };
+        let preview = renderer.render(&g, file, 1, &fmt).unwrap();
+        assert_eq!((preview.w, preview.h), (16, 8));
+        assert!(
+            preview.pixel_at(8, 4)[1] > 0.9 && preview.pixel_at(8, 4)[0] < 0.1,
+            "interaction must read the green proxy, not the red source"
+        );
+        assert_eq!(renderer.source_size(&source.to_string_lossy()), Some((64, 32)));
+
+        renderer.set_preview_scale(1.0);
+        renderer.clear();
+        let full_fmt = Format { width: 64, height: 32, ..Format::default() };
+        let full = renderer.render(&g, file, 1, &full_fmt).unwrap();
+        assert!(
+            full.pixel_at(32, 16)[0] > 0.9 && full.pixel_at(32, 16)[1] < 0.1,
+            "full renders must ignore proxies and read the original"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -7414,6 +9380,30 @@ mod tests {
         ];
         assert!((retime_warp_value(&points, 0.25) - 0.5).abs() < 1e-6);
         assert!((retime_warp_value(&points, 0.75) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn retime_bezier_handles_change_the_curve_but_legacy_points_stay_linear() {
+        let mut first = MaskPoint::new([0.0, 0.0], 0.0);
+        first.out_handle = [0.2, 0.4];
+        let mut last = MaskPoint::new([1.0, 0.0], 0.0);
+        last.in_handle = [-0.2, 0.4];
+        let bezier = vec![first, last];
+        let legacy = vec![
+            MaskPoint::new([0.0, 0.0], 0.0),
+            MaskPoint::new([1.0, 0.0], 0.0),
+        ];
+
+        assert!(retime_point_is_bezier(&bezier[0]));
+        assert!(!retime_point_is_bezier(&legacy[0]));
+        assert!((retime_warp_value(&legacy, 0.5)).abs() < 1e-6);
+        let lifted = retime_warp_value(&bezier, 0.5);
+        assert!(lifted > 0.25, "bezier handle should lift the midpoint: {lifted}");
+
+        let samples = retime_warp_samples(&bezier, 8);
+        assert_eq!(samples.first().copied(), Some([0.0, 0.0]));
+        assert_eq!(samples.last().copied(), Some([1.0, 0.0]));
+        assert!(samples.iter().any(|p| p[1] > 0.25));
     }
 
     #[test]
@@ -7592,7 +9582,7 @@ mod tests {
         sub.graph.connect(source, viewer, 0).unwrap();
         sub.viewer = Some(viewer);
         let mut path = std::env::temp_dir();
-        path.push(format!("slate-precomp-{}.slt", std::process::id()));
+        path.push(format!("noda-precomp-{}.noda", std::process::id()));
         sub.save(&path).unwrap();
 
         let mut g = Graph::new();
@@ -7684,6 +9674,20 @@ mod tests {
     }
 
     #[test]
+    fn relight3d_resolves_the_camera_wired_into_its_camera_socket() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let camera = g.add_node(NodeKind::Camera3D, [0.0, 0.0]);
+        g.node_mut(camera).unwrap().set_f("translate_x", 4.0);
+        let relight = g.add_node(NodeKind::Relight3D, [200.0, 0.0]);
+        g.connect(camera, relight, 1).unwrap();
+        let node = g.node(relight).unwrap();
+        let (camera_model, warning) = relight3d_camera(&g, node, 0, &fmt);
+        assert!(warning.is_none());
+        assert!((camera_model.position().x - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
     fn degrain_renderer_reads_clamped_neighbour_frames() {
         let mut fmt = tiny_format();
         fmt.start = 0;
@@ -7703,6 +9707,9 @@ mod tests {
             node.param_mut("temporal_amount").unwrap().value = Value::Float(1.0);
             node.param_mut("motion_threshold").unwrap().value = Value::Float(1.0);
             node.param_mut("spatial_amount").unwrap().value = Value::Float(0.0);
+            // This regression is about neighbour clamping, not the new global
+            // flicker compensation. Keep the legacy averaging behaviour here.
+            node.param_mut("flicker_amount").unwrap().value = Value::Float(0.0);
         }
         g.connect(bg, degrain, 0).unwrap();
         let mut renderer = Renderer::new();
@@ -7710,6 +9717,37 @@ mod tests {
         let out = renderer.render(&g, degrain, 1, &fmt).unwrap();
         assert!((source.px[0][0] - 0.0).abs() < 1e-5);
         assert!((out.px[0][0] - 0.5).abs() < 1e-5, "{:?}", out.px[0]);
+    }
+
+    #[test]
+    fn deform_node_routes_all_four_tabs_through_the_renderer() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let ramp = g.add_node(NodeKind::Ramp, [0.0, 0.0]);
+        let deform = g.add_node(NodeKind::Deform, [200.0, 0.0]);
+        g.connect(ramp, deform, 0).unwrap();
+        let mut renderer = Renderer::new();
+        let source = renderer.render(&g, ramp, 0, &fmt).unwrap();
+
+        for mode in 0..4 {
+            {
+                let node = g.node_mut(deform).unwrap();
+                node.param_mut("deformer").unwrap().value = Value::Enum(mode);
+                node.param_mut("mix").unwrap().value = Value::Float(1.0);
+                node.param_mut("strength").unwrap().value = Value::Float(1.0);
+            }
+            renderer.invalidate_from(&g, deform);
+            let out = renderer.render(&g, deform, 0, &fmt).unwrap();
+            assert_eq!((out.w, out.h), (fmt.width as usize, fmt.height as usize));
+            assert!(
+                out.px.iter().all(|p| p.iter().all(|v| v.is_finite())),
+                "mode {} produced non-finite pixels",
+                mode
+            );
+            if mode >= 2 {
+                assert_ne!(out.px, source.px, "mode {} did not deform the ramp", mode);
+            }
+        }
     }
 
     #[test]
@@ -7874,7 +9912,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("compfactory_filein_cache.mp4");
+        let path = dir.join("noda_filein_cache.mp4");
         let mut writer =
             MovieWriter::new(path.to_str().unwrap(), OutputFormat::H264, 32, 18, 25.0).unwrap();
         for i in 0..6 {
@@ -7960,6 +9998,93 @@ mod tests {
         let blurred = r.render(&g, transform, 2, &fmt).unwrap();
         assert_ne!(sharp.px, blurred.px, "shutter must smear the moving plate");
         assert!(blurred.px.iter().any(|p| p[3] > 0.0), "blur must keep pixels");
+    }
+
+    #[test]
+    fn cached_image_for_size_reuses_a_differently_keyed_render() {
+        let mut r = Renderer::new();
+        let image = Arc::new(Image::filled(64, 32, [0.2, 0.4, 0.6, 1.0]));
+        let key = (42, 7, 1, 1);
+        r.cache.insert(key, image.clone());
+        r.cache_order.push_back(key);
+        r.cache_bytes += image_bytes(&image);
+
+        let hit = r.cached_image_for_size(42, 7, 64, 32).expect("size cache hit");
+        assert!(Arc::ptr_eq(&hit, &image));
+        assert!(r.cached_image_for_size(42, 7, 32, 64).is_none());
+        assert!(r.cached_image_for_size(42, 8, 64, 32).is_none());
+        assert!(r.cached_image_for_size(43, 7, 64, 32).is_none());
+    }
+
+    #[test]
+    fn static_prefix_checkpoint_survives_a_frame_change() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let reformat = g.add_node(NodeKind::Reformat, [100.0, 0.0]);
+        g.connect(bg, reformat, 0).unwrap();
+
+        // Reformat's FHD preset creates a ~33 MB image even from a tiny
+        // format, so give the snapshot cache enough room to keep it.
+        let mut r = Renderer::with_limits(128 * 1024 * 1024, 4 * 1024 * 1024);
+        let first = r.render(&g, reformat, 1, &fmt).unwrap();
+        assert_eq!(r.checkpoints.len(), 1, "static Reformat must be snapshotted");
+
+        // Drop the upstream frame cache without touching the checkpoint. The
+        // next frame must be served by the snapshot and must not rebuild bg.
+        let bg_key = (bg, 1, fmt.width as u32, fmt.height as u32);
+        r.cache.remove(&bg_key);
+        r.cache_order.retain(|k| *k != bg_key);
+
+        let second = r.render(&g, reformat, 2, &fmt).unwrap();
+        assert_eq!(first.px, second.px);
+        assert!(
+            !r.cache.keys().any(|k| k.0 == bg),
+            "a static prefix must not be re-evaluated on the next frame"
+        );
+    }
+
+    #[test]
+    fn animated_prefix_is_not_checkpointed() {
+        use crate::model::Interp;
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let p = g.node_mut(bg).unwrap().param_mut("color").unwrap();
+        p.set_key(1.0, Value::Color([1.0, 0.0, 0.0, 1.0]), Interp::Linear);
+        p.set_key(2.0, Value::Color([0.0, 1.0, 0.0, 1.0]), Interp::Linear);
+        let reformat = g.add_node(NodeKind::Reformat, [100.0, 0.0]);
+        g.connect(bg, reformat, 0).unwrap();
+
+        let mut r = Renderer::with_limits(128 * 1024 * 1024, 4 * 1024 * 1024);
+        let first = r.render(&g, reformat, 1, &fmt).unwrap();
+        let second = r.render(&g, reformat, 2, &fmt).unwrap();
+        assert_ne!(first.px, second.px, "keyed colour must still animate");
+        assert!(
+            r.checkpoints.is_empty(),
+            "a time-dependent prefix must keep using frame-addressed cache"
+        );
+    }
+
+    #[test]
+    fn editing_an_upstream_node_drops_the_snapshot() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let merge = g.add_node(NodeKind::Merge, [100.0, 0.0]);
+        g.connect(bg, merge, 0).unwrap();
+
+        let mut r = Renderer::with_limits(4 * 1024 * 1024, 4 * 1024 * 1024);
+        let before = r.render(&g, merge, 1, &fmt).unwrap();
+        assert_eq!(r.checkpoints.len(), 1, "static Merge must be snapshotted");
+
+        g.node_mut(bg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([0.0, 1.0, 0.0, 1.0]);
+        r.invalidate_from(&g, bg);
+        assert!(r.checkpoints.is_empty(), "an edit must invalidate snapshots");
+
+        let after = r.render(&g, merge, 1, &fmt).unwrap();
+        assert_ne!(before.px, after.px);
     }
 
 }

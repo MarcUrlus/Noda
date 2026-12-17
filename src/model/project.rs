@@ -125,7 +125,9 @@ impl Format {
 ///     written before the mesh path keep `Geometry = Legacy`.
 /// 25: Particle3D gained the Fyrox-style emitter. Older comps are pinned to
 ///     `Model = Legacy` so their particle renders are unchanged.
-pub const PROJECT_VERSION: u32 = 25;
+/// 26: HueCurves was retired. Old nodes are rewritten as AdjustHSV with their
+///     hue, saturation, gain and Mix mapped onto the equivalent controls.
+pub const PROJECT_VERSION: u32 = 26;
 
 /// Rename only default 3D node names such as `Camera 3D` or `Camera 3D12`.
 /// A custom name that merely contains the old words is deliberately preserved.
@@ -269,6 +271,55 @@ fn migrate_transform_node(node: &mut Node) {
     }
 }
 
+/// HueCurves was retired: its hue rotation, saturation and gain are already
+/// covered by AdjustHSV. Convert old nodes so existing comps keep their look:
+/// the multiplicative Saturation and Gain become AdjustHSV's additive
+/// Saturation and Value offsets, and the old Mix becomes universal Strength.
+fn migrate_hue_curves_node(node: &mut Node) {
+    if node.kind != NodeKind::HueCurves {
+        return;
+    }
+    let saved = node.params.clone();
+    node.kind = NodeKind::AdjustHSV;
+    let defaults = NodeKind::AdjustHSV.default_params();
+    let valid: Vec<String> = defaults.iter().map(|p| p.key.clone()).collect();
+    node.params.retain(|p| valid.contains(&p.key));
+    for param in defaults {
+        if !node.params.iter().any(|p| p.key == param.key) {
+            node.params.push(param);
+        }
+    }
+    let transfer = |from: &str,
+                    to: &str,
+                    map: &dyn Fn(f32) -> f32,
+                    node: &mut Node| {
+        let Some(source) = saved.iter().find(|p| p.key == from) else {
+            return;
+        };
+        let Some(target) = node.params.iter_mut().find(|p| p.key == to) else {
+            return;
+        };
+        target.value = Value::Float(map(source.value.as_f32()));
+        target.keys = source
+            .keys
+            .iter()
+            .map(|key| {
+                let mut key = key.clone();
+                key.value = Value::Float(map(key.value.as_f32()));
+                key
+            })
+            .collect();
+        target.expression = source.expression.clone();
+        target.expression_language = source.expression_language;
+    };
+    let identity = |v: f32| v;
+    let multiplicative_to_additive = |v: f32| v - 1.0;
+    transfer("hue", "hue", &identity, node);
+    transfer("sat", "sat", &multiplicative_to_additive, node);
+    transfer("gain", "val", &multiplicative_to_additive, node);
+    transfer("mix", "strength", &identity, node);
+}
+
 /// Read the amount from a legacy literal `wiggle(freq, amount, ...)` so an
 /// artist's chosen strength survives the move to the shared control.
 fn legacy_wiggle_amount(expr: &str) -> Option<f32> {
@@ -359,7 +410,7 @@ fn repair_grid_warp_mesh(node: &mut Node) {
     }
     let cols = node.i("columns").clamp(2, 16) as usize;
     let rows = node.i("rows").clamp(2, 16) as usize;
-    let degenerate = match node.param("points").map(|param| &param.value) {
+    let (collapsed, out_of_cell) = match node.param("points").map(|param| &param.value) {
         Some(Value::Points(points)) if points.len() == cols * rows => {
             let same = |a: &MaskPoint, b: &MaskPoint| {
                 (a.pos[0] - b.pos[0]).abs() < 1e-4
@@ -384,19 +435,30 @@ fn repair_grid_warp_mesh(node: &mut Node) {
                     }
                 }
             }
-            collapsed || points.iter().any(|point| {
-                !point.pos[0].is_finite()
-                    || !point.pos[1].is_finite()
-                    || point.pos[0].abs() > 2.0
-                    || point.pos[1].abs() > 2.0
-            })
+            let clamped = node::clamp_grid_warp_points(points, cols, rows);
+            let out_of_cell = clamped
+                .iter()
+                .zip(points)
+                .any(|(a, b)| (a.pos[0] - b.pos[0]).abs() > 1e-6 || (a.pos[1] - b.pos[1]).abs() > 1e-6);
+            (collapsed, out_of_cell)
         }
-        _ => true,
+        _ => (true, false),
     };
-    if degenerate {
+    if collapsed {
         if let Some(param) = node.param_mut("points") {
             param.value = Value::Points(node::grid_warp_points(cols, rows));
             param.keys.clear();
+        }
+    } else if out_of_cell {
+        if let Some(param) = node.param_mut("points") {
+            if let Value::Points(points) = &param.value {
+                param.value = Value::Points(node::clamp_grid_warp_points(points, cols, rows));
+            }
+            for key in &mut param.keys {
+                if let Value::Points(points) = &key.value {
+                    key.value = Value::Points(node::clamp_grid_warp_points(points, cols, rows));
+                }
+            }
         }
     }
 }
@@ -685,20 +747,22 @@ impl Project {
         // Older projects predate Mask inputs and the EXR channel parameter.
         // Bring them up to the current node definition instead of failing.
         for node in &mut project.graph.nodes {
-            // A collapsed GridWarp lattice can be written by an older build or
-            // by a bad resize, so repair it at every load, not only for legacy
-            // schema versions.
-            repair_grid_warp_mesh(node);
             // Move2D, Rotate and Scale became one Transform operator. Do this
             // before the generic schema pass so Scale's X/Y are read as
             // scale factors rather than translation.
             if legacy_project {
                 migrate_transform_node(node);
+                migrate_hue_curves_node(node);
                 migrate_grid_warp_wiggle_v18(node);
                 migrate_grid_warp_wiggle_to_pixels(node, &project.format, project.loaded_version);
                 migrate_three_d_display_name(node);
                 migrate_text3d_geometry(node);
             }
+            // A collapsed or over-displaced GridWarp lattice can be written by
+            // an older build, a bad resize or a baked wiggle. Repair it after
+            // legacy migrations so the v18 repair can still see the original
+            // runaway mesh instead of a pre-clamped one.
+            repair_grid_warp_mesh(node);
             // Text used to store its font as an index into a hard-coded list.
             // Convert that index to the closest installed face before the
             // generic schema pass sees the new text parameter.
@@ -788,10 +852,7 @@ impl Project {
             // Variadic kinds keep their per-node input count; other kinds have
             // a fixed slot layout defined by NodeKind.
             let slots = match node.kind {
-                NodeKind::Switch => node.inputs.len().clamp(
-                    super::graph::SWITCH_MIN_INPUTS,
-                    super::graph::SWITCH_MAX_INPUTS,
-                ),
+                NodeKind::Switch => node.inputs.len().max(super::graph::SWITCH_MIN_INPUTS),
                 NodeKind::Scene3D => node.inputs.len().clamp(
                     super::graph::SCENE_MIN_INPUTS,
                     super::graph::SCENE_MAX_INPUTS,
@@ -1077,7 +1138,6 @@ impl Project {
             if node.kind == NodeKind::Switch {
                 let last = node.inputs.len().saturating_sub(1) as i32;
                 if let Some(p) = node.param_mut("which") {
-                    p.max = last as f32;
                     p.value = Value::Int(p.value.as_i32().clamp(0, last));
                     for key in &mut p.keys {
                         key.value = Value::Int(key.value.as_i32().clamp(0, last));
@@ -1191,6 +1251,31 @@ impl Project {
             .collect();
         for id in transform_names {
             let name = project.graph.unique_name("Transform");
+            if let Some(node) = project.graph.node_mut(id) {
+                node.name = name;
+            }
+        }
+        // Retired HueCurves nodes were converted to AdjustHSV above; give them
+        // a matching name while keeping their numeric suffix where possible.
+        let hue_names: Vec<(NodeId, String)> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| legacy_project && n.name.starts_with("HueCurves"))
+            .map(|n| (n.id, n.name.clone()))
+            .collect();
+        for (id, old) in hue_names {
+            let suffix = old.strip_prefix("HueCurves").unwrap_or("");
+            let candidate = if suffix.is_empty() {
+                "AdjustHSV".to_string()
+            } else {
+                format!("AdjustHSV{}", suffix)
+            };
+            let name = if project.graph.nodes.iter().any(|n| n.name == candidate) {
+                project.graph.unique_name("AdjustHSV")
+            } else {
+                candidate
+            };
             if let Some(node) = project.graph.node_mut(id) {
                 node.name = name;
             }
@@ -1666,7 +1751,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_project.cfp");
+        let path = dir.join("legacy_project.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -1774,7 +1859,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_format.cfp");
+        let path = dir.join("legacy_format.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -1812,7 +1897,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_viewer_strength.cfp");
+        let path = dir.join("legacy_viewer_strength.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -1848,7 +1933,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_ramp.cfp");
+        let path = dir.join("legacy_ramp.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -1882,7 +1967,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_over.cfp");
+        let path = dir.join("legacy_over.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -1961,7 +2046,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("numeric_schema.cfp");
+        let path = dir.join("numeric_schema.noda");
         std::fs::write(&path, value.to_string()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2008,7 +2093,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("adjust_hsv_range.cfp");
+        let path = dir.join("adjust_hsv_range.noda");
         std::fs::write(&path, value.to_string()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2024,6 +2109,54 @@ mod tests {
         assert!(value.is_unbounded());
         assert_eq!(value.max, f32::MAX);
         assert_eq!(value.value.as_f32(), 0.75);
+    }
+
+    #[test]
+    fn legacy_hue_curves_node_loads_as_an_equivalent_adjust_hsv() {
+        let mut project = Project::default();
+        project.version = PROJECT_VERSION - 1;
+        let source = project.graph.add_node(NodeKind::Background, [0.0, 0.0]);
+        let legacy = project.graph.add_node(NodeKind::HueCurves, [150.0, 0.0]);
+        project.graph.connect(source, legacy, 0).unwrap();
+        {
+            let node = project.graph.node_mut(legacy).unwrap();
+            node.name = "HueCurves1".into();
+            node.set_f("hue", 30.0);
+            node.set_f("sat", 0.5);
+            node.set_f("gain", 2.0);
+            node.set_f("mix", 0.4);
+            let sat = node.param_mut("sat").unwrap();
+            sat.keys.push(crate::model::anim::Keyframe::new(
+                0.0,
+                Value::Float(0.25),
+            ));
+            sat.keys.push(crate::model::anim::Keyframe::new(
+                10.0,
+                Value::Float(1.5),
+            ));
+        }
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_hue_curves.noda");
+        std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
+        let loaded = Project::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        let node = loaded.graph.node(legacy).unwrap();
+        assert_eq!(node.kind, NodeKind::AdjustHSV);
+        assert_eq!(node.name, "AdjustHSV1");
+        assert!(!node.params.iter().any(|p| p.key == "mix"));
+        assert_eq!(node.f("hue"), 30.0);
+        assert!((node.f("sat") - (-0.5)).abs() < 1e-6, "0.5x saturation -> -0.5 offset");
+        assert!((node.f("val") - 1.0).abs() < 1e-6, "2x gain -> +1.0 value offset");
+        assert!((node.f("strength") - 0.4).abs() < 1e-6, "Mix maps to Strength");
+        let sat = node.param("sat").unwrap();
+        assert_eq!(sat.keys.len(), 2);
+        assert!((sat.keys[0].value.as_f32() - (-0.75)).abs() < 1e-6);
+        assert!((sat.keys[1].value.as_f32() - 0.5).abs() < 1e-6);
+        assert_eq!(loaded.version, PROJECT_VERSION);
     }
 
     #[test]
@@ -2046,7 +2179,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_noise_animation.slt");
+        let path = dir.join("legacy_noise_animation.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2080,7 +2213,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_text3d_geometry.slt");
+        let path = dir.join("legacy_text3d_geometry.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2105,7 +2238,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("current_text3d_geometry.slt");
+        let path = dir.join("current_text3d_geometry.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2134,7 +2267,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_particle3d_native.slt");
+        let path = dir.join("legacy_particle3d_native.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2185,7 +2318,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_draw_mask.cfp");
+        let path = dir.join("legacy_draw_mask.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2221,7 +2354,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_roto_feather.cfp");
+        let path = dir.join("legacy_roto_feather.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2384,7 +2517,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_transform.cfp");
+        let path = dir.join("legacy_transform.noda");
         std::fs::write(&path, serde_json::to_string(&project).unwrap()).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2482,7 +2615,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_tracker.cfp");
+        let path = dir.join("legacy_tracker.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2531,7 +2664,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_defocus_z.cfp");
+        let path = dir.join("legacy_defocus_z.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2569,7 +2702,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_depth_map_provider.cfp");
+        let path = dir.join("legacy_depth_map_provider.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2601,7 +2734,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_depth_map_method.cfp");
+        let path = dir.join("legacy_depth_map_method.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2627,7 +2760,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_roto_source.cfp");
+        let path = dir.join("legacy_roto_source.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2652,7 +2785,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chosen_path_output.cfp");
+        let path = dir.join("chosen_path_output.noda");
 
         let mut project = Project::default();
         project.graph.add_node(NodeKind::Tracking2D, [0.0, 0.0]);
@@ -2695,7 +2828,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_color_lookup.cfp");
+        let path = dir.join("legacy_color_lookup.noda");
         project.save(&path).unwrap();
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -2757,7 +2890,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_natron_nodes.cfp");
+        let path = dir.join("legacy_natron_nodes.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2805,7 +2938,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_text_font.cfp");
+        let path = dir.join("legacy_text_font.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2852,7 +2985,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_shuffle_channels.cfp");
+        let path = dir.join("legacy_shuffle_channels.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2915,7 +3048,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_shuffle_layer.cfp");
+        let path = dir.join("legacy_shuffle_layer.noda");
         std::fs::write(&path, value.to_string()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -2979,8 +3112,8 @@ mod tests {
             .join("test-data")
             .join(format!("atomic_save_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("atomic.shk");
-        let backup_path = dir.join("atomic.shk.bak");
+        let path = dir.join("atomic.noda");
+        let backup_path = dir.join("atomic.noda.bak");
 
         let mut first = Project::demo();
         first.name = "first".into();
@@ -2999,7 +3132,7 @@ mod tests {
 
     #[test]
     fn future_project_version_is_rejected_without_touching_the_source() {
-        let path = corrupt_fixture("future_version.shk");
+        let path = corrupt_fixture("future_version.noda");
         let before = fs::read(&path).unwrap();
         let error = Project::load(&path).unwrap_err();
         assert!(error.contains("newer than this build"), "{}", error);
@@ -3009,7 +3142,7 @@ mod tests {
 
     #[test]
     fn unknown_node_is_skipped_and_other_nodes_survive() {
-        let path = corrupt_fixture("bad_node.shk");
+        let path = corrupt_fixture("bad_node.noda");
         let before = fs::read(&path).unwrap();
         assert!(Project::load(&path).is_err());
 
@@ -3025,7 +3158,7 @@ mod tests {
 
     #[test]
     fn truncated_project_recovers_complete_nodes() {
-        let path = corrupt_fixture("truncated.shk");
+        let path = corrupt_fixture("truncated.noda");
         let before = fs::read(&path).unwrap();
         assert!(Project::load(&path).is_err());
 
@@ -3039,7 +3172,7 @@ mod tests {
 
     #[test]
     fn missing_format_uses_defaults_and_keeps_nodes() {
-        let path = corrupt_fixture("missing_fields.shk");
+        let path = corrupt_fixture("missing_fields.noda");
         assert!(Project::load(&path).is_err());
 
         let report = Project::load_recovered(&path).unwrap();
@@ -3075,7 +3208,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("legacy_grid_warp_wiggle.slt");
+        let path = dir.join("legacy_grid_warp_wiggle.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -3116,7 +3249,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("version18_grid_warp_wiggle.slt");
+        let path = dir.join("version18_grid_warp_wiggle.noda");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 
         let loaded = Project::load(&path).unwrap();
@@ -3209,9 +3342,28 @@ mod tests {
             node.param_mut("points").unwrap().value = Value::Points(points);
         }
 
-        let loaded = round_trip_current_project(&project, "collapsed_grid_warp_mesh.slt");
+        let loaded = round_trip_current_project(&project, "collapsed_grid_warp_mesh.noda");
         let node = loaded.graph.node(id).unwrap();
         assert_eq!(node.points("points"), node::grid_warp_points(7, 4));
+    }
+
+    #[test]
+    fn over_displaced_grid_warp_points_are_clamped_on_load() {
+        let mut project = Project::default();
+        let id = project.graph.add_node(NodeKind::GridWarp, [0.0, 0.0]);
+        {
+            let node = project.graph.node_mut(id).unwrap();
+            let mut points = node.points("points");
+            points[2].pos = [0.272_948_7, 0.221_207_05];
+            node.param_mut("points").unwrap().value = Value::Points(points);
+        }
+
+        let loaded = round_trip_current_project(&project, "over_displaced_grid_warp_mesh.noda");
+        let node = loaded.graph.node(id).unwrap();
+        let points = node.points("points");
+        let max_dy = node::GRID_WARP_CELL_EXCURSION / 3.0;
+        assert!((points[2].pos[1] - max_dy).abs() < 1e-6);
+        assert!((points[2].pos[0] - 0.272_948_7).abs() < 1e-6);
     }
 
     #[test]
@@ -3221,14 +3373,14 @@ mod tests {
         {
             let node = project.graph.node_mut(id).unwrap();
             let mut points = node.points("points");
-            points[11].pos = [0.52, 0.31];
+            points[11].pos = [0.58, 0.31];
             node.param_mut("points").unwrap().value = Value::Points(points);
         }
 
-        let loaded = round_trip_current_project(&project, "deformed_grid_warp_mesh.slt");
+        let loaded = round_trip_current_project(&project, "deformed_grid_warp_mesh.noda");
         let node = loaded.graph.node(id).unwrap();
         let points = node.points("points");
-        assert!((points[11].pos[0] - 0.52).abs() < 1e-6);
+        assert!((points[11].pos[0] - 0.58).abs() < 1e-6);
         assert!((points[11].pos[1] - 0.31).abs() < 1e-6);
     }
 
@@ -3244,7 +3396,7 @@ mod tests {
             param.value = Value::Enum(1);
         }
 
-        let loaded = round_trip_current_project(&project, "uv_mapping_rename.slt");
+        let loaded = round_trip_current_project(&project, "uv_mapping_rename.noda");
         let param = loaded.graph.node(id).unwrap().param("uv_mapping").unwrap();
         assert_eq!(
             param.options,
@@ -3288,7 +3440,7 @@ mod tests {
         project.graph.node_mut(hub).unwrap().inputs = vec![Some(card), Some(cam), None];
         project.graph.node_mut(render).unwrap().inputs = vec![Some(hub), Some(cam), None];
 
-        let path = write_legacy("legacy_scene_cam.slt", &project);
+        let path = write_legacy("legacy_scene_cam.noda", &project);
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
 
@@ -3310,7 +3462,7 @@ mod tests {
         let render = project.graph.add_node(NodeKind::ScanlineRender, [400.0, 0.0]);
         project.graph.node_mut(render).unwrap().inputs = vec![Some(card), Some(cam), None];
 
-        let path = write_legacy("legacy_render_no_hub.slt", &project);
+        let path = write_legacy("legacy_render_no_hub.noda", &project);
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
 
@@ -3330,7 +3482,7 @@ mod tests {
         // Pre-v22 3D Model had no sockets at all.
         project.graph.node_mut(model).unwrap().inputs = vec![];
 
-        let path = write_legacy("legacy_model_material.slt", &project);
+        let path = write_legacy("legacy_model_material.noda", &project);
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
 
@@ -3348,7 +3500,7 @@ mod tests {
         let node = project.graph.node_mut(render).unwrap();
         node.params.retain(|p| p.key != "backend");
 
-        let path = write_legacy("legacy_render_backend.slt", &project);
+        let path = write_legacy("legacy_render_backend.noda", &project);
         let loaded = Project::load(&path).unwrap();
         std::fs::remove_file(path).unwrap();
 

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::engine::Image;
+use crate::engine::{AlphaState, Image};
 use exr::meta::attribute::AttributeValue;
 use exr::prelude::*;
 
@@ -191,10 +191,19 @@ fn rgba(image: &ExrImage, premultiply: bool) -> std::result::Result<Image, Strin
         // Match the leaf name case-insensitively: standard EXRs use `R/G/B/A`,
         // Blender uses `ViewLayer.Combined.R`, and some DCCs write lowercase.
         let find = |name: &str| {
-            channels.iter().find(|c| {
-                let full = c.name.to_string();
-                channel_leaf(&full).eq_ignore_ascii_case(name)
-            })
+            // Prefer the true top-level R/G/B/A channels. Some renderers write
+            // both `R` and a `Color.R` AOV into the same unnamed EXR layer;
+            // sorting the channel list puts `Color.R` first, so a leaf-only
+            // match used to display the colour AOV instead of the beauty pass.
+            channels
+                .iter()
+                .find(|c| c.name.to_string().eq_ignore_ascii_case(name))
+                .or_else(|| {
+                    channels.iter().find(|c| {
+                        let full = c.name.to_string();
+                        channel_leaf(&full).eq_ignore_ascii_case(name)
+                    })
+                })
         };
         let (Some(r), Some(g), Some(b)) = (find("R"), find("G"), find("B")) else {
             continue;
@@ -205,6 +214,15 @@ fn rgba(image: &ExrImage, premultiply: bool) -> std::result::Result<Image, Strin
         let bs = samples(b);
         let (w, h) = (layer.size.x(), layer.size.y());
         let mut out = Image::new(w, h);
+        if alpha.is_some() {
+            out.alpha_state = if premultiply {
+                AlphaState::Premultiplied
+            } else {
+                AlphaState::Straight
+            };
+        } else {
+            out.alpha_state = AlphaState::Opaque;
+        }
         for (i, p) in out.px.iter_mut().enumerate() {
             let a = alpha
                 .as_ref()
@@ -228,7 +246,7 @@ fn extract_channel(image: &ExrImage, name: &str) -> std::result::Result<Image, S
         .ok_or_else(|| format!("no EXR channel '{}'", name))?;
     let values = samples(channel);
     let (w, h) = (layer.size.x(), layer.size.y());
-    let mut out = Image::new(w, h);
+    let mut out = Image::new(w, h).with_alpha_state(AlphaState::Opaque);
     for (i, p) in out.px.iter_mut().enumerate() {
         let v = values.get(i).copied().unwrap_or(0.0);
         *p = [v, v, v, 1.0];
@@ -548,7 +566,7 @@ mod tests {
             .join("target")
             .join("test-data");
         std::fs::create_dir_all(&dir).unwrap();
-        dir.join(format!("compfactory_{}.exr", name))
+        dir.join(format!("noda_{}.exr", name))
     }
 
     fn write_sample(path: &PathBuf) {
@@ -569,6 +587,44 @@ mod tests {
             .write()
             .to_file(path)
             .expect("write test EXR");
+    }
+
+    fn write_beauty_and_color_sample(path: &PathBuf) {
+        let channels = AnyChannels::sort(SmallVec::from_vec(vec![
+            AnyChannel::new("Color.R", FlatSamples::F32(vec![1.0; 4])),
+            AnyChannel::new("Color.G", FlatSamples::F32(vec![1.0; 4])),
+            AnyChannel::new("Color.B", FlatSamples::F32(vec![1.0; 4])),
+            AnyChannel::new("A", FlatSamples::F32(vec![0.25, 0.75, 0.5, 1.0])),
+            AnyChannel::new("B", FlatSamples::F32(vec![0.6; 4])),
+            AnyChannel::new("G", FlatSamples::F32(vec![0.5; 4])),
+            AnyChannel::new("R", FlatSamples::F32(vec![0.1, 0.2, 0.3, 0.4])),
+        ]));
+        let layer = Layer::new(
+            (2, 2),
+            LayerAttributes::default(),
+            Encoding::FAST_LOSSLESS,
+            channels,
+        );
+        exr::image::Image::from_layer(layer)
+            .write()
+            .to_file(path)
+            .expect("write test EXR");
+    }
+
+    #[test]
+    fn default_rgba_prefers_top_level_beauty_over_an_alphabetically_first_color_aov() {
+        let path = sample_file("beauty_before_color");
+        write_beauty_and_color_sample(&path);
+        let p = path.to_str().unwrap();
+
+        let names = channel_names(p).unwrap();
+        assert!(names.iter().position(|n| n == "Color.R").unwrap()
+            < names.iter().position(|n| n == "R").unwrap());
+
+        let rgba = load(p, None, false).unwrap();
+        assert_eq!(rgba.pixel_at(0, 0), [0.1, 0.5, 0.6, 0.25]);
+        assert_eq!(rgba.pixel_at(1, 0), [0.2, 0.5, 0.6, 0.75]);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

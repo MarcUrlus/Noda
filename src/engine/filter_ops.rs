@@ -5,7 +5,7 @@
 //! convolution helpers below are private so this module does not depend on any
 //! existing implementation details.
 
-use super::Image;
+use super::{AlphaState, Image};
 use rayon::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -56,6 +56,7 @@ fn straight_image(img: &Image) -> Image {
             }
         }
     });
+    out.alpha_state = AlphaState::Straight;
     out
 }
 
@@ -68,6 +69,7 @@ fn premultiply_image(img: &Image) -> Image {
             p[c] = finite_or(p[c] * a, 0.0);
         }
     });
+    out.alpha_state = AlphaState::Premultiplied;
     out
 }
 

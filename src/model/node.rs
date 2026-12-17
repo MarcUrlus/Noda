@@ -1,7 +1,92 @@
 use serde::{Deserialize, Serialize};
 
-use super::graph::Node;
+use super::graph::{
+    Node, MULTIMERGE_BG_SLOT, MULTIMERGE_FG_START, MULTIMERGE_MAX_FOREGROUNDS,
+    MULTIMERGE_PAIR_STRIDE,
+};
 use super::param::{ExpressionLanguage, MaskPoint, Param, Value};
+
+/// Blend modes shared by Merge and each MultiMerge foreground. Keeping the
+/// list in one place stops the two nodes drifting apart.
+pub const MERGE_BLEND_OPTIONS: &[&str] = &[
+    "Over",
+    "In",
+    "Out",
+    "Atop",
+    "Xor",
+    "Plus",
+    "Minus",
+    "Multiply",
+    "Screen",
+    "Overlay",
+    "Darken",
+    "Lighten",
+    "Difference",
+    "Exclusion",
+    "Hard Light",
+    "Soft Light",
+    "Color Dodge",
+    "Color Burn",
+];
+
+/// Key of a MultiMerge foreground's blend knob. Foregrounds are zero-based.
+pub fn multimerge_blend_key(index: usize) -> String {
+    format!("fg{index}_blend")
+}
+
+/// Resolution presets offered by Reformat. Index 0 is the state of the custom
+/// Width/Height fields; every other entry writes both fields when selected.
+pub const REFORMAT_PRESET_OPTIONS: &[&str] = &[
+    "Custom", "480p", "576p", "720p", "1440p", "FHD", "2K", "UHD", "4K", "8K",
+];
+
+/// Reformat's Type modes. Scale was removed: resize by choosing a format, not
+/// by a separate multiplier pair.
+pub const REFORMAT_TYPE_OPTIONS: &[&str] = &[
+    "Project", "Box", "Width", "Height", "Fit", "Fill", "Distort",
+];
+
+pub fn reformat_preset_dimensions(index: usize) -> Option<(i32, i32)> {
+    match index {
+        1 => Some((854, 480)),
+        2 => Some((1024, 576)),
+        3 => Some((1280, 720)),
+        4 => Some((2560, 1440)),
+        5 => Some((1920, 1080)),
+        6 => Some((2048, 1080)),
+        7 => Some((3840, 2160)),
+        8 => Some((4096, 2160)),
+        9 => Some((7680, 4320)),
+        _ => None,
+    }
+}
+
+pub fn reformat_preset_index(width: i32, height: i32) -> usize {
+    (1..REFORMAT_PRESET_OPTIONS.len())
+        .find(|&i| reformat_preset_dimensions(i) == Some((width, height)))
+        .unwrap_or(0)
+}
+
+/// Key of a MultiMerge foreground's opacity knob. Foregrounds are zero-based.
+pub fn multimerge_opacity_key(index: usize) -> String {
+    format!("fg{index}_opacity")
+}
+
+/// Channel used by the matte paired with a MultiMerge foreground.
+pub fn multimerge_mask_channel_key(index: usize) -> String {
+    format!("fg{index}_mask_channel")
+}
+
+/// Invert flag of the matte paired with a MultiMerge foreground.
+pub fn multimerge_mask_invert_key(index: usize) -> String {
+    format!("fg{index}_mask_invert")
+}
+
+/// Number of foreground pairs in a MultiMerge with `slot_count` total inputs.
+pub fn multimerge_foreground_count(slot_count: usize) -> usize {
+    let pairs = slot_count.saturating_sub(MULTIMERGE_FG_START);
+    pairs / MULTIMERGE_PAIR_STRIDE + usize::from(pairs % MULTIMERGE_PAIR_STRIDE != 0)
+}
 
 /// Pattern and search windows are measured independently in image pixels.
 /// A two-channel param lets the viewer's edge handles change one axis without
@@ -54,6 +139,46 @@ pub fn grid_warp_points(cols: usize, rows: usize) -> Vec<MaskPoint> {
                     0.0,
                 )
             })
+        })
+        .collect()
+}
+
+/// Maximum excursion of a GridWarp point from its authored lattice position,
+/// in cells. Keeping every point inside its cell neighbourhood prevents the
+/// inverse solve from folding adjacent cells into each other.
+pub const GRID_WARP_CELL_EXCURSION: f32 = 0.6;
+
+/// Clamp an animated or damaged GridWarp mesh back around its authored grid.
+/// The renderer, the viewer overlay and project loading all use this same
+/// rule, so what the artist sees is what actually renders.
+pub fn clamp_grid_warp_points(points: &[MaskPoint], cols: usize, rows: usize) -> Vec<MaskPoint> {
+    let cols = cols.clamp(2, 16);
+    let rows = rows.clamp(2, 16);
+    if points.len() != cols * rows {
+        return points.to_vec();
+    }
+    let max_dx = GRID_WARP_CELL_EXCURSION / (cols - 1) as f32;
+    let max_dy = GRID_WARP_CELL_EXCURSION / (rows - 1) as f32;
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, point)| {
+            let authored_x = (i % cols) as f32 / (cols - 1) as f32;
+            let authored_y = (i / cols) as f32 / (rows - 1) as f32;
+            let mut out = point.clone();
+            out.pos = [
+                if point.pos[0].is_finite() {
+                    authored_x + (point.pos[0] - authored_x).clamp(-max_dx, max_dx)
+                } else {
+                    authored_x
+                },
+                if point.pos[1].is_finite() {
+                    authored_y + (point.pos[1] - authored_y).clamp(-max_dy, max_dy)
+                } else {
+                    authored_y
+                },
+            ];
+            out
         })
         .collect()
 }
@@ -427,7 +552,7 @@ fn lens_vec2_param(key: &str, label: &str, v: [f32; 2], min: f32, max: f32, step
 }
 
 /// Every operator class. Names follow the classic compositing vocabulary
-/// (Merge, HueCurves, Transform, FileIn ...) rather than Fusion's (Merge,
+/// (Merge, AdjustHSV, Transform, FileIn ...) rather than Fusion's (Merge,
 /// Blur, ColorCorrector, Loader) so the UI reads like the reference.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NodeKind {
@@ -442,6 +567,9 @@ pub enum NodeKind {
     DrawMask,
     /// Natron-style layered rotoscoping shape generator.
     Roto,
+    /// WizaM: classical stroke-guided matte extraction. V1 uses local colour
+    /// models and a graph cut; no AI model or network access is involved.
+    RotoBrush,
     Text,
     /// Pass-through node that locks the viewer to its input while other nodes
     /// are selected and edited.
@@ -458,6 +586,8 @@ pub enum NodeKind {
     Compress,
     Clamp,
     AdjustHSV,
+    /// Legacy node kept only so old projects deserialize. Migrated to
+    /// AdjustHSV on load; it is no longer offered in the tool catalog.
     HueCurves,
     ColorCorrect,
     ColorSpace,
@@ -492,10 +622,12 @@ pub enum NodeKind {
     Soften,
     /// Warp an image through an editable spline grid drawn on the viewer.
     GridWarp,
+    /// Four-tab deformer combining Heat Distortion, IDistort, Wobble and Wave.
+    Deform,
     /// Displace pixels with an evolving procedural noise field.
     HeatDistortion,
     /// Natron LensDistortion-style radial/anamorphic lens warp. The misspelled
-    /// class name matches Slate's historical `HeatDistorsion` asset naming.
+    /// class name matches Noda's historical `HeatDistorsion` asset naming.
     LensDistorsion,
     /// Natron STMap-style remap driven by normalized U/V values.
     STMap,
@@ -539,8 +671,9 @@ pub enum NodeKind {
     // Layer
     #[serde(alias = "Over")]
     Merge,
-    Under,
-    Mix,
+    /// Sequential compositor with one BG, up to ten FG inputs and a per-input
+    /// blend/opacity pair. Each FG merges over the previous result.
+    MultiMerge,
     KeyMix,
     /// Depth-sorted composite of two layers using a selected channel as Z.
     ZCompose,
@@ -550,7 +683,7 @@ pub enum NodeKind {
     Premult,
     /// Divide RGB by alpha, converting premultiplied colour to straight.
     Unpremult,
-    /// Selects one of up to ten inputs; the selector can be keyed per frame.
+    /// Selects one of any number of inputs; the selector can be keyed per frame.
     Switch,
     // Transform
     /// Combined translate, rotate and scale around a centre.
@@ -612,6 +745,9 @@ pub enum NodeKind {
     ScanlineRender,
     /// Progressive WGSL path tracer for the compiled 3D subgraph.
     RaytraceRender,
+    /// Nuke-style relight driven by a 3D camera and Normal / Z / Position AOVs.
+    #[serde(alias = "Relight 3D")]
+    Relight3D,
     // Third-party
     Ofx,
     /// Invisible pass-through used to bend a connection in the node graph.
@@ -681,7 +817,7 @@ impl Category {
             Category::Key => [58, 96, 58],
             Category::Layer => [86, 66, 110],
             Category::Transform => [118, 84, 40],
-            // A cool slate blue, distinct from the warm Transform tint because
+            // A cool blue-grey, distinct from the warm Transform tint because
             // a 3D branch is a different kind of geometry, not another 2D move.
             Category::ThreeD => [62, 84, 108],
             Category::Other => [92, 92, 104],
@@ -701,7 +837,7 @@ pub const VDB_ENABLED: bool = false;
 pub const RAYTRACE_RENDER_ENABLED: bool = true;
 
 impl NodeKind {
-    pub const ALL: [NodeKind; 91] = [
+    pub const ALL: [NodeKind; 92] = [
         NodeKind::FileIn,
         NodeKind::FileOut,
         NodeKind::Background,
@@ -710,6 +846,7 @@ impl NodeKind {
         NodeKind::Noise,
         NodeKind::Checkerboard,
         NodeKind::Roto,
+        NodeKind::RotoBrush,
         NodeKind::Text,
         NodeKind::Viewer,
         NodeKind::Add,
@@ -723,7 +860,6 @@ impl NodeKind {
         NodeKind::Compress,
         NodeKind::Clamp,
         NodeKind::AdjustHSV,
-        NodeKind::HueCurves,
         NodeKind::ColorCorrect,
         NodeKind::ColorSpace,
         NodeKind::ColorLookup,
@@ -742,6 +878,7 @@ impl NodeKind {
         NodeKind::Godray,
         NodeKind::Soften,
         NodeKind::GridWarp,
+        NodeKind::Deform,
         NodeKind::HeatDistortion,
         NodeKind::LensDistorsion,
         NodeKind::STMap,
@@ -762,8 +899,7 @@ impl NodeKind {
         NodeKind::Cryptomatte,
         NodeKind::Lightwrap,
         NodeKind::Merge,
-        NodeKind::Under,
-        NodeKind::Mix,
+        NodeKind::MultiMerge,
         NodeKind::KeyMix,
         NodeKind::ZCompose,
         NodeKind::FrameHold,
@@ -795,6 +931,7 @@ impl NodeKind {
     NodeKind::VdbIn,
     NodeKind::ScanlineRender,
     NodeKind::RaytraceRender,
+    NodeKind::Relight3D,
         NodeKind::Ofx,
         NodeKind::Backdrop,
     ];
@@ -838,6 +975,7 @@ impl NodeKind {
             NodeKind::Godray => "Godray",
             NodeKind::Soften => "Soften",
             NodeKind::GridWarp => "GridWarp",
+            NodeKind::Deform => "Deform",
             NodeKind::HeatDistortion => "HeatDistortion",
             NodeKind::LensDistorsion => "LensDistorsion",
             NodeKind::STMap => "STMap",
@@ -859,11 +997,11 @@ impl NodeKind {
             NodeKind::Lightwrap => "Lightwrap",
             NodeKind::DrawMask => "DrawMask",
             NodeKind::Roto => "Roto",
+            NodeKind::RotoBrush => "WizaM",
             NodeKind::Text => "Text",
             NodeKind::Viewer => "Viewer",
             NodeKind::Merge => "Merge",
-            NodeKind::Under => "Under",
-            NodeKind::Mix => "Mix",
+            NodeKind::MultiMerge => "MultiMerge",
             NodeKind::KeyMix => "KeyMix",
             NodeKind::ZCompose => "ZCompose",
             NodeKind::FrameHold => "FrameHold",
@@ -894,6 +1032,7 @@ impl NodeKind {
             NodeKind::VdbIn => "VdbIn",
             NodeKind::ScanlineRender => "ScanlineRender",
             NodeKind::RaytraceRender => "RaytraceRender",
+            NodeKind::Relight3D => "Relight3D",
             NodeKind::Ofx => "Ofx",
             NodeKind::Null => "Null",
             NodeKind::Backdrop => "Backdrop",
@@ -919,8 +1058,10 @@ impl NodeKind {
             NodeKind::Text3D => "3D Text",
             NodeKind::Particle3D => "3D Particles",
             NodeKind::VdbIn => "VDB Volume",
+            NodeKind::RotoBrush => "WizaM",
             NodeKind::ScanlineRender => "Scanline Render",
             NodeKind::RaytraceRender => "Raytrace Render",
+            NodeKind::Relight3D => "Relight 3D",
             other => other.class_name(),
         }
     }
@@ -949,6 +1090,7 @@ impl NodeKind {
             | NodeKind::Text
             | NodeKind::ContactSheet
             | NodeKind::Precomp
+            | NodeKind::RotoBrush
             | NodeKind::Viewer => Category::Image,
             NodeKind::Add
             | NodeKind::Brightness
@@ -980,6 +1122,7 @@ impl NodeKind {
             | NodeKind::Godray
             | NodeKind::Soften
             | NodeKind::GridWarp
+            | NodeKind::Deform
             | NodeKind::HeatDistortion
             | NodeKind::LensDistorsion
             | NodeKind::EdgeDetect
@@ -996,8 +1139,7 @@ impl NodeKind {
             | NodeKind::Cryptomatte
             | NodeKind::Lightwrap => Category::Key,
             NodeKind::Merge
-            | NodeKind::Under
-            | NodeKind::Mix
+            | NodeKind::MultiMerge
             | NodeKind::KeyMix
             | NodeKind::ZCompose
             | NodeKind::FrameHold
@@ -1028,7 +1170,8 @@ impl NodeKind {
             | NodeKind::Particle3D
             | NodeKind::VdbIn
             | NodeKind::ScanlineRender
-            | NodeKind::RaytraceRender => Category::ThreeD,
+            | NodeKind::RaytraceRender
+            | NodeKind::Relight3D => Category::ThreeD,
             NodeKind::Ofx => Category::Ofx,
             NodeKind::Null => Category::Image,
             NodeKind::Custools | NodeKind::Backdrop => Category::Other,
@@ -1051,16 +1194,16 @@ impl NodeKind {
             NodeKind::ContrastRGB => "Per-channel contrast",
             NodeKind::Gamma => "Power function",
             NodeKind::Invert => "Negative image",
-            NodeKind::Fade => "Scale opacity",
+            NodeKind::Fade => "Blend RGB toward a colour, preserving alpha",
             NodeKind::Expand => "Raise the black point",
             NodeKind::Compress => "Lower the white point",
             NodeKind::Clamp => "Clamp the signal range",
             NodeKind::AdjustHSV => "Offset hue, saturation, value",
-            NodeKind::HueCurves => "Hue rotate / saturate / gain",
+            NodeKind::HueCurves => "Legacy HueCurves, migrated to AdjustHSV on load",
             NodeKind::ColorCorrect => "Lift, gamma and gain",
             NodeKind::ColorSpace => "Convert between transfer functions",
             NodeKind::ColorLookup => "Parametric black/mid/white lookup curve per channel",
-            NodeKind::Grade => "Black point, white point and gamma colour grade",
+            NodeKind::Grade => "RGB black point, white point and gamma colour grade",
             NodeKind::FilmLook => "Film grain, halation, bleach bypass, gate weave and .cube LUT",
             NodeKind::ChannelsManager => "Rearrange RGBA channels or select a whole EXR layer",
             NodeKind::ColorSuppress => "Suppress primary or secondary tints, or extract a matte",
@@ -1075,6 +1218,9 @@ impl NodeKind {
             NodeKind::Godray => "Average scaled copies around a light centre",
             NodeKind::Soften => "Soften detail by reducing local Laplacian contrast",
             NodeKind::GridWarp => "Warp an image with an editable viewer grid",
+            NodeKind::Deform => {
+                "Four-tab deformer: Heat Distortion, IDistort, Wobble and Wave"
+            }
             NodeKind::HeatDistortion => "Displace pixels with animated procedural noise",
             NodeKind::LensDistorsion =>
                 "Add or remove Nuke-style radial and anamorphic lens distortion",
@@ -1091,42 +1237,49 @@ impl NodeKind {
             NodeKind::Relight2D => {
                 "Relight a beauty plate with a movable border light, normal map and depth pass"
             }
+            NodeKind::Relight3D => {
+                "Nuke-style relight using a 3D camera and Normal, Z and Position passes"
+            }
             NodeKind::Degrain => {
                 "Reduce noise with neighbouring-frame rejection and edge-aware spatial filtering"
             }
-            NodeKind::Precomp => "Render a referenced .slt project or its pre-rendered frames",
+            NodeKind::Precomp => "Render a referenced .noda project or its pre-rendered frames",
             NodeKind::Normalize => {
                 "Remap a Depth or scalar channel to 0 to 1 from its min and max"
             }
             NodeKind::LumaKey => "Matte from luminance",
             NodeKind::ChromaKey => "Matte from colour distance",
             NodeKind::DiffKey => "Matte from the difference of two inputs",
-            NodeKind::Speck => "PIK / IBK style clean-plate keyer with despill and masks",
+            NodeKind::Speck => "IBK-style clean-plate keyer with PIK controls, despill and masks",
             NodeKind::SpeckColor => "Build a PIKColor-style pseudo clean plate for Speck",
             NodeKind::Cryptomatte => "Generate a matte from EXR Cryptomatte object IDs",
             NodeKind::Lightwrap => "Wrap blurred background light around an alpha edge",
             NodeKind::DrawMask => "Draw a spline, rectangle or ellipse mask in the viewer",
             NodeKind::Roto => "Layered Natron-style rotoscoping shapes with feather and transform",
+            NodeKind::RotoBrush => {
+                "WizaM: extract a matte from foreground and background strokes with classical graph-cut segmentation"
+            }
             NodeKind::Text => "Editable multiline text with font, alignment and styling",
             NodeKind::Viewer => "Lock the viewer to this input while editing other nodes",
             NodeKind::Merge => "Merge foreground over background",
-            NodeKind::Under => "Composite under a background",
-            NodeKind::Mix => "Linear blend of two inputs",
+            NodeKind::MultiMerge => {
+                "Composite up to ten matted foregrounds in order over one background"
+            }
             NodeKind::KeyMix => "Blend by a matte input",
             NodeKind::ZCompose => "Composite two layers by depth",
             NodeKind::FrameHold => "Hold one frame or a subsampled run of frames",
             NodeKind::Premult => "Multiply colour by alpha",
             NodeKind::Unpremult => "Divide colour by alpha",
-            NodeKind::Switch => "Select one of up to ten inputs at each frame",
+            NodeKind::Switch => "Select one of any number of inputs at each frame",
             NodeKind::Transform => "Translate, rotate and scale around a centre",
             NodeKind::Move2D => "Legacy Move2D, migrated to Transform on load",
             NodeKind::Rotate => "Legacy Rotate, migrated to Transform on load",
             NodeKind::Scale => "Legacy Scale, migrated to Transform on load",
             NodeKind::CornerPin => "Four-corner perspective warp",
             NodeKind::Crop => "Cut the image to a rectangle and optionally reframe",
-            NodeKind::Reformat => "Resize the image to another format or scale",
+            NodeKind::Reformat => "Resize the image to a preset or custom format",
             NodeKind::Tracking2D => "Track 2D features and drive path, steady or affine motion",
-            NodeKind::PlanarTracker => "Track a plane and output corner pin, steady or translation",
+            NodeKind::PlanarTracker => "Track a plane; keep the image unchanged or drive corner pin, steady or translation",
             NodeKind::Custools => "Reusable custom tool loaded from a .custools file",
             NodeKind::Camera3D => "Placed camera with a focal length and film back",
             NodeKind::CameraTracker3D => {
@@ -1199,7 +1352,7 @@ impl NodeKind {
             NodeKind::ScanlineRender | NodeKind::RaytraceRender => &["Scene"],
             NodeKind::Viewer => &["A", "B"],
             // Switch starts with two slots; more are appended at runtime.
-            NodeKind::Switch => &["Input 1", "Input 2"],
+            NodeKind::Switch => &["Input 0", "Input 1"],
             NodeKind::FileIn
             | NodeKind::Background
             | NodeKind::ColorWheel
@@ -1214,8 +1367,12 @@ impl NodeKind {
             // Roto gained a Source clip for RotoPaint-style brush, clone and
             // reveal strokes. Mask stays last so mask linking is unchanged.
             NodeKind::Roto => &["Source", "Mask"],
-            NodeKind::Merge | NodeKind::Under => &["Foreground", "Background", "Mask"],
-            NodeKind::Mix | NodeKind::ChannelsManager => &["A", "B", "Mask"],
+            // WizaM paints on this Source clip and emits a matte. Mask is
+            // the standard downstream weighting input and stays last.
+            NodeKind::RotoBrush => &["Source", "Mask"],
+            NodeKind::Merge => &["Foreground", "Background", "Mask"],
+            NodeKind::MultiMerge => &["Background", "FG0", "Mask0"],
+            NodeKind::ChannelsManager => &["A", "B", "Mask"],
             NodeKind::KeyMix => &["A", "B", "Matte", "Mask"],
             NodeKind::IDistort => &["Input", "UV", "Mask"],
             // Natron puts the UV clip first and the sampled Source second.
@@ -1227,7 +1384,13 @@ impl NodeKind {
             NodeKind::Precomp => &[],
             NodeKind::Defocus => &["Input", "Z", "Mask"],
             NodeKind::Relight2D => &["Input", "Normal", "Z", "Mask"],
+            // Camera accepts either a Camera3D or a Scene3D carrying a camera,
+            // the way Nuke's Relight reads a camera from its 3D input.
+            NodeKind::Relight3D => {
+                &["Input", "Camera", "Normal", "Z", "Position", "Mask"]
+            }
             NodeKind::Degrain => &["Input", "Mask"],
+            NodeKind::Deform => &["Input", "UV", "Mask"],
             NodeKind::Normalize => &["Input", "Mask"],
             NodeKind::ZCompose | NodeKind::Lightwrap => {
                 &["Foreground", "Background", "Mask"]
@@ -1266,6 +1429,9 @@ impl NodeKind {
             // The single Scene input is a scene description, not a second
             // image buffer that could be reduced away by a mask.
             NodeKind::ScanlineRender | NodeKind::RaytraceRender => 1,
+            // The Camera socket carries 3D data, not a second image buffer;
+            // Input, Normal, Z and Position are the four image plates.
+            NodeKind::Relight3D => 4,
             NodeKind::ContactSheet => self.inputs().len(),
             _ => self.inputs().len() - 1,
         }
@@ -1282,6 +1448,11 @@ impl NodeKind {
         // slot a newly created material should attach to.
         if self == NodeKind::Model3D {
             return Some(0);
+        }
+        // MultiMerge keeps BG at a fixed top slot; Mask and the FG list grow
+        // after it without moving an existing background wire.
+        if self == NodeKind::MultiMerge {
+            return Some(MULTIMERGE_BG_SLOT);
         }
         // A 3D Camera is created as a camera, not spliced into an existing
         // image chain: its IMG plate is an optional viewing aid, and creating
@@ -1301,7 +1472,9 @@ impl NodeKind {
 
     pub fn mask_slot(self) -> usize {
         match self {
-            NodeKind::FileOut
+            // MultiMerge's mattes are per-FG sockets, not a universal mask.
+            NodeKind::MultiMerge
+            | NodeKind::FileOut
             | NodeKind::Null
             | NodeKind::Viewer
             | NodeKind::Switch
@@ -1346,7 +1519,6 @@ impl NodeKind {
                 | NodeKind::ColorCorrect
                 | NodeKind::ColorSpace
                 | NodeKind::Merge
-                | NodeKind::Mix
         )
     }
 
@@ -1357,6 +1529,7 @@ impl NodeKind {
             self,
             NodeKind::DrawMask
                 | NodeKind::Roto
+                | NodeKind::RotoBrush
                 | NodeKind::Cryptomatte
                 | NodeKind::LumaKey
                 | NodeKind::ChromaKey
@@ -1438,6 +1611,15 @@ impl NodeKind {
         if compact.eq_ignore_ascii_case("drawmask") || compact.eq_ignore_ascii_case("draw mask") {
             return Some(NodeKind::Roto);
         }
+        if compact.eq_ignore_ascii_case("wizam")
+            || compact.eq_ignore_ascii_case("wizmask")
+            || compact.eq_ignore_ascii_case("rotobrush")
+            || compact.eq_ignore_ascii_case("rotomatte")
+            || compact.eq_ignore_ascii_case("magicmask")
+            || compact.eq_ignore_ascii_case("mattebrush")
+        {
+            return Some(NodeKind::RotoBrush);
+        }
         // The three transform operators were merged into Transform. Old
         // scripts still create the combined node.
         if compact.eq_ignore_ascii_case("move2d")
@@ -1448,6 +1630,11 @@ impl NodeKind {
         }
         if compact.eq_ignore_ascii_case("over") {
             return Some(NodeKind::Merge);
+        }
+        if compact.eq_ignore_ascii_case("huecurves")
+            || compact.eq_ignore_ascii_case("hue curves")
+        {
+            return Some(NodeKind::AdjustHSV);
         }
         if compact.eq_ignore_ascii_case("godrays") {
             return Some(NodeKind::Godray);
@@ -1483,7 +1670,7 @@ impl NodeKind {
         if compact.eq_ignore_ascii_case("precomp") || compact.eq_ignore_ascii_case("pre comp") {
             return Some(NodeKind::Precomp);
         }
-        // Natron spells this "LensDistortion". Slate keeps the historical
+        // Natron spells this "LensDistortion". Noda keeps the historical
         // "Distorsion" spelling used by its other distortion asset, but both
         // names must resolve to the same node.
         if compact.eq_ignore_ascii_case("lensdistortion") {
@@ -1509,6 +1696,11 @@ impl NodeKind {
             || compact.eq_ignore_ascii_case("normalgen")
         {
             return Some(NodeKind::NormalMap);
+        }
+        if compact.eq_ignore_ascii_case("relight3d")
+            || compact.eq_ignore_ascii_case("3drelight")
+        {
+            return Some(NodeKind::Relight3D);
         }
         if compact.eq_ignore_ascii_case("relight2d")
             || compact.eq_ignore_ascii_case("relight")
@@ -1663,6 +1855,15 @@ impl NodeKind {
                 Param::int("seq_step", "Frame Step", 1, 1, 1000).group("Sequence"),
                 Param::int("seq_start", "Timeline Start", 0, i32::MIN / 4, i32::MAX / 4)
                     .group("Sequence"),
+                Param::bool("proxy", "Build / Use Proxies", true).group("Proxy"),
+                Param::enumeration(
+                    "proxy_scale",
+                    "Proxy Scale",
+                    2,
+                    crate::engine::file_proxy::PROXY_SCALE_OPTIONS,
+                )
+                .group("Proxy"),
+                Param::text("proxy_folder", "Proxy Folder", "").group("Proxy"),
             ],
             FileOut => vec![
                 Param::text("path", "File", "render/out.png"),
@@ -1709,7 +1910,7 @@ impl NodeKind {
             Gamma => vec![Param::float("gamma", "Gamma", 1.0, 0.05, 4.0)],
             Invert => vec![Param::float("amount", "Amount", 1.0, 0.0, 1.0)],
             Fade => vec![
-                Param::float("amount", "Opacity", 1.0, 0.0, 1.0),
+                Param::float("amount", "Amount", 1.0, 0.0, 1.0),
                 Param::color("color", "Fade To", [0.0, 0.0, 0.0, 0.0]),
             ],
             Expand => vec![Param::float("amount", "Amount", 0.0, 0.0, 1.0)],
@@ -1724,6 +1925,8 @@ impl NodeKind {
                 Param::unbounded_float("val", "Value", 0.0),
             ],
             HueCurves => vec![
+                // Legacy shape kept for old project deserialization; load
+                // migration rewrites these into AdjustHSV's parameters.
                 Param::float("hue", "Hue Rotate", 0.0, -180.0, 180.0),
                 Param::float("sat", "Saturation", 1.0, 0.0, 4.0),
                 Param::float("gain", "Gain", 1.0, 0.0, 4.0),
@@ -1734,7 +1937,6 @@ impl NodeKind {
                 Param::float("gamma", "Gamma", 1.0, 0.05, 4.0).group("Lift / Gamma / Gain"),
                 Param::float("gain", "Gain", 1.0, 0.0, 4.0).group("Lift / Gamma / Gain"),
                 Param::float("saturation", "Saturation", 1.0, 0.0, 4.0).group("Global"),
-                Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Global"),
             ],
             ColorSpace => vec![
                 Param::enumeration(
@@ -1914,7 +2116,13 @@ impl NodeKind {
                     &["RGBA", "RGB", "Alpha"],
                 )
                 .group("Output"),
-                Param::bool("unpremultiply", "Unpremultiply Output", false).group("Options"),
+                Param::enumeration(
+                    "alpha_state",
+                    "Output Alpha State",
+                    0,
+                    crate::engine::ALPHA_STATE_OPTIONS,
+                )
+                .group("Output"),
             ],
             ColorSuppress => vec![
                 Param::float("red_suppress", "Red Suppress", 0.0, 0.0, 1.0).group("Suppress"),
@@ -2286,6 +2494,143 @@ impl NodeKind {
                 ),
                 Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Output"),
             ],
+            Relight3D => vec![
+                Param::text("camera_node", "Camera Node", "").group("Camera"),
+                Param::bool("auto_camera", "Auto Camera", true).group("Camera"),
+                Param::enumeration(
+                    "normal_space",
+                    "Normal Pass",
+                    0,
+                    crate::engine::relight3d::NORMAL_SPACE_OPTIONS,
+                )
+                .group("Passes"),
+                Param::bool("invert_y", "Normal is DirectX", false).group("Passes"),
+                stepped_float(
+                    "normal_strength",
+                    "Normal Strength",
+                    1.0,
+                    0.0,
+                    2.0,
+                    0.05,
+                    "Passes",
+                ),
+                Param::enumeration(
+                    "position_space",
+                    "Position Pass",
+                    0,
+                    crate::engine::relight3d::POSITION_SPACE_OPTIONS,
+                )
+                .group("Passes"),
+                Param::enumeration(
+                    "depth_source",
+                    "Depth From",
+                    crate::engine::DEPTH_SOURCE_Z_PASS,
+                    crate::engine::DEPTH_SOURCE_OPTIONS,
+                )
+                .group("Passes"),
+                Param::enumeration(
+                    "depth_space",
+                    "Depth Units",
+                    0,
+                    crate::engine::relight3d::DEPTH_UNIT_OPTIONS,
+                )
+                .group("Passes"),
+                Param::float("depth_far", "Depth Far", 10000.0, 0.001, 1_000_000.0)
+                    .group("Passes"),
+                Param::bool("light1_enable", "Light 1", true).group("Light 1"),
+                Param::enumeration(
+                    "light1_type",
+                    "Type 1",
+                    0,
+                    crate::engine::relight3d::LIGHT_TYPE_OPTIONS,
+                )
+                .group("Light 1"),
+                Param::float("light1_x", "X 1", 3.0, -100000.0, 100000.0).group("Light 1"),
+                Param::float("light1_y", "Y 1", 2.0, -100000.0, 100000.0).group("Light 1"),
+                Param::float("light1_z", "Z 1", 5.0, -100000.0, 100000.0).group("Light 1"),
+                Param::float("light1_dx", "Dir X 1", 0.0, -1.0, 1.0).group("Light 1"),
+                Param::float("light1_dy", "Dir Y 1", 0.0, -1.0, 1.0).group("Light 1"),
+                Param::float("light1_dz", "Dir Z 1", -1.0, -1.0, 1.0).group("Light 1"),
+                Param::color("light1_color", "Colour 1", [1.0, 0.95, 0.88, 1.0])
+                    .group("Light 1"),
+                Param::float("light1_intensity", "Intensity 1", 1.2, 0.0, 100.0)
+                    .group("Light 1"),
+                Param::float("light1_radius", "Falloff Radius 1", 10.0, 0.0, 100000.0)
+                    .group("Light 1"),
+                Param::bool("light2_enable", "Light 2", false).group("Light 2"),
+                Param::enumeration(
+                    "light2_type",
+                    "Type 2",
+                    0,
+                    crate::engine::relight3d::LIGHT_TYPE_OPTIONS,
+                )
+                .group("Light 2"),
+                Param::float("light2_x", "X 2", -4.0, -100000.0, 100000.0).group("Light 2"),
+                Param::float("light2_y", "Y 2", 1.0, -100000.0, 100000.0).group("Light 2"),
+                Param::float("light2_z", "Z 2", 3.0, -100000.0, 100000.0).group("Light 2"),
+                Param::float("light2_dx", "Dir X 2", 0.0, -1.0, 1.0).group("Light 2"),
+                Param::float("light2_dy", "Dir Y 2", 0.0, -1.0, 1.0).group("Light 2"),
+                Param::float("light2_dz", "Dir Z 2", -1.0, -1.0, 1.0).group("Light 2"),
+                Param::color("light2_color", "Colour 2", [0.55, 0.7, 1.0, 1.0])
+                    .group("Light 2"),
+                Param::float("light2_intensity", "Intensity 2", 0.8, 0.0, 100.0)
+                    .group("Light 2"),
+                Param::float("light2_radius", "Falloff Radius 2", 10.0, 0.0, 100000.0)
+                    .group("Light 2"),
+                Param::bool("light3_enable", "Light 3", false).group("Light 3"),
+                Param::enumeration(
+                    "light3_type",
+                    "Type 3",
+                    0,
+                    crate::engine::relight3d::LIGHT_TYPE_OPTIONS,
+                )
+                .group("Light 3"),
+                Param::float("light3_x", "X 3", 0.0, -100000.0, 100000.0).group("Light 3"),
+                Param::float("light3_y", "Y 3", -3.0, -100000.0, 100000.0).group("Light 3"),
+                Param::float("light3_z", "Z 3", 4.0, -100000.0, 100000.0).group("Light 3"),
+                Param::float("light3_dx", "Dir X 3", 0.0, -1.0, 1.0).group("Light 3"),
+                Param::float("light3_dy", "Dir Y 3", 0.0, -1.0, 1.0).group("Light 3"),
+                Param::float("light3_dz", "Dir Z 3", -1.0, -1.0, 1.0).group("Light 3"),
+                Param::color("light3_color", "Colour 3", [1.0, 0.4, 0.25, 1.0])
+                    .group("Light 3"),
+                Param::float("light3_intensity", "Intensity 3", 0.6, 0.0, 100.0)
+                    .group("Light 3"),
+                Param::float("light3_radius", "Falloff Radius 3", 10.0, 0.0, 100000.0)
+                    .group("Light 3"),
+                Param::bool("light4_enable", "Light 4", false).group("Light 4"),
+                Param::enumeration(
+                    "light4_type",
+                    "Type 4",
+                    0,
+                    crate::engine::relight3d::LIGHT_TYPE_OPTIONS,
+                )
+                .group("Light 4"),
+                Param::float("light4_x", "X 4", 0.0, -100000.0, 100000.0).group("Light 4"),
+                Param::float("light4_y", "Y 4", 4.0, -100000.0, 100000.0).group("Light 4"),
+                Param::float("light4_z", "Z 4", -2.0, -100000.0, 100000.0).group("Light 4"),
+                Param::float("light4_dx", "Dir X 4", 0.0, -1.0, 1.0).group("Light 4"),
+                Param::float("light4_dy", "Dir Y 4", 0.0, -1.0, 1.0).group("Light 4"),
+                Param::float("light4_dz", "Dir Z 4", -1.0, -1.0, 1.0).group("Light 4"),
+                Param::color("light4_color", "Colour 4", [0.9, 0.9, 1.0, 1.0])
+                    .group("Light 4"),
+                Param::float("light4_intensity", "Intensity 4", 0.5, 0.0, 100.0)
+                    .group("Light 4"),
+                Param::float("light4_radius", "Falloff Radius 4", 10.0, 0.0, 100000.0)
+                    .group("Light 4"),
+                Param::color("ambient", "Ambient", [0.02, 0.02, 0.025, 1.0]).group("Shading"),
+                Param::bool("use_image_albedo", "Use Image as Albedo", true).group("Shading"),
+                stepped_float("diffuse", "Diffuse", 1.0, 0.0, 4.0, 0.05, "Shading"),
+                stepped_float("specular", "Specular", 0.3, 0.0, 4.0, 0.01, "Shading"),
+                stepped_float("roughness", "Roughness", 0.25, 0.01, 1.0, 0.01, "Shading"),
+                Param::enumeration(
+                    "output_mode",
+                    "Output",
+                    0,
+                    crate::engine::relight3d::OUTPUT_MODE_OPTIONS,
+                )
+                .group("Output"),
+                Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Output"),
+            ],
             Degrain => vec![
                 Param::enumeration(
                     "method",
@@ -2333,6 +2678,10 @@ impl NodeKind {
                     "Spatial",
                 ),
                 Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Options"),
+                stepped_float("profile_gain", "Noise Profile Gain", 1.0, 0.0, 2.0, 0.01, "Profile"),
+                stepped_float("chroma_amount", "Chroma Amount", 0.55, 0.0, 1.0, 0.01, "Spatial"),
+                stepped_float("flicker_amount", "Flicker Reduction", 0.25, 0.0, 1.0, 0.01, "Temporal"),
+                stepped_float("sharpen_amount", "Smart Sharpen", 0.0, 0.0, 0.5, 0.01, "Options"),
             ],
             Precomp => vec![
                 Param::text("project", "Project File", "").group("Project"),
@@ -2429,6 +2778,85 @@ impl NodeKind {
                     Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Options"),
                 ]
             }
+            Deform => vec![
+                Param::enumeration(
+                    "deformer",
+                    "Deformer",
+                    0,
+                    crate::engine::deform::DEFORM_MODE_OPTIONS,
+                )
+                .group("Options"),
+                Param::bool("clamp", "Clamp Source", true).group("Options"),
+                Param::bool("black_outside", "Black Outside", false).group("Options"),
+                Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Options"),
+                Param::float("heat_amplitude", "Amplitude", 12.0, 0.0, 200.0).group("Heat"),
+                stepped_float("heat_scale", "Scale", 80.0, 2.0, 512.0, 1.0, "Heat"),
+                Param::int("heat_octaves", "Octaves", 3, 1, 6).group("Heat"),
+                Param::int("heat_seed", "Seed", 7, 0, 9999).group("Heat"),
+                stepped_float("heat_evolution", "Evolution", 0.08, -2.0, 2.0, 0.01, "Heat"),
+                Param::enumeration(
+                    "heat_direction",
+                    "Direction",
+                    1,
+                    &["Omni", "Up", "Down", "Left", "Right"],
+                )
+                .group("Heat"),
+                Param::enumeration(
+                    "channel_u",
+                    "U Channel",
+                    0,
+                    &["Red", "Green", "Blue", "Alpha", "0", "1"],
+                )
+                .group("IDistort"),
+                Param::enumeration(
+                    "channel_v",
+                    "V Channel",
+                    1,
+                    &["Red", "Green", "Blue", "Alpha", "0", "1"],
+                )
+                .group("IDistort"),
+                Param::enumeration(
+                    "channel_a",
+                    "Alpha Channel",
+                    3,
+                    &["Red", "Green", "Blue", "Alpha", "0", "1"],
+                )
+                .group("IDistort"),
+                Param::bool("unpremult_uv", "Unpremultiply UV", false).group("IDistort"),
+                Param::vec2("uv_offset", "UV Offset", [0.0, 0.0]).group("IDistort"),
+                Param::vec2("uv_scale", "UV Scale", [1.0, 1.0]).group("IDistort"),
+                Param::enumeration("filter", "Filter", 1, &["Nearest", "Bilinear"])
+                    .group("IDistort"),
+                Param::bool("unpremult", "Unpremultiply", false).group("IDistort"),
+                stepped_float("jaggedness", "Jaggedness", 3.54, 0.0, 8.0, 0.01, "Wobble"),
+                stepped_float("phase", "Phase", 0.0, 0.0, 1.0, 0.01, "Wobble"),
+                stepped_float("x_scale", "X Scale", 1.0, 0.05, 8.0, 0.01, "Wobble"),
+                stepped_float("y_scale", "Y Scale", 1.0, 0.05, 8.0, 0.01, "Wobble"),
+                Param::int("random_seed", "Random Seed", 0, 0, 99999).group("Wobble"),
+                stepped_float("wobble_strength", "Strength", 0.1, 0.0, 1.0, 0.01, "Wobble"),
+                stepped_float("wobble_amount", "Wobble", 1.0, 0.0, 4.0, 0.01, "Wobble"),
+                stepped_float("wobble_speed", "Speed", 1.0, -8.0, 8.0, 0.01, "Wobble"),
+                stepped_float("wave_amplitude", "Amplitude", 8.0, 0.0, 200.0, 0.1, "Wave"),
+                stepped_float("wave_cycles", "Cycles", 2.0, 0.1, 32.0, 0.1, "Wave"),
+                stepped_float("wave_speed", "Speed", 0.5, -8.0, 8.0, 0.01, "Wave"),
+                stepped_float("wave_phase", "Phase", 0.0, 0.0, 1.0, 0.01, "Wave"),
+                Param::enumeration(
+                    "wave_shape",
+                    "Shape",
+                    0,
+                    crate::engine::deform::WAVE_SHAPE_OPTIONS,
+                )
+                .group("Wave"),
+                Param::enumeration(
+                    "wave_axis",
+                    "Axis",
+                    0,
+                    crate::engine::deform::WAVE_AXIS_OPTIONS,
+                )
+                .group("Wave"),
+                Param::vec2("wave_center", "Centre", [0.5, 0.5]).group("Wave"),
+                stepped_float("wave_width", "Wavelength (px)", 80.0, 4.0, 1024.0, 1.0, "Wave"),
+            ],
             HeatDistortion => vec![
                 Param::float("amplitude", "Amplitude", 12.0, 0.0, 200.0),
                 Param::float("scale", "Scale", 80.0, 2.0, 512.0),
@@ -2601,6 +3029,14 @@ impl NodeKind {
                 ),
             ],
             Roto => vec![
+                Param::enumeration(
+                    "output_format",
+                    "Format",
+                    0,
+                    crate::engine::roto::OUTPUT_FORMAT_OPTIONS,
+                ),
+                Param::int("output_width", "Width", 1920, 1, 16384).group("Format"),
+                Param::int("output_height", "Height", 1080, 1, 16384).group("Format"),
                 Param::text(
                     "shapes",
                     "Shapes",
@@ -2652,6 +3088,9 @@ impl NodeKind {
                 Param::float("brush_hardness", "Hardness", 0.5, 0.0, 1.0).group("Paint"),
                 Param::float("brush_spacing", "Spacing", 0.15, 0.01, 1.0).group("Paint"),
                 Param::float("brush_opacity", "Opacity", 1.0, 0.0, 1.0).group("Paint"),
+                // 0 disables snapping; 1 places every stamp exactly on the
+                // strongest luminance edge inside the search radius.
+                Param::float("edge_snap", "Edge Snap", 0.0, 0.0, 1.0).group("Paint"),
                 Param::bool("build_up", "Build Up", true).group("Paint"),
                 Param::bool("pressure_opacity", "Pressure Opacity", false).group("Paint"),
                 Param::bool("pressure_size", "Pressure Size", false).group("Paint"),
@@ -2670,7 +3109,33 @@ impl NodeKind {
                 .group("Clone"),
                 Param::bool("black_outside", "Black Outside", false).group("Clone"),
                 Param::bool("track_enable", "Track Paint", false).group("Planar Track"),
+                Param::bool("track_auto", "Auto Tracker", false).group("Planar Track"),
                 Param::text("track_node", "Tracker Node", "").group("Planar Track"),
+            ],
+            RotoBrush => vec![
+                Param::enumeration("brush_mode", "Paint", 0, &["Foreground", "Background"])
+                    .group("Brush"),
+                Param::float("brush_size", "Size", 48.0, 1.0, 400.0).group("Brush"),
+                Param::float("brush_hardness", "Hardness", 0.6, 0.0, 1.0).group("Brush"),
+                Param::float("brush_spacing", "Spacing", 0.18, 0.02, 1.0).group("Brush"),
+                // Serialised constraint stamps for every painted frame. The
+                // dedicated inspector owns this field; the generic grid hides it.
+                Param::text("brush_strokes", "Strokes", "").group("Data"),
+                Param::int("iterations", "Iterations", 4, 1, 12).group("Segmentation"),
+                Param::int("working_size", "Working Size", 384, 128, 768).group("Segmentation"),
+                Param::float("fg_balance", "Foreground Balance", 1.0, 0.2, 4.0)
+                    .group("Segmentation"),
+                Param::float("detail_weight", "Edge Detail", 1.0, 0.0, 4.0).group("Segmentation"),
+                Param::float("edge_feather", "Feather", 2.0, 0.0, 32.0).group("Matte"),
+                Param::float("matte_gamma", "Matte Gamma", 1.0, 0.25, 4.0).group("Matte"),
+                // V1 temporal reuse: warp the matte from `propagate_source`
+                // into the current frame with block matching, then refine it.
+                Param::bool("propagate", "Propagate", false).group("Temporal"),
+                Param::int("propagate_source", "Source Frame", 0, -100000, 100000)
+                    .group("Temporal"),
+                Param::int("flow_search", "Search Radius", 24, 2, 80).group("Temporal"),
+                Param::int("flow_block", "Block Size", 12, 4, 48).group("Temporal"),
+                Param::int("flow_step", "Block Step", 4, 2, 16).group("Temporal"),
             ],
             Text => vec![
                 Param::text("text", "Text", "Shot  ·  {tc}"),
@@ -2700,34 +3165,41 @@ impl NodeKind {
             ],
             Merge => vec![
                 Param::float("opacity", "Opacity", 1.0, 0.0, 1.0),
-                Param::enumeration(
-                    "mode",
-                    "Blend",
-                    0,
-                    &[
-                        "Over",
-                        "In",
-                        "Out",
-                        "Atop",
-                        "Xor",
-                        "Plus",
-                        "Minus",
-                        "Multiply",
-                        "Screen",
-                        "Overlay",
-                        "Darken",
-                        "Lighten",
-                        "Difference",
-                        "Exclusion",
-                        "Hard Light",
-                        "Soft Light",
-                        "Color Dodge",
-                        "Color Burn",
-                    ],
-                ),
+                Param::enumeration("mode", "Blend", 0, MERGE_BLEND_OPTIONS),
             ],
-            Under => vec![Param::float("opacity", "Opacity", 1.0, 0.0, 1.0)],
-            Mix => vec![Param::float("mix", "Mix", 0.5, 0.0, 1.0)],
+            MultiMerge => {
+                let mut params = Vec::new();
+                for index in 0..MULTIMERGE_MAX_FOREGROUNDS {
+                    let group = format!("FG{index}");
+                    params.push(
+                        Param::enumeration(
+                            &multimerge_blend_key(index),
+                            "Blend",
+                            0,
+                            MERGE_BLEND_OPTIONS,
+                        )
+                        .group(&group),
+                    );
+                    params.push(
+                        Param::float(&multimerge_opacity_key(index), "Opacity", 1.0, 0.0, 1.0)
+                            .group(&group),
+                    );
+                    params.push(
+                        Param::enumeration(
+                            &multimerge_mask_channel_key(index),
+                            "Mask Channel",
+                            0,
+                            crate::engine::MASK_CHANNEL_OPTIONS,
+                        )
+                        .group(&group),
+                    );
+                    params.push(
+                        Param::bool(&multimerge_mask_invert_key(index), "Invert Mask", false)
+                            .group(&group),
+                    );
+                }
+                params
+            }
             KeyMix => vec![Param::float("mix", "Mix", 1.0, 0.0, 1.0)],
             ZCompose => vec![
                 Param::enumeration(
@@ -2745,14 +3217,24 @@ impl NodeKind {
                 Param::int("increment", "Increment", 0, -100000, 100000),
             ],
             Premult => vec![
-                Param::enumeration("channel", "By", 0, &["Alpha", "Red", "Green", "Blue"]),
+                Param::enumeration(
+                    "channel",
+                    "By",
+                    0,
+                    &["Alpha", "Red", "Green", "Blue", "None"],
+                ),
                 Param::bool("clamp", "Clamp", false),
             ],
             Unpremult => vec![
-                Param::enumeration("channel", "By", 0, &["Alpha", "Red", "Green", "Blue"]),
+                Param::enumeration(
+                    "channel",
+                    "By",
+                    0,
+                    &["Alpha", "Red", "Green", "Blue", "None"],
+                ),
                 Param::bool("clamp", "Clamp", false),
             ],
-            Switch => vec![Param::int("which", "Input", 0, 0, 9)],
+            Switch => vec![Param::int("which", "Input", 0, 0, i32::MAX)],
             Transform => vec![
                 Param::float("x", "Translate X", 0.0, -2000.0, 2000.0).group("Translate"),
                 Param::float("y", "Translate Y", 0.0, -2000.0, 2000.0).group("Translate"),
@@ -2806,22 +3288,16 @@ impl NodeKind {
                 Param::bool("black_outside", "Black Outside", true).group("Output"),
             ],
             Reformat => vec![
-                Param::enumeration(
-                    "mode",
-                    "Type",
-                    0,
-                    &[
-                        "Project", "Box", "Scale", "Width", "Height", "Fit", "Fill", "Distort",
-                    ],
-                )
-                .group("Format"),
+                Param::enumeration("preset", "Preset", 5, REFORMAT_PRESET_OPTIONS)
+                    .group("Format"),
                 Param::int("width", "Width", 1920, 1, 16384).group("Format"),
                 Param::int("height", "Height", 1080, 1, 16384).group("Format"),
-                Param::float("scale_x", "Scale X", 1.0, 0.01, 16.0).group("Scale"),
-                Param::float("scale_y", "Scale Y", 1.0, 0.01, 16.0).group("Scale"),
                 Param::bool("force", "Force This Shape", false).group("Options"),
                 Param::bool("center", "Center", true).group("Options"),
                 Param::bool("black_outside", "Black Outside", true).group("Options"),
+                // Type is deliberately last: presets and numeric fields define
+                // the format first, then Type decides how the source is fitted.
+                Param::enumeration("mode", "Type", 0, REFORMAT_TYPE_OPTIONS).group("Type"),
             ],
             Tracking2D => vec![
                 Param::points(
@@ -2914,7 +3390,7 @@ impl NodeKind {
                 Param::enumeration(
                     "mode",
                     "Output",
-                    0,
+                    crate::engine::tracking::planar_mode::TRACK_ONLY,
                     crate::engine::tracking::PLANAR_MODE_OPTIONS,
                 ),
                 pixel_size("pattern", "Patch Size (px)", [32.0, 32.0], 3.0),
@@ -3220,7 +3696,7 @@ impl NodeKind {
                 Param::float("scale_y", "Scale Y", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Scale"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Scale"),
-                Param::bool("uniform_scale", "Unify Scale", false).group("Scale"),
+                Param::bool("uniform_scale", "Uniform Scale", false).group("Scale"),
                 Param::bool("visible", "Visible", true).group("Model"),
             ],
             Material3D => vec![
@@ -3548,7 +4024,7 @@ mod tests {
         assert_eq!(Category::ThreeD.name(), "3D");
         assert_eq!(Category::ThreeD.hotkey(), "D");
         assert_eq!(Category::ALL.len(), 9);
-        // The 3D tools are the only ones in the category, and all fourteen of
+        // The 3D tools are the only ones in the category, and all fifteen of
         // them are in it, so the shelf tab and the Add menu are both populated.
         let mut kinds = NodeKind::of_category(Category::ThreeD);
         kinds.sort_by_key(|k| k.class_name());
@@ -3564,6 +4040,7 @@ mod tests {
                 NodeKind::Particle3D,
                 NodeKind::Projector3D,
                 NodeKind::RaytraceRender,
+                NodeKind::Relight3D,
                 NodeKind::ScanlineRender,
                 NodeKind::Scene3D,
                 NodeKind::Text3D,
@@ -3919,12 +4396,12 @@ mod tests {
         for key in ["scale_x", "scale_y", "scale_z", "lock_scale", "uniform_scale"] {
             assert!(params.iter().any(|p| p.key == key), "missing {key}");
         }
-        assert!(!params
+        let uniform = params
             .iter()
             .find(|p| p.key == "uniform_scale")
-            .unwrap()
-            .value
-            .as_bool());
+            .unwrap();
+        assert_eq!(uniform.label, "Uniform Scale");
+        assert!(!uniform.value.as_bool());
         assert!(NodeKind::Transform
             .default_params()
             .iter()
@@ -4093,7 +4570,12 @@ mod tests {
         let render = NodeKind::ScanlineRender.default_params();
         // Geometry nodes have no image to blend against, so none of them take
         // the universal Strength control; a card has Opacity instead.
+        // Relight3D lives in the 3D tab but is an image operator, so it keeps
+        // the universal Strength like the other relight and key tools.
         for kind in NodeKind::of_category(Category::ThreeD) {
+            if kind == NodeKind::Relight3D {
+                continue;
+            }
             assert!(
                 kind.default_params().iter().all(|p| p.key != "strength"),
                 "{} should not have Strength",
@@ -4250,7 +4732,7 @@ mod tests {
     #[test]
     fn default_input_slot_prefers_background_over_foreground() {
         use NodeKind::*;
-        for kind in [Merge, Under, ZCompose, Lightwrap] {
+        for kind in [Merge, ZCompose, Lightwrap] {
             assert_eq!(kind.default_input_slot(), Some(1), "{kind:?}");
             assert_eq!(kind.inputs()[1], "Background");
         }
@@ -4299,6 +4781,15 @@ mod tests {
         assert_eq!(params[1].key, "compare");
         assert_eq!(params[2].key, "wipe");
         assert_eq!(params.len(), 3, "Viewer has no Strength control");
+    }
+
+    #[test]
+    fn wizam_is_an_image_tool() {
+        let kind = NodeKind::RotoBrush;
+        assert_eq!(kind.display_name(), "WizaM");
+        assert_eq!(kind.category(), Category::Image);
+        assert!(NodeKind::of_category(Category::Image).contains(&kind));
+        assert!(!NodeKind::of_category(Category::Key).contains(&kind));
     }
 
     #[test]
@@ -4477,6 +4968,62 @@ mod tests {
     }
 
     #[test]
+    fn relight3d_uses_a_camera_and_three_aov_passes() {
+        let kind = NodeKind::Relight3D;
+        assert_eq!(kind.category(), Category::ThreeD);
+        assert_eq!(kind.class_name(), "Relight3D");
+        assert_eq!(kind.display_name(), "Relight 3D");
+        assert_eq!(
+            kind.inputs(),
+            &["Input", "Camera", "Normal", "Z", "Position", "Mask"]
+        );
+        assert_eq!(kind.image_input_count(), 4);
+        assert_eq!(kind.mask_slot(), 5);
+        assert_eq!(NodeKind::from_class("Relight3D"), Some(kind));
+        assert_eq!(NodeKind::from_class("Relight 3D"), Some(kind));
+        assert_eq!(NodeKind::from_class("3DRelight"), Some(kind));
+
+        let params = kind.default_params();
+        for key in [
+            "camera_node",
+            "auto_camera",
+            "normal_space",
+            "invert_y",
+            "normal_strength",
+            "position_space",
+            "depth_source",
+            "depth_space",
+            "ambient",
+            "use_image_albedo",
+            "diffuse",
+            "specular",
+            "roughness",
+            "output_mode",
+            "mix",
+            "strength",
+        ] {
+            assert!(params.iter().any(|p| p.key == key), "missing {key}");
+        }
+        for i in 1..=4 {
+            for suffix in [
+                "enable", "type", "x", "y", "z", "dx", "dy", "dz", "color", "intensity",
+                "radius",
+            ] {
+                let key = format!("light{i}_{suffix}");
+                assert!(
+                    params.iter().any(|p| p.key == key),
+                    "missing {key}"
+                );
+            }
+        }
+        let normal = params.iter().find(|p| p.key == "normal_space").unwrap();
+        assert_eq!(
+            normal.options,
+            crate::engine::relight3d::NORMAL_SPACE_OPTIONS
+        );
+    }
+
+    #[test]
     fn defocus_has_a_z_input_and_depth_controls() {
         let kind = NodeKind::Defocus;
         assert_eq!(kind.inputs(), &["Input", "Z", "Mask"]);
@@ -4641,24 +5188,29 @@ mod tests {
             Value::Points(points) => assert_eq!(points.len(), 4),
             other => panic!("expected corners, got {:?}", other),
         }
+        assert_eq!(
+            params.iter().find(|p| p.key == "mode").unwrap().value,
+            Value::Enum(crate::engine::tracking::planar_mode::TRACK_ONLY)
+        );
     }
 
     #[test]
     fn switch_is_a_layer_node_with_growable_inputs() {
         let kind = NodeKind::Switch;
         assert_eq!(kind.category(), Category::Layer);
-        assert_eq!(kind.inputs(), &["Input 1", "Input 2"]);
+        assert_eq!(kind.inputs(), &["Input 0", "Input 1"]);
         assert_eq!(kind.image_input_count(), 2);
         assert_eq!(kind.mask_slot(), usize::MAX);
         assert!(!kind.is_source());
 
         let mut node = super::super::graph::Node::new(1, kind, "Switch1".into(), [0.0, 0.0]);
-        assert_eq!(node.input_labels(), vec!["Input 1", "Input 2"]);
-        assert!(node.set_switch_inputs(10));
-        assert_eq!(node.inputs.len(), 10);
-        assert_eq!(node.input_labels().last().unwrap(), "Input 10");
-        assert_eq!(node.param("which").unwrap().max, 9.0);
-        assert!(!node.set_switch_inputs(12));
+        assert_eq!(node.input_labels(), vec!["Input 0", "Input 1"]);
+        assert!(node.set_switch_inputs(12));
+        assert_eq!(node.inputs.len(), 12);
+        assert_eq!(node.input_labels().last().unwrap(), "Input 11");
+        assert_eq!(node.param("which").unwrap().max, i32::MAX as f32);
+        assert!(node.set_switch_inputs(2));
+        assert_eq!(node.inputs.len(), 2);
     }
 
     #[test]
@@ -4769,6 +5321,35 @@ mod tests {
     }
 
     #[test]
+    fn wizmask_is_an_image_category_matte_source() {
+        let kind = NodeKind::RotoBrush;
+        assert_eq!(kind.category(), Category::Image);
+        assert_eq!(kind.class_name(), "WizaM");
+        assert_eq!(kind.display_name(), "WizaM");
+        assert_eq!(kind.inputs(), &["Source", "Mask"]);
+        assert!(!kind.is_source());
+        assert!(kind.is_mask_source());
+        assert!(NodeKind::of_category(Category::Image).contains(&kind));
+        assert!(!NodeKind::of_category(Category::Key).contains(&kind));
+        for alias in ["WizaM", "Wiza M", "WizMask", "RotoBrush", "MagicMask", "Matte Brush"] {
+            assert_eq!(NodeKind::from_class(alias), Some(kind), "{alias}");
+        }
+        let params = kind.default_params();
+        for key in [
+            "brush_mode",
+            "brush_size",
+            "brush_strokes",
+            "iterations",
+            "working_size",
+            "edge_feather",
+            "propagate",
+            "propagate_source",
+        ] {
+            assert!(params.iter().any(|p| p.key == key), "missing {}", key);
+        }
+    }
+
+    #[test]
     fn gpu_preview_toggle_is_limited_to_shader_backed_nodes() {
         for kind in [
             NodeKind::Add,
@@ -4784,7 +5365,6 @@ mod tests {
             NodeKind::ColorCorrect,
             NodeKind::ColorSpace,
             NodeKind::Merge,
-            NodeKind::Mix,
         ] {
             assert!(kind.gpu_preview_toggle(), "{}", kind.class_name());
             let gpu = kind
@@ -4872,6 +5452,48 @@ mod tests {
     }
 
     #[test]
+    fn color_correct_has_no_mix_and_hue_curves_is_retired() {
+        let params = NodeKind::ColorCorrect.default_params();
+        assert!(!params.iter().any(|p| p.key == "mix"));
+        assert!(params.iter().any(|p| p.key == "strength"));
+        assert!(!NodeKind::ALL.contains(&NodeKind::HueCurves));
+        assert_eq!(
+            NodeKind::from_class("HueCurves"),
+            Some(NodeKind::AdjustHSV),
+            "legacy HueCurves resolves to its replacement"
+        );
+    }
+
+    #[test]
+    fn under_and_mix_are_retired_from_the_catalog() {
+        assert!(NodeKind::from_class("Under").is_none());
+        assert!(NodeKind::from_class("Mix").is_none());
+        assert!(!NodeKind::ALL.iter().any(|k| k.class_name() == "Mix"));
+        assert!(!NodeKind::ALL.iter().any(|k| k.class_name() == "Under"));
+    }
+
+    #[test]
+    fn reformat_has_presets_and_no_scale_controls() {
+        let params = NodeKind::Reformat.default_params();
+        let position = |key: &str| params.iter().position(|p| p.key == key).unwrap();
+        assert!(position("preset") < position("width"));
+        assert!(position("mode") > position("black_outside"));
+
+        let preset = params.iter().find(|p| p.key == "preset").unwrap();
+        assert_eq!(preset.options, REFORMAT_PRESET_OPTIONS);
+        assert_eq!(preset.value, Value::Enum(5));
+        let mode = params.iter().find(|p| p.key == "mode").unwrap();
+        assert_eq!(mode.options, REFORMAT_TYPE_OPTIONS);
+        assert!(!mode.options.iter().any(|o| o == "Scale"));
+        assert!(!params.iter().any(|p| p.key == "scale_x" || p.key == "scale_y"));
+
+        assert_eq!(reformat_preset_dimensions(7), Some((3840, 2160)));
+        assert_eq!(reformat_preset_dimensions(0), None);
+        assert_eq!(reformat_preset_index(3840, 2160), 7);
+        assert_eq!(reformat_preset_index(1234, 567), 0);
+    }
+
+    #[test]
     fn natron_nodes_are_catalogued_with_natron_semantics() {
         use std::collections::HashSet;
 
@@ -4888,7 +5510,7 @@ mod tests {
                 Category::Transform,
                 "Reformat",
                 &["Input", "Mask"][..],
-                &["mode", "width", "height", "scale_x", "scale_y", "force", "center"][..],
+                &["preset", "width", "height", "force", "center", "black_outside", "mode"][..],
             ),
             (
                 NodeKind::Erode,
@@ -4948,7 +5570,7 @@ mod tests {
                     "channel_a",
                     "set_gba_from_r",
                     "components",
-                    "unpremultiply",
+                    "alpha_state",
                 ][..],
             ),
             (
@@ -5076,6 +5698,16 @@ mod tests {
                 "GridWarp",
                 &["Input", "Mask"][..],
                 &["columns", "rows", "points", "clamp", "mix"][..],
+            ),
+            (
+                NodeKind::Deform,
+                Category::Filter,
+                "Deform",
+                &["Input", "UV", "Mask"][..],
+                &[
+                    "deformer", "clamp", "black_outside", "mix", "heat_amplitude", "channel_u",
+                    "jaggedness", "wobble_strength", "wave_shape",
+                ][..],
             ),
             (
                 NodeKind::Speck,
@@ -5300,7 +5932,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(NodeKind::ALL.len(), 91);
+        assert_eq!(NodeKind::ALL.len(), 92);
         let mut classes = HashSet::new();
         for (kind, category, class, inputs, keys) in expected {
             assert_eq!(kind.category(), category, "{}", class);
@@ -5347,6 +5979,35 @@ mod tests {
     }
 
     #[test]
+    fn deform_tab_parameters_do_not_shadow_universal_strength() {
+        let params = NodeKind::Deform.default_params();
+        let mut keys = std::collections::HashSet::new();
+        for p in &params {
+            assert!(
+                keys.insert(p.key.clone()),
+                "Deform has duplicate parameter key {}",
+                p.key
+            );
+        }
+        let wobble = params
+            .iter()
+            .find(|p| p.key == "wobble_strength")
+            .expect("Wobble strength control");
+        assert_eq!(wobble.label, "Strength");
+        assert_eq!(wobble.group, "Wobble");
+        let strength = params
+            .iter()
+            .find(|p| p.key == "strength")
+            .expect("universal strength control");
+        assert_ne!(strength.group, "Wobble");
+        assert_eq!(
+            NodeKind::Deform.default_params()[0].value.as_f32(),
+            0.0,
+            "Deform should start on the Heat tab"
+        );
+    }
+
+    #[test]
     fn grade_colour_controls_cover_linear_float_values() {
         let params = NodeKind::Grade.default_params();
         for key in [
@@ -5362,6 +6023,52 @@ mod tests {
             assert!(p.max > 1.0, "{} max should allow linear HDR", key);
             assert!(p.min <= 0.0, "{} min should allow negative grading", key);
         }
+    }
+
+    #[test]
+    fn multimerge_defines_ten_foreground_control_sets() {
+        assert_eq!(NodeKind::MultiMerge.class_name(), "MultiMerge");
+        assert_eq!(NodeKind::MultiMerge.category(), Category::Layer);
+        assert_eq!(NodeKind::MultiMerge.mask_slot(), usize::MAX);
+        assert_eq!(NodeKind::MultiMerge.default_input_slot(), Some(MULTIMERGE_BG_SLOT));
+
+        let params = NodeKind::MultiMerge.default_params();
+        for index in 0..MULTIMERGE_MAX_FOREGROUNDS {
+            let keys = [
+                multimerge_blend_key(index),
+                multimerge_opacity_key(index),
+                multimerge_mask_channel_key(index),
+                multimerge_mask_invert_key(index),
+            ];
+            for key in keys {
+                let param = params.iter().find(|p| p.key == key).unwrap();
+                assert_eq!(param.group, format!("FG{index}"));
+            }
+            let opacity = params
+                .iter()
+                .find(|p| p.key == multimerge_opacity_key(index))
+                .unwrap();
+            assert_eq!(opacity.value, Value::Float(1.0));
+            let channel = params
+                .iter()
+                .find(|p| p.key == multimerge_mask_channel_key(index))
+                .unwrap();
+            assert_eq!(channel.value, Value::Enum(0));
+        }
+        assert!(params.iter().all(|p| !p.key.starts_with("fg10_")));
+    }
+
+    #[test]
+    fn grid_warp_points_are_clamped_to_their_authored_cells() {
+        let mut points = grid_warp_points(7, 4);
+        // Top-row point shoved almost into row two, like a baked bad wiggle.
+        points[2].pos = [0.272_948_7, 0.221_207_05];
+        let clamped = clamp_grid_warp_points(&points, 7, 4);
+        let max_dy = GRID_WARP_CELL_EXCURSION / 3.0;
+        assert!((clamped[2].pos[0] - points[2].pos[0]).abs() < 1e-6);
+        assert!((clamped[2].pos[1] - max_dy).abs() < 1e-6);
+        assert_eq!(clamped[2].falloff, points[2].falloff);
+        assert_eq!(clamped.len(), points.len());
     }
 
     #[test]
@@ -5497,6 +6204,39 @@ mod tests {
         assert_eq!(grid_dims_for_point_count(28, 7, 5), Some([7, 4]));
         assert_eq!(grid_dims_for_point_count(9, 7, 4), Some([3, 3]));
         assert_eq!(grid_dims_for_point_count(5, 7, 4), None);
+    }
+
+    #[test]
+    fn file_in_exposes_proxy_controls() {
+        let params = NodeKind::FileIn.default_params();
+        let proxy = params
+            .iter()
+            .find(|p| p.key == "proxy")
+            .expect("FileIn has a proxy toggle");
+        assert_eq!(proxy.value.as_bool(), true);
+        let scale = params
+            .iter()
+            .find(|p| p.key == "proxy_scale")
+            .expect("FileIn has a proxy scale");
+        assert_eq!(scale.value.as_i32(), 2, "1/4 is the default proxy scale");
+        assert!(params.iter().any(|p| p.key == "proxy_folder"));
+    }
+
+    #[test]
+    fn roto_exposes_an_output_format_selector() {
+        let params = NodeKind::Roto.default_params();
+        let format = params
+            .iter()
+            .find(|p| p.key == "output_format")
+            .expect("Roto has an output format parameter");
+        assert_eq!(format.value.as_i32(), 0, "Project is the default");
+        let width = params
+            .iter()
+            .find(|p| p.key == "output_width")
+            .expect("Roto has a custom width");
+        assert_eq!(width.value.as_i32(), 1920);
+        assert!(params.iter().any(|p| p.key == "output_height"));
+        assert!(crate::engine::roto::is_managed_param("output_format"));
     }
 
     #[test]

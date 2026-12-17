@@ -261,6 +261,10 @@ pub struct Preferences {
     /// User library of named parameter snapshots, shared by every project.
     #[serde(default)]
     pub node_presets: Vec<NodePreset>,
+    /// Shared colour palette shown under every colour swatch. The picker
+    /// keeps at most 20 entries; older preference files may carry more.
+    #[serde(default)]
+    pub color_presets: Vec<[f32; 4]>,
     /// Tool shelf artwork multiplier. 1.0 is the original 60x32 badge;
     /// 2.0 is the validated default and 3.0 is the largest preset.
     #[serde(default = "default_tool_icon_scale")]
@@ -305,6 +309,7 @@ impl Default for Preferences {
             backup_dir: None,
             backup_on_manual_save: true,
             node_presets: Vec::new(),
+            color_presets: Vec::new(),
             tool_icon_scale: default_tool_icon_scale(),
             panes: PaneLayouts::default(),
             param_tooltips: default_param_tooltips(),
@@ -411,6 +416,8 @@ impl Preferences {
             let excess = self.node_presets.len() - 500;
             self.node_presets.drain(..excess);
         }
+        self.color_presets.truncate(20);
+        self.color_presets.retain(|c| c.iter().all(|v| v.is_finite()));
         self.normalise_recent();
     }
 
@@ -584,6 +591,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("preferences.json");
         let prefs = Preferences {
+            color_presets: vec![[0.1, 0.2, 0.3, 1.0], [1.0, 0.0, 0.5, 0.5]],
             autosave_enabled: false,
             autosave_interval_secs: 300,
             backup_count: 2,
@@ -599,6 +607,17 @@ mod tests {
         let loaded = Preferences::from_text(&fs::read_to_string(&path).unwrap());
         assert_eq!(loaded, prefs);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn colour_presets_are_capped_and_sanitised() {
+        let mut prefs = Preferences::default();
+        prefs.color_presets = vec![[0.1, 0.2, 0.3, 1.0], [f32::NAN, 0.0, 0.0, 1.0]];
+        prefs.normalise();
+        assert_eq!(prefs.color_presets.len(), 1, "non-finite colours must be dropped");
+        prefs.color_presets = vec![[0.0, 0.0, 0.0, 1.0]; 25];
+        prefs.normalise();
+        assert_eq!(prefs.color_presets.len(), 20);
     }
 
     #[test]

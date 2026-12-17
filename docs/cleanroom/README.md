@@ -32,7 +32,7 @@ A specification must contain:
 
 - user-visible behaviour and edge cases;
 - public parameter keys, option order and default values required for existing
-  `.noda` / `.slt` files to load unchanged;
+  `.noda` files to load unchanged;
 - mathematical definitions where a correction is standard public knowledge;
 - test scenarios described in terms of inputs and expected outcomes.
 

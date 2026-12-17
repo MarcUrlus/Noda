@@ -7,6 +7,8 @@ pub mod app;
 pub mod crash;
 pub mod engine;
 pub mod gpu;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod model;
 pub mod ofx;
 pub mod script;

@@ -1,6 +1,8 @@
+use std::time::{Duration, Instant};
+
 use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
-use crate::engine::{self, ops, Image, TrackDirection};
+use crate::engine::{self, ops, AlphaState, Image, TrackDirection};
 use crate::gpu::{Frame as GpuFrame, GpuPreview};
 use crate::model::{ExpressionLanguage, Interp, MaskPoint, Node, NodeId, NodeKind, Value};
 use crate::ui::{
@@ -45,6 +47,31 @@ const TRANSFORM_SCALE: Color32 = Color32::from_rgb(122, 208, 122);
 const RELIGHT_HANDLE_HIT: f32 = 14.0;
 const RELIGHT_HANDLE_RADIUS: f32 = 7.0;
 const RELIGHT_HANDLE_COLOR: Color32 = Color32::from_rgb(10, 224, 224);
+
+/// Corner Pin shows only the four destination corners and their quadrilateral.
+/// The hit radius is deliberately generous: the painted dot stays small while
+/// the viewer is zoomed out, but the point must still be easy to grab.
+const CORNER_PIN_HANDLE_HIT: f32 = 14.0;
+const CORNER_PIN_HANDLE_RADIUS: f32 = 5.0;
+const CORNER_PIN_KEYS: [&str; 4] = ["tl", "tr", "br", "bl"];
+const CORNER_PIN_LABELS: [&str; 4] = ["TL", "TR", "BR", "BL"];
+
+/// The Crop guide follows slider edits and then fades out by itself. Keeping
+/// it transient avoids a permanent grey frame over every comp with a Crop.
+const CROP_OVERLAY_HOLD: Duration = Duration::from_millis(450);
+
+/// Channel choices shared by the Viewer toolbar and the Viewers menu. Opaque
+/// RGB is listed first because it is the mode artists expect from an RGB
+/// label; RGBA remains the default channel index so existing views keep their
+/// current behaviour.
+pub const VIEWER_CHANNELS: &[(usize, &str)] = &[
+    (engine::DISPLAY_CHANNEL_RGB, "RGB"),
+    (engine::DISPLAY_CHANNEL_RGBA, "RGBA"),
+    (engine::DISPLAY_CHANNEL_R, "R"),
+    (engine::DISPLAY_CHANNEL_G, "G"),
+    (engine::DISPLAY_CHANNEL_B, "B"),
+    (engine::DISPLAY_CHANNEL_A, "A"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransformHandle {
@@ -254,6 +281,28 @@ enum OverlayDrag {
     RotoShapeTranslate,
     RampStart,
     RampEnd,
+    CornerPin(usize),
+}
+
+/// Evaluated Corner Pin corners in the node's normalised output space. The
+/// renderer resolves keys and expressions before warping, so the gizmo must
+/// use those same values instead of the raw stored parameters.
+#[derive(Clone, Copy, Debug)]
+pub struct CornerPinGizmoValues {
+    pub corners: [[f32; 2]; 4],
+}
+
+impl CornerPinGizmoValues {
+    pub fn from_node(node: &Node) -> Self {
+        Self {
+            corners: [
+                node.v2("tl"),
+                node.v2("tr"),
+                node.v2("br"),
+                node.v2("bl"),
+            ],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,12 +327,26 @@ struct RotoShapeDrag {
     start_translate: [f32; 2],
 }
 
+/// One GridWarp point drag. The evaluated overlay and the authored mesh can
+/// differ while an expression is active, so the drag stores both the displayed
+/// start position and the stored start position. The difference is applied as
+/// a delta; writing the displayed position back would bake the animation into
+/// the mesh and make each drag compound the offset.
+#[derive(Clone, Copy, Debug)]
+struct GridDrag {
+    index: usize,
+    start: [f32; 2],
+    raw_start: [f32; 2],
+}
+
 #[derive(Clone, Debug)]
 pub struct ViewerState {
     pub zoom: f32,
     pub pan: Vec2,
     pub fit: bool,
     pub channel: usize,
+    /// Alpha convention of the last displayed image, mirrored from `Image`.
+    pub alpha_state: AlphaState,
     pub exposure: f32,
     pub gamma: f32,
     pub lut: bool,
@@ -307,11 +370,14 @@ pub struct ViewerState {
     color_pick_origin: Option<Pos2>,
     color_pick_rect: Option<Rect>,
     /// GridWarp point currently being dragged in the viewer.
-    grid_drag: Option<usize>,
+    grid_drag: Option<GridDrag>,
     /// Last selected GridWarp point, paired with its node.
     grid_selection: Option<(NodeId, usize)>,
     /// Active Roto paint stroke: node and last normalised pointer position.
     roto_paint: Option<(NodeId, [f32; 2])>,
+    /// Active Roto Brush constraint stroke. Kept separate from `roto_paint`
+    /// because the two tools have different stroke tables and snapping rules.
+    roto_brush_paint: Option<(NodeId, [f32; 2])>,
     /// Transform currently showing a gizmo. Its zoom is pinned after the
     /// first frame so parameter edits cannot snap the viewer back to Fit.
     transform_focus: Option<NodeId>,
@@ -331,6 +397,11 @@ pub struct ViewerState {
     /// Identity unless the node is edited while a differently-sized comp is
     /// shown in the viewer.
     pub edit_map: EditSpaceMap,
+    /// Crop node whose slider edit last armed the transient bounds guide.
+    crop_overlay_node: Option<NodeId>,
+    /// Time at which that guide disappears. Each parameter change pushes it
+    /// forward, so a continuous drag keeps the guide on screen.
+    crop_overlay_until: Option<Instant>,
 }
 
 impl Default for ViewerState {
@@ -340,6 +411,7 @@ impl Default for ViewerState {
             pan: Vec2::ZERO,
             fit: true,
             channel: 0,
+            alpha_state: AlphaState::Premultiplied,
             exposure: 0.0,
             gamma: 1.0,
             lut: false,
@@ -357,6 +429,7 @@ impl Default for ViewerState {
             grid_drag: None,
             grid_selection: None,
             roto_paint: None,
+            roto_brush_paint: None,
             transform_focus: None,
             transform_fit_pending: false,
             fit_pin_pending: false,
@@ -364,6 +437,8 @@ impl Default for ViewerState {
             relight_drag: None,
             roto_shape_drag: None,
             edit_map: EditSpaceMap::identity(),
+            crop_overlay_node: None,
+            crop_overlay_until: None,
         }
     }
 }
@@ -396,11 +471,30 @@ impl ViewerState {
         }
     }
 
-    pub fn display_params(&self) -> (f32, f32, usize) {
+    /// Arm the Crop guide after an inspector edit. Repeated edits push the
+    /// expiry forward, so the guide stays visible for the whole slider drag.
+    pub fn arm_crop_overlay(&mut self, id: NodeId) {
+        self.arm_crop_overlay_at(id, Instant::now());
+    }
+
+    fn arm_crop_overlay_at(&mut self, id: NodeId, now: Instant) {
+        self.crop_overlay_node = Some(id);
+        self.crop_overlay_until = Some(now + CROP_OVERLAY_HOLD);
+    }
+
+    fn crop_overlay_active(&self, id: NodeId, now: Instant) -> bool {
+        self.crop_overlay_node == Some(id)
+            && self
+                .crop_overlay_until
+                .is_some_and(|until| until > now)
+    }
+
+    pub fn display_params(&self) -> (f32, f32, usize, AlphaState) {
         (
             self.exposure,
             if self.lut { 2.2 } else { self.gamma },
             self.channel,
+            self.alpha_state,
         )
     }
 
@@ -413,11 +507,12 @@ impl ViewerState {
 
     pub fn channel_name(&self) -> &'static str {
         match self.channel {
-            1 => "R",
-            2 => "G",
-            3 => "B",
-            4 => "A",
-            _ => "RGB",
+            engine::DISPLAY_CHANNEL_R => "R",
+            engine::DISPLAY_CHANNEL_G => "G",
+            engine::DISPLAY_CHANNEL_B => "B",
+            engine::DISPLAY_CHANNEL_A => "A",
+            engine::DISPLAY_CHANNEL_RGB => "RGB",
+            _ => "RGBA",
         }
     }
 }
@@ -650,9 +745,9 @@ fn commit_mask_points(node: &mut Node, frame: i32, auto_key: bool) {
     p.set_key(frame as f32, value, interp);
 }
 
-/// Grid points are stored in normalised image coordinates, so both Wiggle menu
-/// entries drive the shared pixel `wiggle_amount` control; the generated
-/// expression divides it by the image size before writing point positions.
+/// Legacy helper kept for project-expression regressions. The GridWarp preset
+/// menu no longer exposes Wiggle; Wobble now lives in the Deform node.
+#[allow(dead_code)]
 fn apply_grid_wiggle(node: &mut Node, amount: f32) -> bool {
     let language = node
         .param("points")
@@ -749,6 +844,39 @@ fn paint_roto_strokes(painter: &egui::Painter, node: Option<&Node>, img_rect: Re
     }
 }
 
+/// Foreground/background constraint stamps for WizaM. Green marks pixels
+/// the segmentation must keep; red marks pixels it must reject.
+fn paint_roto_brush_strokes(painter: &egui::Painter, node: Option<&Node>, img_rect: Rect, zoom: f32) {
+    let Some(node) = node else { return };
+    if node.kind != NodeKind::RotoBrush {
+        return;
+    }
+    let stamps = engine::roto_brush::decode(node);
+    if stamps.is_empty() {
+        return;
+    }
+    let mut previous: Option<(Pos2, u8)> = None;
+    for stamp in stamps {
+        let p = egui::pos2(
+            img_rect.left() + stamp.pos[0] * img_rect.width(),
+            img_rect.top() + stamp.pos[1] * img_rect.height(),
+        );
+        let color = if stamp.label == engine::roto_brush::LABEL_BACKGROUND {
+            Color32::from_rgba_unmultiplied(244, 96, 96, 220)
+        } else {
+            Color32::from_rgba_unmultiplied(92, 226, 140, 220)
+        };
+        let stroke = Stroke::new(1.2_f32, color);
+        if let Some((prev, label)) = previous {
+            if label == stamp.label {
+                painter.line_segment([prev, p], stroke);
+            }
+        }
+        painter.circle_stroke(p, (stamp.radius * zoom).max(2.0), stroke);
+        previous = Some((p, stamp.label));
+    }
+}
+
 /// `C` collapses both handles; `Z` returns them to their idle automatic
 /// positions. Both clear stored offsets so the result is predictable even
 /// after freehand handle edits. One call edits the whole selection.
@@ -776,6 +904,27 @@ fn set_mask_points_smooth(node: &mut Node, indices: &[usize], smooth: bool) -> b
         node.set_points("points", points);
     }
     changed
+}
+
+/// Apply the Roto Edge Snap knob while painting. The search radius is a
+/// quarter of the brush size (clamped), so a fine brush stays local. Strength
+/// blends pointer and edge; 0 leaves the old freehand behaviour untouched.
+fn snapped_paint_position(node: &Node, image: Option<&Image>, pos: [f32; 2]) -> [f32; 2] {
+    let amount = node.f("edge_snap").clamp(0.0, 1.0);
+    if amount <= 0.0 {
+        return pos;
+    }
+    let Some(img) = image else {
+        return pos;
+    };
+    let radius = ((node.f("brush_size").max(1.0) * 0.25).round() as usize).clamp(2, 24);
+    match engine::roto::snap_paint_position(img, pos, radius) {
+        Some(edge) => [
+            pos[0] + (edge[0] - pos[0]) * amount,
+            pos[1] + (edge[1] - pos[1]) * amount,
+        ],
+        None => pos,
+    }
 }
 
 /// A plain primary drag on Roto's empty image space is a rubber-band select.
@@ -1076,7 +1225,7 @@ pub fn show_mirror(
     full_size: [usize; 2],
     node_name: &str,
     frame: i32,
-    display: (f32, f32, usize),
+    display: (f32, f32, usize, AlphaState),
     checker: bool,
 ) {
     let [dw, dh] = if full_size[0] > 0 && full_size[1] > 0 {
@@ -1088,6 +1237,7 @@ pub fn show_mirror(
     st.gamma = display.1;
     st.lut = false;
     st.channel = display.2;
+    st.alpha_state = display.3;
     st.checker = checker;
     st.fit = true;
     st.pan = Vec2::ZERO;
@@ -1125,6 +1275,7 @@ pub fn show_mirror(
             display.0,
             display.1,
             display.2,
+            display.3,
         ) {
             painter.add(callback);
         } else if let Some(texture) = tex {
@@ -1173,6 +1324,125 @@ pub fn show_mirror(
     }
 }
 
+/// Read-only picture for an extra pane of the 1/2/4 Viewer layout. Display
+/// settings and the frame come from the editing Viewer; zoom, pan and Fit are
+/// local to the pane so comparing two nodes never fights over framing.
+pub fn show_pane(
+    ui: &mut egui::Ui,
+    st: &mut ViewerState,
+    tex: Option<&egui::TextureHandle>,
+    full_size: [usize; 2],
+    node_name: &str,
+    frame: i32,
+    display: (f32, f32, usize, AlphaState),
+    checker: bool,
+) {
+    st.exposure = display.0;
+    st.gamma = display.1;
+    st.lut = false;
+    st.channel = display.2;
+    st.alpha_state = display.3;
+    st.checker = checker;
+
+    let [dw, dh] = if full_size[0] > 0 && full_size[1] > 0 {
+        full_size
+    } else {
+        [1, 1]
+    };
+    if [dw, dh] != st.last_size {
+        // Keep a hand-picked zoom in the same visual scale when the logical
+        // frame size changes (proxy/full swap, different source resolution).
+        if !st.fit && st.last_size[0] > 0 && st.last_size[1] > 0 {
+            let sx = st.last_size[0] as f32 / dw as f32;
+            let sy = st.last_size[1] as f32 / dh as f32;
+            st.zoom *= (sx + sy) * 0.5;
+        }
+        st.last_size = [dw, dh];
+    }
+
+    let header = format!(
+        "Viewer:  {}@{}   {}   {}x{}   {:.0}%",
+        node_name,
+        frame,
+        st.channel_name(),
+        dw,
+        dh,
+        st.zoom * 100.0
+    );
+    theme::strip(ui, &header);
+
+    let rect = ui.available_rect_before_wrap();
+    st.canvas_rect = rect;
+    if rect.width() < 10.0 || rect.height() < 10.0 {
+        return;
+    }
+    let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, theme::BG_VIEWER);
+
+    let (w, h) = (dw.max(1) as f32, dh.max(1) as f32);
+    if st.fit {
+        let avail = (rect.size() - Vec2::new(20.0, 20.0)).max(Vec2::splat(16.0));
+        st.zoom = (avail.x / w).min(avail.y / h).clamp(0.02, 8.0);
+        st.pan = Vec2::ZERO;
+    }
+    if resp.hovered() {
+        let scroll = ui.input(|i| i.raw_scroll_delta.y);
+        if scroll.abs() > 0.0 {
+            let old = st.zoom;
+            let new = (st.zoom * (1.0 + scroll * 0.0015)).clamp(0.02, 8.0);
+            if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+                let center = rect.center() + st.pan;
+                let world = (p - center) / old;
+                st.pan = p - rect.center() - world * new;
+            }
+            st.zoom = new;
+            st.fit = false;
+        }
+    }
+    if resp.dragged() {
+        st.pan += resp.drag_delta();
+        st.fit = false;
+    }
+    if resp.double_clicked() {
+        st.fit = true;
+    }
+    let img_rect = Rect::from_center_size(rect.center() + st.pan, Vec2::new(w * st.zoom, h * st.zoom));
+    st.image_rect = img_rect;
+
+    if checker && tex.is_some() {
+        paint_checkerboard(&painter, rect, img_rect);
+    }
+    if let Some(texture) = tex {
+        painter.image(
+            texture.id(),
+            img_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        painter.rect_stroke(
+            img_rect,
+            0.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(80, 80, 80)),
+        );
+        painter.text(
+            format_label_pos(img_rect, rect),
+            egui::Align2::RIGHT_BOTTOM,
+            format_label(dw, dh),
+            egui::FontId::proportional(theme::scaled(10.0)),
+            theme::TEXT_DIM,
+        );
+    } else {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "No image",
+            egui::FontId::proportional(theme::scaled(12.0)),
+            theme::TEXT_FAINT,
+        );
+    }
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     st: &mut ViewerState,
@@ -1187,6 +1457,7 @@ pub fn show(
     track_progress: Option<(usize, usize)>,
     camera_solve_progress: Option<&(String, usize, usize)>,
     contact_sheet_progress: Option<&(String, usize, usize)>,
+    render_progress: Option<&(String, usize, usize)>,
     actions: &mut Vec<Action>,
     hover: &mut Option<(usize, usize, [f32; 4])>,
     mut mask: Option<&mut Node>,
@@ -1196,20 +1467,27 @@ pub fn show(
     mut tracker: Option<&mut Node>,
     mut transform: Option<&mut Node>,
     mut relight: Option<&mut Node>,
+    mut corner_pin: Option<&mut Node>,
+    crop: Option<&Node>,
     transform_values: Option<TransformGizmoValues>,
     relight_values: Option<RelightGizmoValues>,
+    corner_pin_values: Option<CornerPinGizmoValues>,
     tracker_view: TrackerView,
     camera_solve: &[crate::engine::tracking3d_solve::SolveOverlayEntry],
     block_pan: bool,
     picker: Option<&ColorPickerTarget>,
     crypto_picker: Option<NodeId>,
+    layout: &mut crate::ui::viewport3d::ViewLayout,
 ) -> bool {
     let mut changed = false;
+    st.alpha_state = image.map_or(AlphaState::Premultiplied, |img| img.alpha_state);
     let transform_id = transform.as_ref().map(|n| n.id);
     let transform_active = transform_id.is_some();
     let relight_id = relight.as_ref().map(|n| n.id);
     let relight_values = relight_values
         .or_else(|| relight.as_ref().map(|node| RelightGizmoValues::from_node(&**node)));
+    let corner_pin_values = corner_pin_values
+        .or_else(|| corner_pin.as_deref().map(CornerPinGizmoValues::from_node));
     if st.relight_drag.is_some_and(|id| Some(id) != relight_id) {
         st.relight_drag = None;
     }
@@ -1225,6 +1503,7 @@ pub fn show(
         // overlay drag left over from the previous frame so it cannot continue
         // underneath the picker.
         st.roto_paint = None;
+        st.roto_brush_paint = None;
         st.transform_drag = None;
         st.relight_drag = None;
         st.grid_drag = None;
@@ -1263,6 +1542,14 @@ pub fn show(
         !roto_paint_active || mask.as_deref().map(|n| n.id) != Some(id)
     }) {
         st.roto_paint = None;
+    }
+    let roto_brush_active = mask
+        .as_deref()
+        .is_some_and(|node| node.kind == NodeKind::RotoBrush);
+    if st.roto_brush_paint.is_some_and(|(id, _)| {
+        !roto_brush_active || mask.as_deref().map(|n| n.id) != Some(id)
+    }) {
+        st.roto_brush_paint = None;
     }
     let mut clear_selection = false;
     if let Some((id, indices)) = st.mask_selection.as_mut() {
@@ -1333,9 +1620,13 @@ pub fn show(
     // pane off to the right.
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        let a_on = st.channel == 4;
+        let a_on = st.channel == engine::DISPLAY_CHANNEL_A;
         if ui.selectable_label(a_on, "A").on_hover_text("Show alpha").clicked() {
-            st.channel = if a_on { 0 } else { 4 };
+            st.channel = if a_on {
+                engine::DISPLAY_CHANNEL_RGBA
+            } else {
+                engine::DISPLAY_CHANNEL_A
+            };
         }
         ui.add_enabled_ui(!ocio_on, |ui| {
             if ui
@@ -1440,6 +1731,55 @@ pub fn show(
 
         if let Some(node) = mask.as_deref_mut() {
             ui.separator();
+            if node.kind == NodeKind::RotoBrush {
+                let mode = node.e("brush_mode");
+                if ui
+                    .selectable_label(mode == 0, "FG")
+                    .on_hover_text("Paint definite foreground strokes")
+                    .clicked()
+                {
+                    if let Some(p) = node.param_mut("brush_mode") {
+                        p.value = Value::Enum(0);
+                    }
+                    st.roto_brush_paint = None;
+                }
+                if ui
+                    .selectable_label(mode == 1, "BG")
+                    .on_hover_text("Paint definite background strokes")
+                    .clicked()
+                {
+                    if let Some(p) = node.param_mut("brush_mode") {
+                        p.value = Value::Enum(1);
+                    }
+                    st.roto_brush_paint = None;
+                }
+                let mut size = node.f("brush_size");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut size)
+                            .speed(1.0)
+                            .range(1.0..=400.0)
+                            .prefix("Size "),
+                    )
+                    .changed()
+                {
+                    node.set_f("brush_size", size);
+                }
+                if ui
+                    .small_button("Clear")
+                    .on_hover_text("Remove all constraint strokes on this frame")
+                    .clicked()
+                    && engine::roto_brush::clear_frame(node, frame)
+                {
+                    changed = true;
+                    st.roto_brush_paint = None;
+                }
+                ui.label(
+                    RichText::new("WizaM: paint FG/BG strokes; segmentation updates on release")
+                        .size(theme::scaled(9.0))
+                        .color(theme::TEXT_DIM),
+                );
+            }
             if node.kind == NodeKind::Roto {
                 let tool = node.e("paint_tool");
                 let roto_open = engine::roto::active_is_open(node);
@@ -1684,11 +2024,11 @@ pub fn show(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt("viewer_channel")
-                .width(58.0)
+                .width(68.0)
                 .selected_text(st.channel_name())
                 .show_ui(ui, |ui| {
-                    for (i, n) in ["RGB", "R", "G", "B", "A"].iter().enumerate() {
-                        ui.selectable_value(&mut st.channel, i, *n);
+                    for &(channel, name) in VIEWER_CHANNELS {
+                        ui.selectable_value(&mut st.channel, channel, name);
                     }
                 });
             if ui
@@ -1792,11 +2132,13 @@ pub fn show(
         }
     } else if roto_cursor_tool.is_some_and(|_| pointer.is_some_and(|p| !over_zoom(p))) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    } else if roto_brush_active && pointer.is_some_and(|p| !over_zoom(p)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
     // Hit-test where the drag began, not where the pointer has drifted by the
     // time egui reports drag_started; otherwise a near miss becomes a pan.
     let drag_origin = ui.input(|i| i.pointer.press_origin()).or(pointer);
-    let pan_blocked = block_pan || roto_paint_active;
+    let pan_blocked = block_pan || roto_paint_active || roto_brush_active;
     let shift_select = !pan_blocked && mask.is_some() && ui.input(|i| i.modifiers.shift);
     if picker.is_some() && resp.drag_started_by(egui::PointerButton::Primary) {
         if let Some(p) = drag_origin.filter(|p| tentative_rect.contains(*p) && !over_zoom(*p)) {
@@ -1813,10 +2155,22 @@ pub fn show(
         if let (Some(node), Some(p)) = (mask.as_deref_mut(), drag_origin) {
             if !over_zoom(p) && tentative_rect.contains(p) {
                 let pos = normalised_point(p, tentative_rect, &st.edit_map);
+                let pos = snapped_paint_position(node, image, pos);
                 if engine::roto::begin_paint_stroke(node, pos, full_size, frame, *auto_key) {
                     changed = true;
                 }
                 st.roto_paint = Some((node.id, pos));
+            }
+        }
+    }
+    if roto_brush_active && picker.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
+        if let (Some(node), Some(p)) = (mask.as_deref_mut(), drag_origin) {
+            if !over_zoom(p) && tentative_rect.contains(p) {
+                let pos = normalised_point(p, tentative_rect, &st.edit_map);
+                if engine::roto_brush::begin_stroke(node, pos, full_size, frame, *auto_key) {
+                    changed = true;
+                }
+                st.roto_brush_paint = Some((node.id, pos));
             }
         }
     }
@@ -1852,13 +2206,28 @@ pub fn show(
             if !over_zoom(p) && hit_relight_handle(node, p, tentative_rect, relight_values) {
                 st.relight_drag = Some(node.id);
             }
-        } else if let (Some(node), Some(p)) = (grid.as_deref(), drag_origin) {
+        } else if let (Some(node), Some(p)) =
+            (grid_display.or_else(|| grid.as_deref()), drag_origin)
+        {
             if !over_zoom(p) {
                 let hit = hit_grid_point(node, p, tentative_rect);
                 if let Some(index) = hit {
+                    let start = normalized_pos(p, tentative_rect, &EditSpaceMap::identity());
+                    let raw_start = grid
+                        .as_deref()
+                        .and_then(|n| n.points("points").get(index).map(|pt| pt.pos))
+                        .unwrap_or(start);
                     st.grid_selection = Some((node.id, index));
+                    st.grid_drag = Some(GridDrag {
+                        index,
+                        start,
+                        raw_start,
+                    });
                 }
-                st.grid_drag = hit;
+            }
+        } else if let (Some(values), Some(p)) = (corner_pin_values, drag_origin) {
+            if !over_zoom(p) {
+                st.overlay_drag = hit_corner_pin_handle(&values, p, tentative_rect);
             }
         } else if let (Some(node), Some(p)) = (ramp.as_deref(), drag_origin) {
             if !over_zoom(p) {
@@ -1912,6 +2281,7 @@ pub fn show(
         && st.transform_drag.is_none()
         && st.relight_drag.is_none()
         && st.roto_paint.is_none()
+        && st.roto_brush_paint.is_none()
         && !pan_blocked
         && resp.dragged()
         && !pointer.map_or(false, over_zoom)
@@ -1969,11 +2339,27 @@ pub fn show(
         }
     }
 
-    if let Some((paint_id, _)) = st.roto_paint {
+    if let Some((paint_id, _)) = st.roto_brush_paint {
         if resp.dragged_by(egui::PointerButton::Primary) {
             if let (Some(node), Some(p)) = (mask.as_deref_mut(), pointer) {
                 if node.id == paint_id && img_rect.contains(p) {
                     let pos = normalised_point(p, img_rect, &st.edit_map);
+                    if engine::roto_brush::append_stamp(node, pos, full_size, frame, *auto_key) {
+                        changed = true;
+                    }
+                    st.roto_brush_paint = Some((paint_id, pos));
+                }
+            }
+        }
+        if resp.drag_stopped_by(egui::PointerButton::Primary) {
+            st.roto_brush_paint = None;
+        }
+    } else if let Some((paint_id, _)) = st.roto_paint {
+        if resp.dragged_by(egui::PointerButton::Primary) {
+            if let (Some(node), Some(p)) = (mask.as_deref_mut(), pointer) {
+                if node.id == paint_id && img_rect.contains(p) {
+                    let pos = normalised_point(p, img_rect, &st.edit_map);
+                    let pos = snapped_paint_position(node, image, pos);
                     if engine::roto::append_paint_stamp(node, pos, full_size, frame, *auto_key) {
                         changed = true;
                     }
@@ -2021,10 +2407,11 @@ pub fn show(
         if resp.drag_stopped_by(egui::PointerButton::Primary) {
             st.relight_drag = None;
         }
-    } else if let Some(index) = st.grid_drag {
+    } else if let Some(drag) = st.grid_drag {
         if resp.dragged_by(egui::PointerButton::Primary) {
             if let (Some(node), Some(p)) = (grid.as_deref_mut(), pointer) {
-                if apply_grid_drag(node, index, p, img_rect) {
+                let current = normalized_pos(p, img_rect, &EditSpaceMap::identity());
+                if apply_grid_drag_delta(node, drag, current) {
                     commit_mask_points(node, frame, *auto_key);
                     changed = true;
                 }
@@ -2037,6 +2424,13 @@ pub fn show(
         if resp.dragged_by(egui::PointerButton::Primary) {
             if let Some(p) = pointer {
                 match drag {
+                    OverlayDrag::CornerPin(index) => {
+                        if let Some(node) = corner_pin.as_deref_mut() {
+                            changed |= apply_corner_pin_drag(
+                                node, index, p, img_rect, frame, *auto_key,
+                            );
+                        }
+                    }
                     OverlayDrag::RampStart | OverlayDrag::RampEnd => {
                         if let Some(node) = ramp.as_deref_mut() {
                             apply_ramp_drag(node, drag, p, img_rect);
@@ -2167,6 +2561,7 @@ pub fn show(
             st.exposure,
             if st.lut { 2.2 } else { st.gamma },
             st.channel,
+            st.alpha_state,
         ) {
             painter.add(cb);
         } else if let Some(t) = tex {
@@ -2232,6 +2627,13 @@ pub fn show(
         .filter(|(id, _)| mask.as_deref().is_some_and(|node| node.id == *id))
         .map(|(_, indices)| indices.clone())
         .unwrap_or_default();
+    let crop_now = Instant::now();
+    if let Some(node) = crop.filter(|node| st.crop_overlay_active(node.id, crop_now)) {
+        paint_crop_overlay(&painter, node, img_rect, full_size);
+        // Keep repainting until the quiet-period expiry, otherwise egui could
+        // freeze the last grey frame on screen after the final slider edit.
+        ui.ctx().request_repaint();
+    }
     paint_mask_overlay(
         &painter,
         mask.as_deref(),
@@ -2240,7 +2642,9 @@ pub fn show(
         &selected_mask_points,
         &st.edit_map,
     );
+    paint_roto_shape_pivots(&painter, mask.as_deref(), img_rect, &st.edit_map);
     paint_roto_strokes(&painter, mask.as_deref(), img_rect, st.zoom);
+    paint_roto_brush_strokes(&painter, mask.as_deref(), img_rect, st.zoom);
     paint_grid_overlay(
         &painter,
         grid_display.or_else(|| grid.as_deref()),
@@ -2248,9 +2652,20 @@ pub fn show(
         st.grid_selection.map(|(_, i)| i),
     );
     paint_ramp_overlay(&painter, ramp.as_deref(), img_rect);
+    paint_corner_pin_overlay(
+        &painter,
+        corner_pin_values,
+        img_rect,
+        match st.overlay_drag {
+            Some(OverlayDrag::CornerPin(i)) => Some(i),
+            _ => None,
+        },
+    );
     paint_track_overlay(&painter, tracker.as_deref(), img_rect, st.zoom, frame, overlay_map);
     paint_camera_solve_overlay(&painter, camera_solve, img_rect, frame);
-    if let Some((stage, done, total)) = camera_solve_progress {
+    if let Some((title, done, total)) = render_progress {
+        paint_compute_progress(&painter, img_rect, title, "Writing frames", *done, *total);
+    } else if let Some((stage, done, total)) = camera_solve_progress {
         paint_compute_progress(&painter, img_rect, "CAMERA Solving", stage, *done, *total);
     } else if let Some((stage, done, total)) = contact_sheet_progress {
         paint_compute_progress(
@@ -2329,57 +2744,52 @@ pub fn show(
         }
     }
 
-    if grid.is_some() && picker.is_none() {
+    if picker.is_none() {
         resp.context_menu(|ui| {
             ui.set_min_width(250.0);
-            ui.menu_button("Animation", |ui| {
-                if ui.button("Edit Expression…").clicked() {
-                    if let Some(node) = grid.as_deref() {
-                        let (text, language) = node
-                            .param("points")
-                            .map(|p| {
-                                (
-                                    p.expression.clone().unwrap_or_default(),
-                                    p.expression_language,
-                                )
-                            })
-                            .unwrap_or((String::new(), ExpressionLanguage::Native));
-                        open_expression_editor(ui, node.id, "points", &text, language);
+            if grid.is_some() {
+                ui.menu_button("Animation", |ui| {
+                    if ui.button("Edit Expression…").clicked() {
+                        if let Some(node) = grid.as_deref() {
+                            let (text, language) = node
+                                .param("points")
+                                .map(|p| {
+                                    (
+                                        p.expression.clone().unwrap_or_default(),
+                                        p.expression_language,
+                                    )
+                                })
+                                .unwrap_or((String::new(), ExpressionLanguage::Native));
+                            open_expression_editor(ui, node.id, "points", &text, language);
+                        }
+                        ui.close_menu();
                     }
-                    ui.close_menu();
-                }
-                if ui.button("Wiggle · subtle (20 px)").clicked() {
-                    if let Some(node) = grid.as_deref_mut() {
-                        changed |= apply_grid_wiggle(node, 20.0);
+                    ui.separator();
+                    if ui.button("Set Key at Frame").clicked() {
+                        if let Some(node) = grid.as_deref_mut() {
+                            changed |= key_grid_points(node, frame);
+                        }
+                        ui.close_menu();
                     }
-                    ui.close_menu();
-                }
-                if ui.button("Wiggle · strong (50 px)").clicked() {
-                    if let Some(node) = grid.as_deref_mut() {
-                        changed |= apply_grid_wiggle(node, 50.0);
+                    if ui.button("Clear Expression").clicked() {
+                        if let Some(node) = grid.as_deref_mut() {
+                            changed |= clear_grid_expression(node);
+                        }
+                        ui.close_menu();
                     }
-                    ui.close_menu();
-                }
-                if ui.button("Wave · Python (Axis: Both / X / Y)").clicked() {
-                    if let Some(node) = grid.as_deref_mut() {
-                        changed |= crate::model::node::set_grid_wave(node);
-                    }
-                    ui.close_menu();
-                }
+                });
                 ui.separator();
-                if ui.button("Set Key at Frame").clicked() {
-                    if let Some(node) = grid.as_deref_mut() {
-                        changed |= key_grid_points(node, frame);
-                    }
+            }
+            ui.label(egui::RichText::new("Layout").weak().small());
+            for option in crate::ui::viewport3d::ViewLayout::ALL {
+                if ui
+                    .selectable_label(*layout == option, option.label())
+                    .clicked()
+                {
+                    *layout = option;
                     ui.close_menu();
                 }
-                if ui.button("Clear Expression").clicked() {
-                    if let Some(node) = grid.as_deref_mut() {
-                        changed |= clear_grid_expression(node);
-                    }
-                    ui.close_menu();
-                }
-            });
+            }
         });
     }
 
@@ -2489,6 +2899,7 @@ fn normalized_pos(p: Pos2, img_rect: Rect, map: &EditSpaceMap) -> [f32; 2] {
 
 /// Move one GridWarp control point from a viewer position. Returns false when
 /// the drag did not change the mesh, so callers can avoid spurious keys.
+#[cfg(test)]
 fn apply_grid_drag(node: &mut Node, index: usize, p: Pos2, img_rect: Rect) -> bool {
     let pos = normalized_pos(p, img_rect, &EditSpaceMap::identity());
     let mut points = node.points("points");
@@ -2503,7 +2914,27 @@ fn apply_grid_drag(node: &mut Node, index: usize, p: Pos2, img_rect: Rect) -> bo
     true
 }
 
-/// Colour swatches expect straight colour. Slate's images store premultiplied
+/// Apply a viewer drag relative to the evaluated point that was grabbed.
+/// Editing the authored mesh by a delta keeps Wiggle/Wave offsets from being
+/// accumulated into the stored points every time the artist drags.
+fn apply_grid_drag_delta(node: &mut Node, drag: GridDrag, current: [f32; 2]) -> bool {
+    let pos = crate::engine::tracking::clamp_track_position([
+        drag.raw_start[0] + current[0] - drag.start[0],
+        drag.raw_start[1] + current[1] - drag.start[1],
+    ]);
+    let mut points = node.points("points");
+    let Some(point) = points.get_mut(drag.index) else {
+        return false;
+    };
+    if (point.pos[0] - pos[0]).abs() < 1e-6 && (point.pos[1] - pos[1]).abs() < 1e-6 {
+        return false;
+    }
+    point.pos = pos;
+    node.set_points("points", points);
+    true
+}
+
+/// Colour swatches expect straight colour. Noda's images store premultiplied
 /// linear float RGBA, so undo the alpha multiply before writing a picked value.
 fn unpremultiply(p: [f32; 4]) -> [f32; 4] {
     if p[3] > 1e-5 {
@@ -3521,6 +3952,63 @@ fn roto_gizmo_item(
     item
 }
 
+/// Screen positions of the pivot markers drawn for every usable Roto shape.
+/// These use the full effective transform, so a parented or layer-transformed
+/// item shows the pivot where the renderer actually rotates it. The centre
+/// gizmo deliberately stays on the bounding-box centre; the mauve dot is the
+/// only indicator of the stored pivot.
+fn roto_shape_pivot_positions(
+    node: &Node,
+    img_rect: Rect,
+    map: &EditSpaceMap,
+) -> Vec<(usize, Pos2)> {
+    if node.kind != NodeKind::Roto {
+        return Vec::new();
+    }
+    let shapes = engine::roto::decode(node);
+    let layers = engine::roto::decode_layers(node);
+    let aspect = roto_aspect(img_rect);
+    shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.visible
+                && item.used
+                && matches!(
+                    item.item_type,
+                    engine::roto::ITEM_SHAPE | engine::roto::ITEM_CLONE
+                )
+                && !item.points.is_empty()
+        })
+        .map(|(index, item)| {
+            let transform = engine::roto::effective_item_transform(item, &shapes, &layers, aspect);
+            (
+                index,
+                screen_pos(transform.apply_point(item.pivot), img_rect, map),
+            )
+        })
+        .collect()
+}
+
+/// Small filled mauve circles marking each shape's real pivot. The active
+/// item's dot is slightly larger so it stays readable against the gizmo stems.
+fn paint_roto_shape_pivots(
+    painter: &egui::Painter,
+    node: Option<&Node>,
+    img_rect: Rect,
+    map: &EditSpaceMap,
+) {
+    let Some(node) = node else { return };
+    let active = engine::roto::active_index(node, engine::roto::decode(node).len());
+    let fill = Color32::from_rgb(190, 120, 210);
+    let outline = Stroke::new(1.0_f32, Color32::from_rgb(38, 28, 46));
+    for (index, p) in roto_shape_pivot_positions(node, img_rect, map) {
+        let radius = if index == active { 4.5 } else { 3.5 };
+        painter.circle_filled(p, radius, fill);
+        painter.circle_stroke(p, radius + 0.4, outline);
+    }
+}
+
 fn roto_shape_gizmo_geometry(
     node: &Node,
     img_rect: Rect,
@@ -3787,7 +4275,8 @@ fn apply_overlay_drag(
         | OverlayDrag::RampEnd
         | OverlayDrag::TrackPoint(_)
         | OverlayDrag::PatternSize(_)
-        | OverlayDrag::SearchSize(_) => {}
+        | OverlayDrag::SearchSize(_)
+        | OverlayDrag::CornerPin(_) => {}
     }
     node.set_points("points", points);
 }
@@ -4503,6 +4992,171 @@ fn paint_track_overlay(
     }
 }
 
+/// Pixel crop limits mapped into viewer space. Crop stores its rectangle in
+/// source pixels, so the guide has to use the full input size rather than the
+/// displayed texture (which may be a proxy).
+fn crop_keep_rect(node: &Node, img_rect: Rect, full_size: [usize; 2]) -> Rect {
+    let w = full_size[0].max(1) as f32;
+    let h = full_size[1].max(1) as f32;
+    // `right`/`bottom` are inset widths from the far edge, not absolute
+    // coordinates. The renderer subtracts them from the source size.
+    let left = node.f("left").clamp(0.0, w);
+    let top = node.f("top").clamp(0.0, h);
+    let right = (w - node.f("right").clamp(0.0, w)).max(0.0);
+    let bottom = (h - node.f("bottom").clamp(0.0, h)).max(0.0);
+    let x0 = left.min(right);
+    let x1 = left.max(right).max((x0 + 1.0).min(w));
+    let y0 = top.min(bottom);
+    let y1 = top.max(bottom).max((y0 + 1.0).min(h));
+    Rect::from_min_max(
+        Pos2::new(
+            img_rect.left() + x0 / w * img_rect.width(),
+            img_rect.top() + y0 / h * img_rect.height(),
+        ),
+        Pos2::new(
+            img_rect.left() + x1 / w * img_rect.width(),
+            img_rect.top() + y1 / h * img_rect.height(),
+        ),
+    )
+}
+
+fn paint_crop_overlay(
+    painter: &egui::Painter,
+    node: &Node,
+    img_rect: Rect,
+    full_size: [usize; 2],
+) {
+    let keep = crop_keep_rect(node, img_rect, full_size);
+    if !img_rect.is_positive() || !keep.is_positive() {
+        return;
+    }
+    let shade = Color32::from_rgba_unmultiplied(165, 165, 165, 68);
+    let bands = [
+        Rect::from_min_max(
+            img_rect.min,
+            Pos2::new(img_rect.max.x, keep.min.y.min(img_rect.max.y)),
+        ),
+        Rect::from_min_max(
+            Pos2::new(img_rect.min.x, keep.max.y.max(img_rect.min.y)),
+            img_rect.max,
+        ),
+        Rect::from_min_max(
+            Pos2::new(img_rect.min.x, keep.min.y),
+            Pos2::new(keep.min.x, keep.max.y),
+        ),
+        Rect::from_min_max(
+            Pos2::new(keep.max.x, keep.min.y),
+            Pos2::new(img_rect.max.x, keep.max.y),
+        ),
+    ];
+    for band in bands {
+        if band.is_positive() {
+            painter.rect_filled(band, 0.0, shade);
+        }
+    }
+    painter.rect_stroke(
+        keep,
+        0.0,
+        Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(210, 210, 210, 230)),
+    );
+}
+
+fn corner_pin_screen_corners(values: &CornerPinGizmoValues, img_rect: Rect) -> [Pos2; 4] {
+    let mut corners = [Pos2::ZERO; 4];
+    for (slot, corner) in values.corners.iter().enumerate() {
+        corners[slot] = screen_pos(*corner, img_rect, &EditSpaceMap::identity());
+    }
+    corners
+}
+
+fn hit_corner_pin_handle(
+    values: &CornerPinGizmoValues,
+    p: Pos2,
+    img_rect: Rect,
+) -> Option<OverlayDrag> {
+    let corners = corner_pin_screen_corners(values, img_rect);
+    let mut best: Option<(f32, usize)> = None;
+    for (i, corner) in corners.iter().enumerate() {
+        let distance = corner.distance(p);
+        if distance <= CORNER_PIN_HANDLE_HIT
+            && best.map_or(true, |(nearest, _)| distance < nearest)
+        {
+            best = Some((distance, i));
+        }
+    }
+    best.map(|(_, i)| OverlayDrag::CornerPin(i))
+}
+
+fn apply_corner_pin_drag(
+    node: &mut Node,
+    index: usize,
+    p: Pos2,
+    img_rect: Rect,
+    frame: i32,
+    auto_key: bool,
+) -> bool {
+    let Some(key) = CORNER_PIN_KEYS.get(index) else {
+        return false;
+    };
+    let pos = normalized_pos(p, img_rect, &EditSpaceMap::identity());
+    let Some(param) = node.param_mut(key) else {
+        return false;
+    };
+    let before = param.value.clone();
+    param.value = Value::Vec2(pos);
+    let value_changed = before != param.value;
+    let key_changed = auto_key_edit(param, frame, auto_key, &before);
+    value_changed || key_changed
+}
+
+/// Four-point Corner Pin overlay. The planar tracker draws a grid to show a
+/// tracked plane; Corner Pin only needs its deformed quadrilateral, so no
+/// internal lines are painted here.
+fn paint_corner_pin_overlay(
+    painter: &egui::Painter,
+    values: Option<CornerPinGizmoValues>,
+    img_rect: Rect,
+    active: Option<usize>,
+) {
+    let Some(values) = values else { return };
+    let corners = corner_pin_screen_corners(&values, img_rect);
+    let outline = Stroke::new(2.2_f32, Color32::from_rgb(18, 18, 18));
+    let line = Stroke::new(1.2_f32, Color32::from_rgb(245, 200, 70));
+    for i in 0..4 {
+        let segment = [corners[i], corners[(i + 1) % 4]];
+        painter.line_segment(segment, outline);
+    }
+    for i in 0..4 {
+        let segment = [corners[i], corners[(i + 1) % 4]];
+        painter.line_segment(segment, line);
+    }
+    for (i, corner) in corners.iter().enumerate() {
+        let is_active = active == Some(i);
+        let radius = if is_active {
+            CORNER_PIN_HANDLE_RADIUS + 1.5
+        } else {
+            CORNER_PIN_HANDLE_RADIUS
+        };
+        painter.circle_filled(
+            *corner,
+            radius,
+            if is_active {
+                Color32::from_rgb(245, 200, 70)
+            } else {
+                Color32::from_rgb(96, 208, 232)
+            },
+        );
+        painter.circle_stroke(*corner, radius, outline);
+        painter.text(
+            *corner + Vec2::new(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            CORNER_PIN_LABELS[i],
+            egui::FontId::proportional(theme::scaled(9.0)),
+            Color32::from_rgb(235, 235, 235),
+        );
+    }
+}
+
 fn hit_ramp_handle(node: &Node, p: Pos2, img_rect: Rect) -> Option<OverlayDrag> {
     let start = screen_pos(node.v2("start"), img_rect, &EditSpaceMap::identity());
     let end = screen_pos(node.v2("end"), img_rect, &EditSpaceMap::identity());
@@ -4543,6 +5197,118 @@ fn paint_ramp_overlay(painter: &egui::Painter, node: Option<&Node>, img_rect: Re
 mod tests {
     use super::*;
     use crate::model::NodeKind;
+
+    #[test]
+    fn viewer_channel_names_distinguish_rgb_from_rgba() {
+        let mut st = ViewerState::default();
+        assert_eq!(st.channel, engine::DISPLAY_CHANNEL_RGBA);
+        assert_eq!(st.channel_name(), "RGBA");
+
+        for &(channel, name) in VIEWER_CHANNELS {
+            st.channel = channel;
+            assert_eq!(st.channel_name(), name);
+        }
+    }
+
+    #[test]
+    fn corner_pin_gizmo_hits_only_the_destination_corners() {
+        let values = CornerPinGizmoValues {
+            corners: [
+                [0.1, 0.2],
+                [0.8, 0.15],
+                [0.9, 0.85],
+                [0.05, 0.75],
+            ],
+        };
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0));
+        for i in 0..4 {
+            let p = screen_pos(values.corners[i], img_rect, &EditSpaceMap::identity());
+            assert_eq!(
+                hit_corner_pin_handle(&values, p, img_rect),
+                Some(OverlayDrag::CornerPin(i)),
+                "corner {i} was not grabbable"
+            );
+        }
+        assert_eq!(
+            hit_corner_pin_handle(&values, Pos2::new(100.0, 50.0), img_rect),
+            None,
+            "the middle of the quad must not grab a corner"
+        );
+    }
+
+    #[test]
+    fn corner_pin_drag_writes_and_keys_the_grabbed_corner() {
+        let mut node = Node::new(1, NodeKind::CornerPin, "CornerPin1".into(), [0.0, 0.0]);
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0));
+        let target = screen_pos([0.7, 0.8], img_rect, &EditSpaceMap::identity());
+        assert!(apply_corner_pin_drag(&mut node, 2, target, img_rect, 12, true));
+        let br = node.v2("br");
+        assert!((br[0] - 0.7).abs() < 1e-5 && (br[1] - 0.8).abs() < 1e-5);
+        assert!(node.param("br").unwrap().key_at(12.0).is_some());
+        assert_eq!(node.v2("tl"), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn crop_guide_maps_pixel_limits_into_viewer_space() {
+        let mut node = Node::new(1, NodeKind::Crop, "Crop1".into(), [0.0, 0.0]);
+        node.set_f("left", 20.0);
+        node.set_f("top", 10.0);
+        node.set_f("right", 40.0);
+        node.set_f("bottom", 30.0);
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0));
+        let keep = crop_keep_rect(&node, img_rect, [200, 100]);
+        assert!((keep.min.x - 20.0).abs() < 1e-5);
+        assert!((keep.min.y - 10.0).abs() < 1e-5);
+        assert!((keep.max.x - 160.0).abs() < 1e-5);
+        assert!((keep.max.y - 70.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn crop_guide_expires_after_the_edits_stop() {
+        let mut st = ViewerState::default();
+        let now = Instant::now();
+        st.arm_crop_overlay_at(7, now);
+        assert!(st.crop_overlay_active(7, now + CROP_OVERLAY_HOLD / 2));
+        assert!(!st.crop_overlay_active(8, now + CROP_OVERLAY_HOLD / 2));
+        assert!(!st.crop_overlay_active(7, now + CROP_OVERLAY_HOLD + Duration::from_millis(1)));
+
+        st.arm_crop_overlay_at(7, now + CROP_OVERLAY_HOLD / 2);
+        assert!(st.crop_overlay_active(
+            7,
+            now + CROP_OVERLAY_HOLD / 2 + CROP_OVERLAY_HOLD / 2
+        ));
+    }
+
+    #[test]
+    fn edge_snap_respects_the_knob_and_the_plate() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        node.set_f("brush_size", 32.0);
+        let mut img = Image::new(64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if x >= 32 { 1.0 } else { 0.0 };
+                img.px[y * 64 + x] = [v, v, v, 1.0];
+            }
+        }
+        let freehand = snapped_paint_position(&node, Some(&img), [0.42, 0.5]);
+        assert_eq!(freehand, [0.42, 0.5], "0 must stay freehand");
+
+        node.set_f("edge_snap", 1.0);
+        let snapped = snapped_paint_position(&node, Some(&img), [0.42, 0.5]);
+        assert!((snapped[0] - 0.5).abs() <= 2.0 / 64.0, "{snapped:?}");
+        assert_eq!(
+            snapped_paint_position(&node, None, [0.42, 0.5]),
+            [0.42, 0.5],
+            "no plate means no edge"
+        );
+
+        node.set_f("edge_snap", 0.5);
+        let halfway = snapped_paint_position(&node, Some(&img), [0.42, 0.5]);
+        assert!(
+            halfway[0] > freehand[0] && halfway[0] < snapped[0],
+            "strength blends pointer and edge"
+        );
+    }
 
     #[test]
     fn mirror_image_rect_always_fits_the_control_canvas() {
@@ -4930,6 +5696,84 @@ mod tests {
             .apply_point([0.5, 0.5]);
         assert!((after[0] - before[0] - 0.1).abs() < 1e-5);
         assert!((after[1] - before[1] + 0.05).abs() < 1e-5);
+    }
+
+    #[test]
+    fn roto_pivot_markers_show_only_visible_vector_shapes() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        let visible = engine::roto::add_shape(&mut node, 1, "Visible");
+        let hidden = engine::roto::add_shape(&mut node, 1, "Hidden");
+        let unused = engine::roto::add_shape(&mut node, 1, "Unused");
+        let mut shapes = engine::roto::decode(&node);
+        shapes[hidden].visible = false;
+        shapes[unused].used = false;
+        shapes.push(engine::roto::RotoShapeData {
+            item_type: engine::roto::ITEM_BRUSH,
+            ..engine::roto::RotoShapeData::default()
+        });
+        engine::roto::encode(&mut node, &shapes);
+
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
+        let markers = roto_shape_pivot_positions(&node, img_rect, &EditSpaceMap::identity());
+        assert_eq!(markers.len(), 1, "hidden, unused and paint items get no pivot dot");
+        assert_eq!(markers[0].0, visible);
+        assert!((markers[0].1 - Pos2::new(50.0, 50.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn roto_pivot_markers_follow_parent_and_layer_transforms() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        let parent = engine::roto::add_shape(&mut node, 1, "Parent");
+        let child = engine::roto::add_shape(&mut node, 1, "Child");
+        let mut shapes = engine::roto::decode(&node);
+        shapes[child].parent = Some("Parent".into());
+        shapes[child].pivot = [0.3, 0.4];
+        shapes[parent].translate = [0.1, -0.05];
+        engine::roto::encode(&mut node, &shapes);
+        engine::roto::encode_layers(
+            &mut node,
+            &[engine::roto::RotoLayerData {
+                name: "Layer 1".into(),
+                translate: [0.02, 0.0],
+                ..engine::roto::RotoLayerData::default()
+            }],
+        );
+
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
+        let markers = roto_shape_pivot_positions(&node, img_rect, &EditSpaceMap::identity());
+        let parent_dot = markers
+            .iter()
+            .find(|(index, _)| *index == parent)
+            .map(|(_, p)| *p)
+            .unwrap();
+        let child_dot = markers
+            .iter()
+            .find(|(index, _)| *index == child)
+            .map(|(_, p)| *p)
+            .unwrap();
+        assert!((parent_dot - Pos2::new(62.0, 45.0)).length() < 1e-4);
+        assert!((child_dot - Pos2::new(42.0, 35.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn roto_pivot_marker_uses_the_stored_pivot_not_the_gizmo_centre() {
+        let mut node = Node::new(1, NodeKind::Roto, "Roto1".into(), [0.0, 0.0]);
+        engine::roto::add_shape(&mut node, 1, "Rectangle");
+        let mut shapes = engine::roto::decode(&node);
+        shapes[0].pivot = [0.25, 0.25];
+        engine::roto::encode(&mut node, &shapes);
+
+        let img_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0));
+        let map = EditSpaceMap::identity();
+        let markers = roto_shape_pivot_positions(&node, img_rect, &map);
+        assert_eq!(markers.len(), 1);
+        assert!((markers[0].1 - Pos2::new(25.0, 25.0)).length() < 1e-4);
+
+        let (center, _, _, _) = roto_shape_gizmo_geometry(&node, img_rect, &map).unwrap();
+        assert!(
+            (center - markers[0].1).length() > 10.0,
+            "the gizmo cross marks the bounding-box centre, not the stored pivot"
+        );
     }
 
     #[test]
@@ -5369,6 +6213,23 @@ mod tests {
             Pos2::new(10.0, 10.0),
             img_rect
         ));
+    }
+
+    #[test]
+    fn grid_drag_subtracts_the_evaluated_wiggle_offset() {
+        let mut node = Node::new(1, NodeKind::GridWarp, "GridWarp".into(), [0.0, 0.0]);
+        node.set_points("points", super::super::super::model::node::grid_warp_points(3, 3));
+        let drag = GridDrag {
+            index: 4,
+            // The overlay point is displayed 0.1 to the right of the stored
+            // mesh point because a wiggle expression is active.
+            start: [0.6, 0.5],
+            raw_start: [0.5, 0.5],
+        };
+        assert!(apply_grid_drag_delta(&mut node, drag, [0.62, 0.5]));
+        let moved = node.points("points")[4].pos;
+        assert!((moved[0] - 0.52).abs() < 1e-6, "drag must be a delta: {moved:?}");
+        assert!((moved[1] - 0.5).abs() < 1e-6);
     }
 
     #[test]

@@ -1,6 +1,10 @@
 use super::Image;
 use rayon::prelude::*;
 
+/// `screenType` value for the Pick mode, where the Screen Colour parameter
+/// supplies the clean reference and the C clip is not consulted.
+pub const SPECK_SCREEN_PICK: usize = 2;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SpeckScreen {
     Green,
@@ -146,6 +150,53 @@ fn clamp01(v: f32) -> f32 {
     }
 }
 
+/// PIK treats Alpha Bias as a grey reference: PFg and the screen reference
+/// are divided by it channel by channel. The bias is normalised to unit
+/// Rec. 709 luminance first so its overall brightness cancels in the key.
+fn bias_luminance(c: [f32; 4]) -> f32 {
+    let b = [
+        finite(c[0]).max(0.0001),
+        finite(c[1]).max(0.0001),
+        finite(c[2]).max(0.0001),
+    ];
+    let lum = 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
+    if lum.is_finite() && lum > 0.0 {
+        lum
+    } else {
+        1.0
+    }
+}
+
+fn normalised_bias(c: [f32; 4]) -> [f32; 3] {
+    let lum = bias_luminance(c);
+    let mut b = [
+        finite(c[0]).max(0.0001),
+        finite(c[1]).max(0.0001),
+        finite(c[2]).max(0.0001),
+    ];
+    for v in b.iter_mut() {
+        *v = (*v / lum).min(1.0e30);
+    }
+    b
+}
+
+/// PIK divides the despill bias by the luminance of the alpha bias, not by
+/// the per-channel alpha bias colour used for the key. The result is a gain
+/// applied to the screen colour when subtracting spill; it is never added to
+/// the foreground as a constant colour offset.
+fn normalised_despill_bias(raw: [f32; 4], alpha_bias: [f32; 4]) -> [f32; 3] {
+    let lum = bias_luminance(alpha_bias);
+    let mut b = [
+        finite(raw[0]).max(0.0001),
+        finite(raw[1]).max(0.0001),
+        finite(raw[2]).max(0.0001),
+    ];
+    for v in b.iter_mut() {
+        *v = (*v / lum).min(1.0e30);
+    }
+    b
+}
+
 fn finite4(c: [f32; 4]) -> [f32; 4] {
     [
         finite(c[0]),
@@ -163,6 +214,28 @@ fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
         a[2] + (b[2] - a[2]) * t,
         a[3] + (b[3] - a[3]) * t,
     ])
+}
+
+/// PIK applies a replace colour only where the matte was raised by the screen
+/// range or by the inside mask. `amount` is that raise, not the whole matte:
+/// an opaque foreground with a zero raise must keep its own colour.
+fn apply_replace(
+    keyed: [f32; 4],
+    src: [f32; 4],
+    mode: SpeckReplace,
+    color: [f32; 4],
+    amount: f32,
+) -> [f32; 4] {
+    let t = clamp01(amount);
+    if t <= 0.0 {
+        return keyed;
+    }
+    match mode {
+        SpeckReplace::None => keyed,
+        SpeckReplace::Source => lerp4(keyed, src, t),
+        SpeckReplace::HardColor => lerp4(keyed, color, t),
+        SpeckReplace::SoftColor => lerp4(keyed, color, t * 0.5),
+    }
 }
 
 fn get_px(img: &Image, x: usize, y: usize) -> [f32; 4] {
@@ -271,6 +344,15 @@ pub fn speck_key(
     let cw = clamp01(p.clip_white);
     let rw = finite(p.red_weight);
     let cwght = finite(p.complement_weight);
+    let alpha_bias = normalised_bias(p.alpha_bias);
+    let despill_bias = normalised_despill_bias(
+        if p.use_alpha_bias_for_despill {
+            p.alpha_bias
+        } else {
+            p.despill_bias
+        },
+        p.alpha_bias,
+    );
     let (sc, o1, o2) = match p.screen {
         SpeckScreen::Green => (1usize, 0usize, 2usize),
         SpeckScreen::Blue => (2usize, 0usize, 1usize),
@@ -295,60 +377,74 @@ pub fn speck_key(
                 }
             }
 
-            let mut biased = srgb;
+            // PIK normalises only the colour used for key measurement (PFg
+            // and the screen reference), not the Fg colour used for output.
+            let mut key_rgb = [0.0f32; 3];
             for k in 0..3 {
-                biased[k] = finite(biased[k] + p.alpha_bias[k]);
+                key_rgb[k] = finite(srgb[k] / alpha_bias[k]);
             }
 
-            let cl = clean.map(|im| straight(get_px(im, x, y))).unwrap_or([0.0; 4]);
-            let mut clean_biased = cl;
+            let mut cl = clean.map(|im| straight(get_px(im, x, y))).unwrap_or([0.0; 4]);
             for k in 0..3 {
-                clean_biased[k] = finite(clean_biased[k] + p.alpha_bias[k]);
+                cl[k] = finite(cl[k] / alpha_bias[k]);
             }
-            let src_sig = biased[sc] - rw * biased[o1] - cwght * biased[o2];
-            let cln_sig = clean_biased[sc] - rw * clean_biased[o1] - cwght * clean_biased[o2];
-            let sig = finite(cln_sig - src_sig);
-            let mut screen_matte = clamp01(sig);
-
-            if cw > cb {
-                screen_matte = clamp01((screen_matte - cb) / (cw - cb));
+            let src_sig = key_rgb[sc] - rw * key_rgb[o1] - cwght * key_rgb[o2];
+            let cln_sig = cl[sc] - rw * cl[o1] - cwght * cl[o2];
+            // PIK's key is 1 - source_key / screen_key: it is a foreground
+            // matte, so a pure screen is 0 and a non-screen source is 1.
+            let key_alpha = if p.no_key {
+                a
+            } else if src_sig <= 0.0 || cln_sig <= 0.0 {
+                1.0
             } else {
-                screen_matte = if screen_matte >= cw { 1.0 } else { 0.0 };
-            }
-            if p.clamp_alpha {
-                screen_matte = clamp01(screen_matte);
-            }
-            if p.no_key {
-                screen_matte = 0.0;
-            }
+                clamp01(1.0 - src_sig / cln_sig)
+            };
 
-            let mut im = inside.map(|m| mask_value(get_px(m, x, y))).unwrap_or(1.0);
+            // Clip Black / Clip White reshape the matte. Screen Replace affects
+            // only the amount by which this raised the alpha, never the whole
+            // opaque foreground.
+            let clipped_alpha = if cw > cb {
+                clamp01((key_alpha - cb) / (cw - cb))
+            } else if key_alpha >= cw {
+                1.0
+            } else {
+                0.0
+            };
+            let screen_matte = clamp01(clipped_alpha);
+            let screen_raise = (screen_matte - key_alpha).max(0.0);
+
+            // An unconnected inside mask is absent (0), not fully opaque; an
+            // unconnected outside mask does not remove anything (1). The
+            // inside mask fills holes in the key, the outside mask wins last.
+            let mut im = inside.map(|m| mask_value(get_px(m, x, y))).unwrap_or(0.0);
             let om = outside.map(|m| mask_value(get_px(m, x, y))).unwrap_or(1.0);
             if matches!(p.source_alpha, SpeckSourceAlpha::AddToInside) {
                 im = clamp01(im + a);
             }
             let inside_mask = clamp01(im);
             let outside_mask = clamp01(om);
-            let combined = clamp01((1.0 - screen_matte) * inside_mask * outside_mask);
+            let raised = screen_matte + inside_mask * (1.0 - screen_matte);
+            let combined = clamp01(raised * outside_mask);
+            let inside_raise = (combined - screen_matte).max(0.0);
 
             let mut keyed = srgb;
-            if !p.no_key {
-                let bias = if p.use_alpha_bias_for_despill {
-                    p.alpha_bias
-                } else {
-                    p.despill_bias
-                };
-                let limit = finite(keyed[o1].max(keyed[o2]) + finite(bias[sc]));
-                let old_screen = keyed[sc];
-                let new_screen = finite(old_screen.min(limit));
-                keyed[sc] = new_screen;
-                let restored = finite(old_screen - new_screen) * 0.5;
-                keyed[o1] = finite(keyed[o1] + restored + finite(bias[o1]));
-                keyed[o2] = finite(keyed[o2] + restored + finite(bias[o2]));
-                if p.screen_subtraction {
-                    for k in 0..3 {
-                        keyed[k] = finite(keyed[k] - screen_matte * finite(p.screen_color[k])).max(0.0);
-                    }
+            if !p.no_key && p.screen_subtraction {
+                // PIK screen subtraction: subtract (1 - alphaKey) times the
+                // screen colour, divided by the despill bias. Opaque
+                // foreground pixels keep their original colour; only pixels
+                // containing screen spill lose screen-coloured energy.
+                let spill = clamp01(key_alpha) - 1.0;
+                for k in 0..3 {
+                    keyed[k] = finite(srgb[k] + cl[k] * despill_bias[k] * spill).max(0.0);
+                }
+            }
+
+            // Where the clip lowered the matte, premultiply the colour by the
+            // same ratio, as PIK does, before adding any replacement colour.
+            if key_alpha > screen_matte && key_alpha > 0.0 {
+                let ratio = screen_matte / key_alpha;
+                for k in 0..3 {
+                    keyed[k] *= ratio;
                 }
             }
 
@@ -361,18 +457,20 @@ pub fn speck_key(
                 keyed[k] = clamp01(keyed[k]);
             }
 
-            keyed = match p.screen_replace {
-                SpeckReplace::None => keyed,
-                SpeckReplace::Source => lerp4(keyed, src, screen_matte),
-                SpeckReplace::HardColor => lerp4(keyed, p.screen_replace_color, screen_matte),
-                SpeckReplace::SoftColor => lerp4(keyed, p.screen_replace_color, screen_matte * 0.5),
-            };
-            keyed = match p.inside_replace {
-                SpeckReplace::None => keyed,
-                SpeckReplace::Source => lerp4(keyed, src, combined),
-                SpeckReplace::HardColor => lerp4(keyed, p.inside_replace_color, combined),
-                SpeckReplace::SoftColor => lerp4(keyed, p.inside_replace_color, combined * 0.5),
-            };
+            keyed = apply_replace(
+                keyed,
+                src,
+                p.screen_replace,
+                p.screen_replace_color,
+                screen_raise,
+            );
+            keyed = apply_replace(
+                keyed,
+                src,
+                p.inside_replace,
+                p.inside_replace_color,
+                inside_raise,
+            );
             let px = match p.output {
                 SpeckOutput::Source => src,
                 SpeckOutput::SourceAlpha => [a, a, a, 1.0],
@@ -544,6 +642,128 @@ mod tests {
         let out = speck_key(&fg, None, Some(&clean), None, None, None, &p);
         for c in out.px.iter() {
             assert!(c[0].abs() < 1e-3, "screen matte was {}", c[0]);
+        }
+    }
+
+    #[test]
+    fn combined_matte_follows_the_foreground_key_not_its_inverse() {
+        let w = 4;
+        let h = 4;
+        let mut fg = Image::new(w, h);
+        let mut clean = Image::new(w, h);
+        for c in fg.px.iter_mut() {
+            *c = [0.0, 1.0, 0.0, 1.0];
+        }
+        for c in clean.px.iter_mut() {
+            *c = [0.0, 1.0, 0.0, 1.0];
+        }
+        let mut p = key_params();
+        p.output = SpeckOutput::CombinedMatte;
+        let screen = speck_key(&fg, None, Some(&clean), None, None, None, &p);
+        assert!(screen.px.iter().all(|c| c[0] < 1e-3), "pure screen became opaque");
+
+        for c in fg.px.iter_mut() {
+            *c = [1.0, 0.0, 0.0, 1.0];
+        }
+        let foreground = speck_key(&fg, None, Some(&clean), None, None, None, &p);
+        assert!(
+            foreground.px.iter().all(|c| c[0] > 0.999),
+            "foreground was cut away by an inverted matte"
+        );
+    }
+
+    #[test]
+    fn speck_despill_keeps_an_opaque_foreground_unchanged() {
+        let fg = Image::filled(1, 1, [0.20, 0.10, 0.15, 1.0]);
+        let clean = Image::filled(1, 1, [0.15, 0.70, 0.20, 1.0]);
+        let mut p = key_params();
+        p.alpha_bias = [0.5; 4];
+        p.despill_bias = [0.5; 4];
+        p.screen_subtraction = true;
+        p.output = SpeckOutput::Unpremultiplied;
+        for use_alpha in [false, true] {
+            p.use_alpha_bias_for_despill = use_alpha;
+            let out = speck_key(&fg, None, Some(&clean), None, None, None, &p);
+            let c = out.px[0];
+            for k in 0..3 {
+                assert!(
+                    (c[k] - fg.px[0][k]).abs() < 1e-3,
+                    "opaque foreground channel {k} was tinted to {} (use_alpha={use_alpha})",
+                    c[k]
+                );
+            }
+            assert!((c[3] - 1.0).abs() < 1e-3, "alpha was {}", c[3]);
+        }
+    }
+
+    #[test]
+    fn speck_soft_replace_does_not_wash_an_opaque_foreground() {
+        let fg = Image::filled(1, 1, [0.20, 0.10, 0.15, 1.0]);
+        let clean = Image::filled(1, 1, [0.15, 0.70, 0.20, 1.0]);
+        let mut p = key_params();
+        p.alpha_bias = [0.5; 4];
+        p.use_alpha_bias_for_despill = true;
+        p.screen_subtraction = true;
+        p.screen_replace = SpeckReplace::SoftColor;
+        p.inside_replace = SpeckReplace::SoftColor;
+        p.screen_replace_color = [0.5; 4];
+        p.inside_replace_color = [0.5; 4];
+        p.output = SpeckOutput::Unpremultiplied;
+        let out = speck_key(&fg, None, Some(&clean), None, None, None, &p);
+        let c = out.px[0];
+        for k in 0..3 {
+            assert!(
+                (c[k] - fg.px[0][k]).abs() < 1e-3,
+                "replace colours washed channel {k} to {}",
+                c[k]
+            );
+        }
+    }
+
+    #[test]
+    fn speck_inside_mask_fills_a_hole_without_tinting_the_rest() {
+        let mut fg_px = vec![[0.0, 1.0, 0.0, 1.0]; 2];
+        fg_px[1] = [0.20, 0.10, 0.15, 1.0];
+        let fg = Image {
+            w: 2,
+            h: 1,
+            px: fg_px,
+            alpha_state: super::super::AlphaState::Premultiplied,
+            channels: Default::default(),
+        };
+        let clean = Image::filled(2, 1, [0.0, 1.0, 0.0, 1.0]);
+        let inside = Image {
+            w: 2,
+            h: 1,
+            px: vec![[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]],
+            alpha_state: super::super::AlphaState::Premultiplied,
+            channels: Default::default(),
+        };
+        let mut p = key_params();
+        p.alpha_bias = [0.5; 4];
+        p.screen_replace = SpeckReplace::SoftColor;
+        p.inside_replace = SpeckReplace::SoftColor;
+        p.screen_replace_color = [0.5; 4];
+        p.inside_replace_color = [0.5; 4];
+        p.output = SpeckOutput::CombinedMatte;
+        let out = speck_key(&fg, None, Some(&clean), None, Some(&inside), None, &p);
+        assert!(out.px[0][0] > 0.99, "inside mask did not fill the hole");
+        assert!(out.px[1][0] > 0.99, "opaque foreground lost its matte");
+    }
+
+    #[test]
+    fn speck_despill_removes_the_screen_from_a_pure_screen_pixel() {
+        let screen = Image::filled(1, 1, [0.0, 1.0, 0.0, 1.0]);
+        let mut p = key_params();
+        p.alpha_bias = [0.5; 4];
+        p.despill_bias = [0.5; 4];
+        p.use_alpha_bias_for_despill = true;
+        p.screen_subtraction = true;
+        p.output = SpeckOutput::Unpremultiplied;
+        let out = speck_key(&screen, None, Some(&screen), None, None, None, &p);
+        let c = out.px[0];
+        for k in 0..3 {
+            assert!(c[k] < 1e-3, "screen channel {k} survived despill: {}", c[k]);
         }
     }
 

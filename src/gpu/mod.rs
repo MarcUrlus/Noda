@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glow::HasContext as _;
 
-use crate::engine::{Image, Renderer};
+use crate::engine::{AlphaState, Image, Renderer};
 use crate::model::{Format, Graph, Node, NodeId, NodeKind};
 
 const VERTEX_SRC: &str = r#"#version 330 core
@@ -83,8 +83,8 @@ void main() {
     } else if (u_op == 6) {
         outc = mix(a, vec4(a.a - a.rgb, a.a), u_p0.x);
     } else if (u_op == 7) {
-        vec4 c = vec4(u_p1.rgb * u_p1.a, u_p1.a);
-        outc = mix(c, a, u_p0.x);
+        vec3 target = u_p1.rgb * u_p1.a;
+        outc = vec4(mix(target, a.rgb, u_p0.x), a.a);
     } else if (u_op == 8) {
         outc = vec4(clamp(a.rgb, u_p0.x, u_p0.y), a.a);
     } else if (u_op == 9) {
@@ -121,8 +121,8 @@ void main() {
 }
 "#;
 
-/// Display conversion matches `Image::to_rgba8`: exposure is in EV stops,
-/// then linear-to-sRGB, then the viewer gamma. Keeping this on the GPU avoids
+/// Display conversion matches `Image::to_rgba8_display`: exposure is in EV
+/// stops, then linear-to-sRGB, then the viewer gamma. Keeping this on the GPU avoids
 /// a full-frame CPU conversion and a fresh egui texture upload every frame.
 const DISPLAY_FRAG_SRC: &str = r#"#version 330 core
 in vec2 v_uv;
@@ -131,6 +131,7 @@ uniform sampler2D u_tex;
 uniform float u_ev;
 uniform float u_gamma;
 uniform int u_channel;
+uniform int u_alpha_state;
 const float EPS = 1e-7;
 vec3 to_srgb(vec3 c) {
     return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
@@ -138,14 +139,21 @@ vec3 to_srgb(vec3 c) {
 void main() {
     vec4 p = texture(u_tex, v_uv);
     float a = clamp(p.a, 0.0, 1.0);
-    float inv = a > EPS ? 1.0 / a : 0.0;
-    vec3 rgb = p.rgb * inv * u_ev;
+    float out_a = u_alpha_state == 2 ? 1.0 : a;
+    vec3 rgb;
+    if (u_alpha_state == 0) {
+        float inv = a > EPS ? 1.0 / a : 0.0;
+        rgb = p.rgb * inv * u_ev;
+    } else {
+        rgb = p.rgb * u_ev;
+    }
     rgb = pow(to_srgb(max(rgb, vec3(0.0))), vec3(1.0 / max(u_gamma, 0.01)));
     if (u_channel == 1) frag = vec4(vec3(rgb.r), 1.0);
     else if (u_channel == 2) frag = vec4(vec3(rgb.g), 1.0);
     else if (u_channel == 3) frag = vec4(vec3(rgb.b), 1.0);
-    else if (u_channel == 4) frag = vec4(vec3(a), 1.0);
-    else frag = vec4(rgb, a);
+    else if (u_channel == 4) frag = vec4(vec3(out_a), 1.0);
+    else if (u_channel == 5) frag = vec4(rgb, 1.0);
+    else frag = vec4(rgb, out_a);
 }
 "#;
 
@@ -181,6 +189,7 @@ struct Resources {
     u_ev: glow::UniformLocation,
     u_gamma: glow::UniformLocation,
     u_channel: glow::UniformLocation,
+    u_alpha_state: glow::UniformLocation,
 }
 
 /// The preview renderer. All resources belong to eframe's glow context, so
@@ -292,6 +301,7 @@ impl GpuPreview {
             u_ev: uniform(display_program, "u_ev")?,
             u_gamma: uniform(display_program, "u_gamma")?,
             u_channel: uniform(display_program, "u_channel")?,
+            u_alpha_state: uniform(display_program, "u_alpha_state")?,
             op_program,
             display_program,
             vao,
@@ -461,12 +471,6 @@ impl GpuPreview {
                 let out = self.apply(11, a, b, node.f("opacity"), 0.0, 0.0)?;
                 (out, b)
             }
-            NodeKind::Mix => {
-                let b = self.eval_input(renderer, g, node, 1, frame, fmt, visited, depth)?;
-                let t = node.f("mix");
-                let out = self.apply(10, a, b, t, 0.0, 0.0)?;
-                (out, a)
-            }
             _ => {
                 let (op, p0, p1) = match node.kind {
                     NodeKind::Add => (1, node.c("color"), [0.0; 4]),
@@ -503,7 +507,7 @@ impl GpuPreview {
                             node.f("gain"),
                             node.f("saturation"),
                         ],
-                        [node.f("mix"), 0.0, 0.0, 0.0],
+                        [1.0, 0.0, 0.0, 0.0],
                     ),
                     NodeKind::ColorSpace => {
                         // Mode 4 is an OpenColorIO chain. The preview shader
@@ -716,6 +720,7 @@ impl GpuPreview {
         exposure: f32,
         gamma: f32,
         channel: usize,
+        alpha_state: AlphaState,
     ) -> Option<egui::PaintCallback> {
         let res = self.res.as_ref()?;
         let tex = self.surfaces.get(frame.surface)?.tex;
@@ -725,6 +730,7 @@ impl GpuPreview {
         let u_ev = res.u_ev.clone();
         let u_gamma = res.u_gamma.clone();
         let u_channel = res.u_channel.clone();
+        let u_alpha_state = res.u_alpha_state.clone();
         // Match Image::to_rgba8: exposure is EV stops and gamma has a floor.
         let ev = 2.0f32.powf(exposure.clamp(-10.0, 10.0));
         let gamma = gamma.max(0.01);
@@ -741,6 +747,7 @@ impl GpuPreview {
                 gl.uniform_1_f32(Some(&u_ev), ev);
                 gl.uniform_1_f32(Some(&u_gamma), gamma);
                 gl.uniform_1_i32(Some(&u_channel), channel as i32);
+                gl.uniform_1_i32(Some(&u_alpha_state), alpha_state.gpu_code());
                 gl.draw_arrays(glow::TRIANGLES, 0, 6);
                 gl.bind_texture(glow::TEXTURE_2D, None);
                 gl.bind_vertex_array(None);
@@ -766,5 +773,20 @@ impl Drop for GpuPreview {
                 self.gl.delete_program(res.display_program);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DISPLAY_FRAG_SRC;
+
+    #[test]
+    fn display_shader_unpremultiplies_rgb_and_supports_opaque_rgb() {
+        assert!(DISPLAY_FRAG_SRC.contains("uniform int u_alpha_state;"));
+        assert!(DISPLAY_FRAG_SRC.contains("float inv = a > EPS ? 1.0 / a : 0.0;"));
+        assert!(DISPLAY_FRAG_SRC.contains("rgb = p.rgb * inv * u_ev;"));
+        assert!(DISPLAY_FRAG_SRC.contains("rgb = p.rgb * u_ev;"));
+        assert!(DISPLAY_FRAG_SRC.contains("else if (u_channel == 5) frag = vec4(rgb, 1.0);"));
+        assert!(DISPLAY_FRAG_SRC.contains("else frag = vec4(rgb, out_a);"));
     }
 }

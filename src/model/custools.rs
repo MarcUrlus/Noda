@@ -9,12 +9,12 @@ use super::node::NodeKind;
 use super::param::Param;
 
 /// On-disk version for `.custools` custom-tool definitions. This is independent
-/// from the `.slt` project version so a tool library can evolve without
+/// from the `.noda` project version so a tool library can evolve without
 /// rewriting saved compositions.
 pub const CUSTOOLS_VERSION: u32 = 1;
 pub const CUSTOOLS_EXTENSION: &str = "custools";
 
-/// One image socket exposed by a custom tool. Slate currently supports one
+/// One image socket exposed by a custom tool. Noda currently supports one
 /// external image input plus the usual Mask socket on the instance node.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CustoolInput {
@@ -454,11 +454,9 @@ pub fn library_paths(project_dir: Option<&Path>) -> Vec<PathBuf> {
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let appdata = PathBuf::from(appdata);
-        for folder in ["Noda", "Slate"] {
-            let user = appdata.join(folder).join("custools");
-            if !paths.contains(&user) {
-                paths.push(user);
-            }
+        let user = appdata.join("Noda").join("custools");
+        if !paths.contains(&user) {
+            paths.push(user);
         }
     }
     paths
@@ -516,11 +514,11 @@ mod tests {
     #[test]
     fn build_and_round_trip_a_custool() {
         let (graph, ids) = fixture();
-        let def = build_from_graph(&graph, &ids[1..], "Warm blur", "test.slt").unwrap();
+        let def = build_from_graph(&graph, &ids[1..], "Warm blur", "test.noda").unwrap();
         assert_eq!(def.graph.nodes.len(), 3);
         assert_eq!(def.inputs.len(), 1);
         assert!(!def.exposed.is_empty());
-        let dir = std::env::temp_dir().join("slate-custool-tests");
+        let dir = std::env::temp_dir().join("noda-custool-tests");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("WarmBlur.custools");
         def.save(&path).unwrap();
@@ -533,7 +531,7 @@ mod tests {
     #[test]
     fn applying_a_definition_preserves_existing_control_values() {
         let (graph, ids) = fixture();
-        let def = build_from_graph(&graph, &ids[1..], "Warm blur", "test.slt").unwrap();
+        let def = build_from_graph(&graph, &ids[1..], "Warm blur", "test.noda").unwrap();
         let mut node = Node::new(50, NodeKind::Custools, "Warm blur".into(), [0.0, 0.0]);
         apply_definition(&mut node, &def, "WarmBlur.custools");
         let key = def.exposed[0].key.clone();
@@ -591,7 +589,7 @@ mod tests {
 
     #[test]
     fn library_paths_include_the_project_custools_folder() {
-        let project = std::env::temp_dir().join("slate-custool-project-path");
+        let project = std::env::temp_dir().join("noda-custool-project-path");
         let paths = library_paths(Some(&project));
         assert_eq!(paths.first(), Some(&project.join("custools")));
     }
@@ -599,7 +597,7 @@ mod tests {
     #[test]
     fn exposed_parameters_are_fully_cloned() {
         let (graph, ids) = fixture();
-        let def = build_from_graph(&graph, &ids[1..], "Tool", "test.slt").unwrap();
+        let def = build_from_graph(&graph, &ids[1..], "Tool", "test.noda").unwrap();
         let binding = def.exposed.first().unwrap();
         let param = def.exposed_param(binding).unwrap();
         assert_eq!(param.key, binding.param);

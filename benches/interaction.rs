@@ -172,10 +172,7 @@ fn main() {
         }
     });
 
-    // `SLATE_BENCH_OUT` is preferred; the former variable is accepted so CI
-    // jobs and local scripts from before the rename keep working.
-    let out = env::var_os("SLATE_BENCH_OUT")
-        .or_else(|| env::var_os("SHARK_BENCH_OUT"))
+    let out = env::var_os("NODA_BENCH_OUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))

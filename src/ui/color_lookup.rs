@@ -417,25 +417,13 @@ pub fn show(ui: &mut egui::Ui, node: &mut Node, changed: &mut bool, frame: i32, 
             }
         }
         if let (Some(i), Some(pointer)) = (st.drag, response.interact_pointer_pos()) {
-            let (mut x, y) = pointer_value(pointer, plot);
-            let points = curves[st.active].points_mut();
-            if i == 0 {
-                // Endpoints are pinned by Curve::from_points; moving them in x
-                // only makes the point snap back on the next read.
-                x = 0.0;
-            } else if i + 1 == points.len() {
-                x = 1.0;
-            } else {
-                let lo = points[i - 1].0 + 0.001;
-                let hi = points[i + 1].0 - 0.001;
-                x = if hi > lo {
-                    x.clamp(lo, hi)
-                } else {
-                    (lo + hi) * 0.5
-                };
-            }
-            let interp = points.get(i).map(|p| p.2).unwrap_or_default();
-            points[i] = CurvePoint::with_interp(x, y, interp);
+            let (x, y) = pointer_value(pointer, plot);
+            let curve = &mut curves[st.active];
+            // Every point, including both endpoints, can move in x. The clamp
+            // keeps the curve ordered and inside the 0..1 source domain.
+            let x = curve.clamp_point_x(i, x);
+            let interp = curve.points().get(i).map(|p| p.2).unwrap_or_default();
+            curve.points_mut()[i] = CurvePoint::with_interp(x, y, interp);
             *changed = true;
         }
         if st.drag.is_some() && (response.drag_stopped() || (!response.dragged() && !response.drag_started())) {
@@ -495,8 +483,9 @@ pub fn show(ui: &mut egui::Ui, node: &mut Node, changed: &mut bool, frame: i32, 
         ui.label("Source");
         if ui.add(egui::DragValue::new(&mut source).speed(0.005)).changed() {
             if let Some(i) = st.selected {
+                let x = curves[st.active].clamp_point_x(i, source);
                 if let Some(point) = curves[st.active].points_mut().get_mut(i) {
-                    point.0 = source.clamp(0.0, 1.0);
+                    point.0 = x;
                 }
             }
             *changed = true;
@@ -633,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn added_points_stay_sorted_and_endpoints_pinned() {
+    fn added_points_stay_sorted_in_the_source_domain() {
         let mut curve = Curve::identity();
         let index = add_point(&mut curve, 0.35, 0.8);
         assert!(index > 0 && index + 1 < curve.points().len());

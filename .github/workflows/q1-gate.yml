@@ -25,7 +25,7 @@ jobs:
           name: q1-regression-report
           path: |
             evidence/q1/*.md
-            tests/fixtures/corrupt/*.shk
+            tests/fixtures/corrupt/*.noda
 
   benchmark:
     name: Interaction benchmark report

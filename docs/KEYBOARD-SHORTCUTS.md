@@ -41,9 +41,11 @@ focus.
 | `K` | Keyer le canal sélectionné, ou tous les paramètres du node sélectionné | Key the selected channel, or every parameter of the selected node |
 | `Maj+K` / `Shift+K` | Aller à la key précédente | Go to the previous key |
 | `B` | Bypass du node sélectionné, ou onglet Project si rien n’est sélectionné | Bypass the selected node, or open the Project tab when nothing is selected |
-| `M` / `V` / `O` / `G` / `T` | Ajouter Merge / Viewer / Roto / Grade / Transform | Add Merge / Viewer / Roto / Grade / Transform |
+| `M` / `O` / `G` / `T` | Ajouter Merge / Roto / Grade / Transform | Add Merge / Roto / Grade / Transform |
+| `V` | Connecter le node sélectionné au Viewer 1 (le crée si absent) | Connect the selected node to Viewer 1 (creating it if needed) |
+| `V` puis `2`–`9` (`V2`…`V9`) | Connecter le même node sélectionné au Viewer numéroté correspondant | Connect that same selected node to the matching numbered Viewer |
 | `1`–`9` | Activer le Viewer correspondant | Activate the matching Viewer slot |
-| `Maj+X` / `Shift+X` | Inverser Foreground et Background d’un Merge/Under/ZCompose/Lightwrap | Swap Foreground and Background on Merge/Under/ZCompose/Lightwrap |
+| `Maj+X` / `Shift+X` | Inverser Foreground et Background d’un Merge/ZCompose/Lightwrap | Swap Foreground and Background on Merge/ZCompose/Lightwrap |
 | `J` | Ouvrir le menu des bookmarks du graphe | Open the graph bookmark menu |
 | `Ctrl+J` | Enregistrer la vue courante comme bookmark | Save the current view as a bookmark |
 | `Échap` | Annuler un picker de couleur, quitter un panneau maximisé, fermer un menu ou annuler un renommage | Cancel a colour picker, leave a maximized pane, close a menu or cancel a rename |
@@ -55,13 +57,19 @@ focus.
 | --- | --- | --- |
 | `Clic` ou `drag` dans le vide | Désélectionner tous les nodes | Clear the node selection |
 | `Maj+clic` / `Shift+click` | Ajouter ou retirer un node de la sélection | Add or remove a node from the selection |
+| `Ctrl+clic` sur un node / `Ctrl+click` on a node | Retirer ou ajouter un node de la sélection (bascule) | Remove or add a node from the selection (toggle) |
 | `Maj+drag` / `Shift+drag` | Marquee additive | Additive marquee selection |
+| `Tab` | Ouvrir la liste des outils au pointeur ; le clic droit n’ouvre que le menu du node / du backdrop | Open the tool list at the pointer; right-click only opens the node / backdrop menu |
 | `Espace+drag` / `Space+drag` | Déplacer la vue du graphe | Pan the graph view |
 | `Molette` / wheel | Zoomer / dézoomer le graphe | Zoom the graph view |
 | `Ctrl+clic` sur un noodle | Insérer un Null | Insert a Null |
 | `Alt+clic` sur un port | Déconnecter l’entrée, ou toutes les sorties branchées depuis un port de sortie | Disconnect an input, or every link leaving an output port |
 | `Double-clic` sur l’en-tête | Renommer le node | Rename the node |
-| `Double-clic` sur le node ou son bouton viewer | Envoyer vers le Viewer | Send to the Viewer |
+| `Double-clic` sur le node | Envoyer vers le Viewer | Send to the Viewer |
+
+`Tab` est traité par le Node Graph avant la barre de menus : il ouvre la liste des outils même si un menu du haut garde le focus clavier. Il ne sert plus à naviguer de menu en menu.
+
+`Tab` is handled by the Node Graph before the menu bar: it opens the tool list even when a top menu still owns keyboard focus. It no longer navigates between menus.
 
 ## 3. Viewer, masques et gizmos / Viewer, masks and gizmos
 

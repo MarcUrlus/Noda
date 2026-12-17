@@ -505,6 +505,15 @@ impl Viewport3D {
         self.pane_overrides[pane.min(3) as usize] = Some(preset);
     }
 
+    /// Change the shared 1/2/4-pane layout. Per-pane view presets reset so the
+    /// new arrangement starts from its canonical Top/Persp/Front/Side cells.
+    pub fn set_layout(&mut self, layout: ViewLayout) {
+        if self.layout != layout {
+            self.layout = layout;
+            self.pane_overrides = [None; 4];
+        }
+    }
+
     /// CAM preset: look through the chosen `Camera3D`, or the first camera in
     /// the compiled scene so a freshly solved camera is usable immediately.
     /// With no camera at all it falls back to the orbit view.
@@ -586,13 +595,15 @@ impl ViewLayout {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             ViewLayout::Single => "1 view",
             ViewLayout::Two => "2 views",
             ViewLayout::Four => "4 views",
         }
     }
+
+    pub const ALL: [ViewLayout; 3] = [ViewLayout::Single, ViewLayout::Two, ViewLayout::Four];
 }
 
 impl ViewPreset {
@@ -823,13 +834,12 @@ pub fn show(
         }
         ui.separator();
         ui.label(egui::RichText::new("Layout").weak().small());
-        for layout in [ViewLayout::Single, ViewLayout::Two, ViewLayout::Four] {
+        for layout in ViewLayout::ALL {
             if ui
                 .selectable_label(state.layout == layout, layout.label())
                 .clicked()
             {
-                state.layout = layout;
-                state.pane_overrides = [None; 4];
+                state.set_layout(layout);
                 ui.close_menu();
             }
         }
@@ -1166,8 +1176,13 @@ fn toolbar(
         ui.checkbox(&mut state.show_icons, "Icons");
         if let Some(id) = state.selected {
             if let Some(node) = graph.node(id) {
-                if node_has_scale_lock(node.kind) && node.param("lock_scale").is_some() {
-                    let mut locked = node.b("lock_scale");
+                let lock_present =
+                    node_has_scale_lock(node.kind) && node.param("lock_scale").is_some();
+                let mut locked = node.b("lock_scale");
+                let uniform_present = node.kind == NodeKind::Model3D
+                    && node.param("uniform_scale").is_some();
+                let mut uniform = node.b("uniform_scale");
+                if lock_present {
                     if ui
                         .checkbox(&mut locked, "Lock Scale")
                         .on_hover_text(
@@ -1178,6 +1193,23 @@ fn toolbar(
                     {
                         if let Some(p) = graph.node_mut(id).and_then(|n| n.param_mut("lock_scale")) {
                             p.value = Value::Bool(locked);
+                        }
+                    }
+                }
+                if uniform_present {
+                    if ui
+                        .checkbox(&mut uniform, "Uniform Scale")
+                        .on_hover_text(
+                            "Link Scale X, Y and Z. Changing one axis or dragging one axis handle \
+                             scales all three together.",
+                        )
+                        .changed()
+                    {
+                        if let Some(p) = graph
+                            .node_mut(id)
+                            .and_then(|n| n.param_mut("uniform_scale"))
+                        {
+                            p.value = Value::Bool(uniform);
                         }
                     }
                 }
@@ -3748,6 +3780,13 @@ mod tests {
         state.set_pane_preset(2, ViewPreset::Cam);
         assert_eq!(state.preset_for_pane(2), ViewPreset::Cam);
         assert_eq!(state.preset_for_pane(3), ViewPreset::Side);
+
+        // Switching back to a single view through set_layout (the shared path
+        // used by the 3D and image Viewer menus) clears per-pane overrides.
+        state.set_layout(ViewLayout::Single);
+        assert_eq!(state.layout, ViewLayout::Single);
+        assert_eq!(state.pane_overrides, [None; 4]);
+        assert_eq!(state.preset_for_pane(0), ViewPreset::Persp);
     }
 
     /// Looking through an orthographic camera must not shrink distant cards and
