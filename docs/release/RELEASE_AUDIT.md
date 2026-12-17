@@ -9573,4 +9573,10 @@ Validation (Windows host):
   - `Noda-Portable-0.1-macos-x86_64.zip` — 130 files, 129 checksums, 0
     mismatches; SHA-256
     `9a1d1a892afffb903de750d586686ce264828d7aafc6238b244dc9aee3e59de9`.
+- Draft release `487109052` was created first, its four asset names, sizes,
+  SHA-256 digests and release body were verified against the local files and
+  `PUBLIC_RELEASE_NOTES.md`, and it was then published at
+  `2026-12-17T22:22:18Z`: <https://github.com/MarcUrlus/Noda/releases/tag/v0.1>.
+  The repository is public, the only release present is `v0.1`, and tag `v0.1`
+  points to `bed1a7c`.
 
