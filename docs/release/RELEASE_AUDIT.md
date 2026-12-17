@@ -9521,8 +9521,56 @@ Validation (Windows host):
   synced with the clean source, curated 39 reference files (37 `.noda` comps, sprite and cube), example,
   docs, scripts, fixtures and assets. Publication-worktree release build and
   `--selftest` passed.
-- No GitHub push, release creation, asset upload or repository visibility
-  change has been performed yet. The repository is still private, with the
-  historical `v2026.12.13` release and draft `v0.22` release present; these
-  must be reviewed before making the repository public.
+- GitHub publication and the resulting cross-platform fixes are recorded in
+  the next subsection.
+
+### GitHub publication and cross-platform fixes (2026-12-17)
+
+- After explicit confirmation: deleted the old `v2026.12.13` release and remote
+  tag and the `v0.22` draft release; made `MarcUrlus/Noda` public; pushed
+  `master` and tag `v0.1`.
+- The first tag build exposed three cross-platform problems, all fixed:
+  - `src/engine/fonts.rs`: Linux `cfg(unix)` font directory code moved the
+    `OsString` `HOME` twice; now converts it once to `PathBuf`.
+  - `src/app.rs`: the recent-menu test assumed a Windows drive root on every
+    platform; the root assertion is now platform-specific.
+  - `src/engine/scene/particle_gpu.rs` / `particle_system.rs`: GPU drivers
+    could round the rate/fps division a hair differently and give birth one
+    frame early; both backends now use the same multiply-then-divide birth
+    formula with a tiny rounding bias.
+- Linux-only failures in the test suite, also fixed:
+  - `src/engine/renderer_rt/aov.rs`: the AOV resolve used a six-layer
+    2D-array storage texture, which software Vulkan (llvmpipe) read back as
+    zeros. Each AOV now owns a plain `Rgba32Float` 2D texture and the resolve
+    runs as two three-output compute passes, staying within the common
+    four-storage-texture limit without array storage textures.
+  - `src/engine/tracking3d.rs`: `estimate_focal_length` fitted the lens from
+    poses solved with the wrong seed lens, which absorbed the error into depth
+    and made the estimate platform-dependent. It now scores candidate focal
+    lengths by re-solving the survey poses and minimizing survey reprojection
+    error (coarse log scan plus golden-section refinement), with bounded frame
+    sampling.
+- Final commits: `fec7bc9` (public release candidate), `51139ad` (Unix build
+  and cross-platform tests), `bed1a7c` (AOV resolve and surveyed focal
+  estimation). Tag `v0.1` points to `bed1a7c`.
+- GitHub Actions run `50169832617` for tag `v0.1` succeeded on all three
+  jobs: Linux x86_64, macOS Apple Silicon and macOS Intel. Each job built,
+  ran the test suite (1452 passed, 0 failed, 6 ignored on Linux and macOS),
+  passed `--selftest` and uploaded its package artifact.
+- Final release assets (all validated, checksummed and scanned with 0 legacy
+  hits):
+  - `Noda-Portable-0.1-windows-x64.zip` — 188 entries, 187 checksums, 0
+    mismatches; SHA-256
+    `dd9e099b8d31f736b710ef715984408cd4973c995c3573be15488ef2cf5f60f4`.
+    `noda.exe` SHA-256
+    `25315a21fbeef9592e6a40ee7fdc1b8188b093cf354e40ae191950c617dbf8b3`.
+  - `Noda-Portable-0.1-linux-x86_64.tar.gz` — 130 files, 129 checksums, 0
+    mismatches; SHA-256
+    `771309107e1caa31ab363535332d41f61f2ac7e3997e1206c82541ef307887e7`.
+  - `Noda-Portable-0.1-macos-arm64.zip` — 130 files, 129 checksums, 0
+    mismatches; SHA-256
+    `cfb78744e9ca32e09a2be742d4966b8de8a19dae4e602db6b9d90e5c9dac6182`.
+  - `Noda-Portable-0.1-macos-x86_64.zip` — 130 files, 129 checksums, 0
+    mismatches; SHA-256
+    `9a1d1a892afffb903de750d586686ce264828d7aafc6238b244dc9aee3e59de9`.
 

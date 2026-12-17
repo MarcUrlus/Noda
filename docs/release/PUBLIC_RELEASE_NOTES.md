@@ -18,16 +18,19 @@ The Linux and macOS archives are built by the
 and attached to this release. The Windows ZIP is validated locally and
 uploaded with them. Every archive carries its own `SHA256SUMS.txt`.
 
-Windows x64 SHA-256:
+Asset SHA-256:
 
 ```text
-ce5d4a6961148c22cc76eef55ec47ef968610337be57359a98f1d4d2647ba988
+dd9e099b8d31f736b710ef715984408cd4973c995c3573be15488ef2cf5f60f4  Noda-Portable-0.1-windows-x64.zip
+771309107e1caa31ab363535332d41f61f2ac7e3997e1206c82541ef307887e7  Noda-Portable-0.1-linux-x86_64.tar.gz
+cfb78744e9ca32e09a2be742d4966b8de8a19dae4e602db6b9d90e5c9dac6182  Noda-Portable-0.1-macos-arm64.zip
+9a1d1a892afffb903de750d586686ce264828d7aafc6238b244dc9aee3e59de9  Noda-Portable-0.1-macos-x86_64.zip
 ```
 
 `noda.exe` inside the Windows ZIP SHA-256:
 
 ```text
-4e43e71f51c967658825222bb699beb9d6cd9039e06f953a78c2e995126e380b
+25315a21fbeef9592e6a40ee7fdc1b8188b093cf354e40ae191950c617dbf8b3
 ```
 
 ## Highlights
@@ -77,5 +80,12 @@ Source suite:
 - `cargo test --lib --features mcp`: 1455 passed, 0 failed, 6 ignored.
 - `cargo check --all-targets`, release build and shortcut-sheet check passed.
 
-Linux and macOS builds are compiled and self-tested by the GitHub Actions
-workflow; their results are reported in the workflow run for the `v0.1` tag.
+Linux and macOS archives:
+
+- Each contains 130 files, 129 entries in `SHA256SUMS.txt` with 0 mismatches,
+  and 0 legacy-name hits in paths or text assets.
+- Built, tested, packaged and self-tested by the GitHub Actions
+  `Cross-platform builds (Linux + macOS)` workflow run `50169832617` for tag
+  `v0.1`; Linux x86_64, macOS Apple Silicon and macOS Intel all succeeded.
+- Test suite on Linux and macOS: 1452 passed, 0 failed, 6 ignored, plus 3
+  binary tests and the integration tests.

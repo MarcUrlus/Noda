@@ -10,7 +10,7 @@ A node-based float compositor written in Rust, with a classic 1990s
 node-compositor interface: a large viewer, a tool shelf, a noodle graph, a
 parameter inspector, a timebar and a small command console.
 
-Current release line: **Noda 0.1** (portable Windows build).
+Current release line: **Noda 0.1** (portable Windows, Linux and macOS builds).
 
 **Master scope.** This build carries the finished workstreams — 2D compositing,
 3D cameras and projectors, lights with projected and self shadows, HDRI
@@ -26,7 +26,7 @@ A development build can restore one by flipping its constant in
 User manuals are available in French
 ([`docs/manuel-utilisateur-fr.md`](docs/manuel-utilisateur-fr.md)) and English
 ([`docs/user-manual-en.md`](docs/user-manual-en.md)). Both are included in the
-portable ZIP.
+portable packages.
 
 The application opens with a demo comp:
 
