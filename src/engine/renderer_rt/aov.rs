@@ -4,7 +4,9 @@
 //! resolves that accumulator into six `Rgba32Float` storage textures so the
 //! textures can be sampled by downstream compositing nodes, then copies them
 //! to mapped staging buffers for EXR export without blocking the calling
-//! thread.
+//! thread. The resolve is split into two three-output passes so it never needs
+//! more than four writable storage textures per shader stage and does not rely
+//! on 2D-array storage textures, which some software Vulkan drivers mishandle.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,10 +30,12 @@ struct RtAccumPixel {
 
 @group(0) @binding(0) var<uniform> resolve: RtResolveParams;
 @group(0) @binding(1) var<storage, read> accum: array<RtAccumPixel>;
-@group(0) @binding(2) var aov_out: texture_storage_2d_array<rgba32float, write>;
+@group(0) @binding(2) var out0: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(3) var out1: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(4) var out2: texture_storage_2d<rgba32float, write>;
 
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn resolve_surface(@builtin(global_invocation_id) gid: vec3<u32>) {
     let width = resolve.viewport.x;
     let height = resolve.viewport.y;
     if (gid.x >= width || gid.y >= height) { return; }
@@ -43,19 +47,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let coverage = clamp(pixel.albedo.w / spp, 0.0, 1.0);
     let xy = vec2<i32>(gid.xy);
 
-    textureStore(aov_out, xy, 0i, vec4<f32>(pixel.beauty.rgb / spp, 1.0));
-    textureStore(aov_out, xy, 1i, vec4<f32>(pixel.albedo.rgb / hits, coverage));
-    textureStore(aov_out, xy, 2i, vec4<f32>(pixel.normal_depth.rgb / hits, coverage));
+    textureStore(out0, xy, vec4<f32>(pixel.beauty.rgb / spp, 1.0));
+    textureStore(out1, xy, vec4<f32>(pixel.albedo.rgb / hits, coverage));
+    textureStore(out2, xy, vec4<f32>(pixel.normal_depth.rgb / hits, coverage));
+}
+
+@compute @workgroup_size(8, 8)
+fn resolve_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = resolve.viewport.x;
+    let height = resolve.viewport.y;
+    if (gid.x >= width || gid.y >= height) { return; }
+
+    let pixel_index = gid.y * width + gid.x;
+    let pixel = accum[pixel_index];
+    let spp = max(pixel.beauty.w, 1.0);
+    let hits = max(pixel.albedo.w, 1.0);
+    let coverage = clamp(pixel.albedo.w / spp, 0.0, 1.0);
+    let xy = vec2<i32>(gid.xy);
 
     var depth = max(resolve.values.x, 1.0);
     if (pixel.albedo.w > 0.0) {
         depth = pixel.normal_depth.w / hits;
     }
-    textureStore(aov_out, xy, 3i, vec4<f32>(depth, depth, depth, 1.0));
-    textureStore(aov_out, xy, 4i, vec4<f32>(pixel.position_id.rgb / hits, coverage));
+    textureStore(out0, xy, vec4<f32>(depth, depth, depth, 1.0));
+    textureStore(out1, xy, vec4<f32>(pixel.position_id.rgb / hits, coverage));
 
     let object_id = max(0.0, round(pixel.position_id.w / hits));
-    textureStore(aov_out, xy, 5i, vec4<f32>(object_id, object_id, object_id, 1.0));
+    textureStore(out2, xy, vec4<f32>(object_id, object_id, object_id, 1.0));
 }
 ";
 
@@ -177,12 +195,12 @@ impl AovTexture {
         self.texture.format()
     }
 
-    /// The shared six-layer `Rgba32Float` array texture.
+    /// The `Rgba32Float` texture holding this AOV.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }
 
-    /// A 2D view of this AOV's array layer, suitable for compositing inputs.
+    /// A 2D view of this AOV, suitable for compositing inputs.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
@@ -191,26 +209,21 @@ impl AovTexture {
         wgpu::TexelCopyTextureInfo {
             texture: &self.texture,
             mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: self.layer,
-            },
+            origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         }
     }
 }
 
-/// Six AOV layers in one `Rgba32Float` texture array.
+/// Six `Rgba32Float` AOV textures.
 ///
-/// A single storage-texture binding avoids the common WebGPU limit of four
-/// writable storage textures per shader stage while still giving each AOV its
-/// own `TextureView` for downstream compositing.
+/// Each AOV owns a plain 2D texture instead of a layer of one array texture.
+/// The resolve pass writes them in two three-output dispatches, which stays
+/// inside the common four-writable-storage-texture limit without depending on
+/// 2D-array storage textures that software Vulkan drivers can drop.
 pub struct AovTextureSet {
     width: u32,
     height: u32,
-    texture: wgpu::Texture,
-    array_view: wgpu::TextureView,
     textures: [AovTexture; 6],
 }
 
@@ -219,34 +232,27 @@ impl AovTextureSet {
         if width == 0 || height == 0 {
             return Err(RenderRtError::InvalidResolution(width, height));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Noda RT AOV texture array"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: AovKind::ALL.len() as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("Noda RT AOV array view"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
         let textures = std::array::from_fn(|index| {
             let kind = AovKind::ALL[index];
-            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("Noda RT AOV {}", kind.exr_layer())),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some(&format!("Noda RT AOV {} view", kind.exr_layer())),
                 dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: index as u32,
-                array_layer_count: Some(1),
                 ..Default::default()
             });
             AovTexture {
@@ -254,15 +260,13 @@ impl AovTextureSet {
                 layer: index as u32,
                 width,
                 height,
-                texture: texture.clone(),
+                texture,
                 view,
             }
         });
         Ok(Self {
             width,
             height,
-            texture,
-            array_view,
             textures,
         })
     }
@@ -273,16 +277,6 @@ impl AovTextureSet {
 
     pub fn height(&self) -> u32 {
         self.height
-    }
-
-    /// The shared array texture, for APIs that need the whole resource.
-    pub fn texture(&self) -> &wgpu::Texture {
-        &self.texture
-    }
-
-    /// The `D2Array` view used by the resolve compute pass.
-    pub fn array_view(&self) -> &wgpu::TextureView {
-        &self.array_view
     }
 
     pub fn get(&self, kind: AovKind) -> &AovTexture {
@@ -298,7 +292,8 @@ impl AovTextureSet {
 pub struct AovResolvePass {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
+    surface_pipeline: wgpu::ComputePipeline,
+    aux_pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     params_buffer: wgpu::Buffer,
 }
@@ -311,21 +306,31 @@ impl AovResolvePass {
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Noda RT AOV resolve bindings"),
-            entries: &[uniform(0), storage_read(1), storage_texture_array(2)],
+            entries: &[
+                uniform(0),
+                storage_read(1),
+                storage_texture_2d(2),
+                storage_texture_2d(3),
+                storage_texture_2d(4),
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Noda RT AOV resolve pipeline layout"),
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Noda RT AOV resolve"),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let pipeline = |entry: &str, label: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let surface_pipeline = pipeline("resolve_surface", "Noda RT AOV resolve surface");
+        let aux_pipeline = pipeline("resolve_aux", "Noda RT AOV resolve aux");
         let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Noda RT AOV resolve params"),
             size: std::mem::size_of::<RtResolveParamsGpu>() as u64,
@@ -335,7 +340,8 @@ impl AovResolvePass {
         Ok(Self {
             device: device.clone(),
             queue: queue.clone(),
-            pipeline,
+            surface_pipeline,
+            aux_pipeline,
             layout,
             params_buffer,
         })
@@ -361,31 +367,58 @@ impl AovResolvePass {
         self.queue
             .write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
 
-        let entries = [
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.params_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: accum.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(outputs.array_view()),
-            },
-        ];
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Noda RT AOV resolve frame"),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let bind_group = |a: AovKind, b: AovKind, c: AovKind, label: &str| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.params_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: accum.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(outputs.get(a).view()),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(outputs.get(b).view()),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(outputs.get(c).view()),
+                    },
+                ],
+            })
+        };
+        let surface_group = bind_group(
+            AovKind::Beauty,
+            AovKind::Albedo,
+            AovKind::Normal,
+            "Noda RT AOV resolve surface group",
+        );
+        let aux_group = bind_group(
+            AovKind::Depth,
+            AovKind::Position,
+            AovKind::ObjectId,
+            "Noda RT AOV resolve aux group",
+        );
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
+            pass.set_pipeline(&self.surface_pipeline);
+            pass.set_bind_group(0, &surface_group, &[]);
+            pass.dispatch_workgroups(outputs.width().div_ceil(8), outputs.height().div_ceil(8), 1);
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.aux_pipeline);
+            pass.set_bind_group(0, &aux_group, &[]);
             pass.dispatch_workgroups(outputs.width().div_ceil(8), outputs.height().div_ceil(8), 1);
         }
         self.queue.submit(Some(encoder.finish()));
@@ -676,14 +709,14 @@ fn storage_read(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn storage_texture_array(binding: u32) -> wgpu::BindGroupLayoutEntry {
+fn storage_texture_2d(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::StorageTexture {
             access: wgpu::StorageTextureAccess::WriteOnly,
             format: wgpu::TextureFormat::Rgba32Float,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
+            view_dimension: wgpu::TextureViewDimension::D2,
         },
         count: None,
     }

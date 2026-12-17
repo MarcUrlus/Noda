@@ -1477,16 +1477,19 @@ pub fn solve_camera_tracks_verbose(
     })
 }
 
-/// Estimate a focal length from an already solved camera move and measured
-/// world points.
+/// Estimate a focal length from measured world points.
 ///
-/// For a surveyed solve the camera poses and world coordinates are known, so
-/// the pinhole scale `sx = 2 * focal / sensor_width` is a one-parameter least
-/// squares fit against the observed image coordinates. This costs one extra
-/// solve overall instead of re-solving for every candidate lens. A monocular
-/// solve has no ruler: focal length trades against scene scale, so callers
-/// must keep the seed lens and say so rather than pretending to calibrate it.
-/// Returns the focal length in millimetres and the solution RMS in pixels.
+/// A pose fitted with a wrong seed lens absorbs part of the error into depth,
+/// so a single least-squares fit on those poses would just return the seed
+/// back. Instead, each candidate focal length re-solves the survey poses and
+/// is scored by the survey reprojection error; the true lens is the one that
+/// makes the known 3D points land on their measured pixels. A coarse
+/// log-spaced scan brackets the minimum and a golden-section search refines it.
+///
+/// A monocular solve has no ruler: focal length trades against scene scale, so
+/// callers must keep the seed lens and say so rather than pretending to
+/// calibrate it. Returns the focal length in millimetres and the solution RMS
+/// in pixels.
 pub fn estimate_focal_length(
     solution: &CameraTrackSolution,
     settings: &TrackSolverSettings,
@@ -1494,50 +1497,173 @@ pub fn estimate_focal_length(
     if settings.survey.is_empty() || solution.diagnostics.degenerate.is_some() {
         return None;
     }
-    let intrinsics = settings.intrinsics.sanitised();
-    let aspect = intrinsics.aspect();
-    let mut sum_x = 0.0f64;
-    let mut sum_x2 = 0.0f64;
-    let mut sum_y = 0.0f64;
-    let mut sum_y2 = 0.0f64;
-    for measured in &settings.survey {
-        let Some(Some(pose)) = solution.poses.get(measured.frame) else {
-            continue;
-        };
-        let [ux, uy] = intrinsics.undistort(measured.x, measured.y);
-        let camera_point = pose.view_matrix().transform_point(measured.world);
-        if !camera_point.is_finite() || camera_point.z >= -1e-6 {
-            continue;
-        }
-        let nx = camera_point.x / -camera_point.z;
-        let ny = camera_point.y / -camera_point.z;
-        let ox = 2.0 * ux - 1.0;
-        let oy = 1.0 - 2.0 * uy;
-        if nx.is_finite() && nx.abs() > 1e-4 {
-            sum_x += ox as f64 * nx as f64;
-            sum_x2 += nx as f64 * nx as f64;
-        }
-        if ny.is_finite() && ny.abs() > 1e-4 {
-            sum_y += oy as f64 * ny as f64;
-            sum_y2 += ny as f64 * ny as f64;
-        }
-    }
-    let mut scales = Vec::new();
-    if sum_x2 > 1e-12 {
-        scales.push((sum_x / sum_x2) as f32);
-    }
-    if sum_y2 > 1e-12 {
-        scales.push(((sum_y / sum_y2) as f32) / aspect);
-    }
-    if scales.is_empty() {
+    let base = settings.intrinsics.sanitised();
+    let mut frames: Vec<usize> = settings
+        .survey
+        .iter()
+        .map(|s| s.frame)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|frame| {
+            settings
+                .survey
+                .iter()
+                .filter(|s| s.frame == *frame)
+                .count()
+                >= MIN_PNP_POINTS
+        })
+        .collect();
+    if frames.is_empty() {
         return None;
     }
-    let scale = scales.iter().sum::<f32>() / scales.len() as f32;
-    let focal = scale * intrinsics.aperture_mm * 0.5;
-    if !focal.is_finite() || focal < 8.0 || focal > 300.0 {
+    // Bound the cost on long shots: a handful of evenly spaced surveyed
+    // frames carries the same focal information as every frame.
+    const MAX_FOCAL_FRAMES: usize = 12;
+    if frames.len() > MAX_FOCAL_FRAMES {
+        let last = frames.len() - 1;
+        frames = (0..MAX_FOCAL_FRAMES)
+            .map(|i| frames[i * last / (MAX_FOCAL_FRAMES - 1)])
+            .collect();
+    }
+    let survey: Vec<SurveyObservation> = settings
+        .survey
+        .iter()
+        .copied()
+        .filter(|s| frames.contains(&s.frame))
+        .collect();
+
+    let score = |focal_mm: f32| -> f64 {
+        survey_focal_error(&base, focal_mm, &survey).unwrap_or(f64::INFINITY)
+    };
+
+    const MIN_FOCAL: f32 = 8.0;
+    const MAX_FOCAL: f32 = 300.0;
+    const SAMPLES: usize = 28;
+    let mut grid = Vec::with_capacity(SAMPLES);
+    let mut best_index = 0usize;
+    let mut best_score = f64::INFINITY;
+    for i in 0..SAMPLES {
+        let t = i as f32 / (SAMPLES - 1) as f32;
+        let focal = MIN_FOCAL * (MAX_FOCAL / MIN_FOCAL).powf(t);
+        let error = score(focal);
+        if error < best_score {
+            best_score = error;
+            best_index = i;
+        }
+        grid.push((focal, error));
+    }
+    if !best_score.is_finite() {
+        return None;
+    }
+
+    let mut a = if best_index > 0 {
+        grid[best_index - 1].0
+    } else {
+        grid[best_index].0
+    };
+    let mut b = if best_index + 1 < SAMPLES {
+        grid[best_index + 1].0
+    } else {
+        grid[best_index].0
+    };
+    const GOLDEN: f32 = 0.618_034;
+    let mut c = b - (b - a) * GOLDEN;
+    let mut d = a + (b - a) * GOLDEN;
+    let mut fc = score(c);
+    let mut fd = score(d);
+    for _ in 0..20 {
+        if fc <= fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - (b - a) * GOLDEN;
+            fc = score(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + (b - a) * GOLDEN;
+            fd = score(d);
+        }
+    }
+    let refined = (a + b) * 0.5;
+    let focal = if score(refined) <= best_score {
+        refined
+    } else {
+        grid[best_index].0
+    };
+    if !focal.is_finite() || focal < MIN_FOCAL || focal > MAX_FOCAL {
         return None;
     }
     Some((focal, solution.rms_error_px))
+}
+
+/// Mean squared survey reprojection error at a candidate focal length.
+fn survey_focal_error(
+    base: &CameraIntrinsics,
+    focal_mm: f32,
+    survey: &[SurveyObservation],
+) -> Option<f64> {
+    let intrinsics = CameraIntrinsics {
+        focal_mm,
+        ..*base
+    }
+    .sanitised();
+    let mut frames: Vec<usize> = survey.iter().map(|s| s.frame).collect();
+    frames.sort_unstable();
+    frames.dedup();
+    let mut previous: Option<CameraPose> = None;
+    let mut squared = 0.0f64;
+    let mut weight_sum = 0.0f64;
+    let mut solved_any = false;
+    for frame in frames {
+        let measured: Vec<WorldPointObservation> = survey
+            .iter()
+            .filter(|s| s.frame == frame)
+            .filter_map(|s| {
+                let weight = if s.weight.is_finite() {
+                    s.weight.max(0.0)
+                } else {
+                    1.0
+                };
+                if weight <= 0.0 {
+                    return None;
+                }
+                let [x, y] = intrinsics.undistort(s.x, s.y);
+                let mut obs = WorldPointObservation::new(s.world, x, y);
+                obs.weight = weight;
+                Some(obs)
+            })
+            .collect();
+        if measured.len() < MIN_PNP_POINTS {
+            continue;
+        }
+        let mut pose = solve_pose(&intrinsics, &measured, None, 300)?;
+        if let Some(seed) = previous {
+            if let Some(candidate) = solve_pose(&intrinsics, &measured, Some(seed), 300) {
+                if pose_error(&candidate, &intrinsics, &measured)
+                    < pose_error(&pose, &intrinsics, &measured)
+                {
+                    pose = candidate;
+                }
+            }
+        }
+        previous = Some(pose);
+        solved_any = true;
+        for p in &measured {
+            let error = reprojection_error_px(&pose, &intrinsics, p);
+            if !error.is_finite() {
+                return None;
+            }
+            let weight = p.weight as f64;
+            squared += weight * (error as f64) * (error as f64);
+            weight_sum += weight;
+        }
+    }
+    if !solved_any || weight_sum <= 1e-12 {
+        return None;
+    }
+    Some(squared / weight_sum)
 }
 
 #[cfg(test)]
