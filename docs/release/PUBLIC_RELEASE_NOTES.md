@@ -1,3 +1,105 @@
+# Noda 0.12 — Public release notes
+
+Noda is a node-based floating-point compositor written in Rust. Version
+**0.12** adds live MCP control of the running GUI while keeping every earlier
+0.11 feature: first-click welcome window, opt-in GitHub update download and
+Save / Abort / Cancel confirmation on quit.
+
+## Assets
+
+| Platform | Asset |
+| --- | --- |
+| Windows x64 (portable ZIP) | `Noda-Portable-0.12-windows-x64.zip` |
+| Linux x86_64 (tarball) | `Noda-Portable-0.12-linux-x86_64.tar.gz` |
+| macOS Apple Silicon (ZIP with `Noda.app`) | `Noda-Portable-0.12-macos-arm64.zip` |
+| macOS Intel (ZIP with `Noda.app`) | `Noda-Portable-0.12-macos-x86_64.zip` |
+
+The Linux and macOS archives are built by the
+`.github/workflows/cross-platform.yml` GitHub Actions workflow on tag `v0.12`
+and attached to this release. The Windows ZIP is validated locally and
+uploaded with them. Every archive carries its own `SHA256SUMS.txt`.
+
+Every asset name, size and SHA-256 digest was checked against the local file
+before publishing. Asset SHA-256:
+
+```text
+caade99be206a3464cda94d54c76e9580aa5bcb76cec28740aa134a3f65cac2b  Noda-Portable-0.12-windows-x64.zip
+b9ce46b0d72a8a7075cda03bba55dc27e33e0b69fe82fd67be2ed0b5caafa98a  Noda-Portable-0.12-linux-x86_64.tar.gz
+ada529bd0844bd06d97f9f0da83926971bf1b90c0dd8d3fb1138ae67d3d9760d  Noda-Portable-0.12-macos-arm64.zip
+843b0af9aed6e754ca788718c4d989a55c6fbf282d598d99a89358df146efc49  Noda-Portable-0.12-macos-x86_64.zip
+```
+
+`noda.exe` inside the Windows ZIP SHA-256:
+
+```text
+b6a0c704da0c7602e637c8b1d5147fc3aa3e5d04d11afd35cd069708c680f5dd
+```
+
+## Highlights
+
+- **Live MCP control**: an opt-in loopback-only server on `127.0.0.1:7654`
+  lets MCP clients inspect and drive the open project. Desktop clients can
+  launch `noda --mcp-attach [port]` for a stdio bridge; HTTP clients connect
+  directly to `/mcp`. Noda remains an MCP server, not an MCP client, so this
+  works with any MCP-capable host.
+- **Scoped permissions**: read, edit, file and render scopes can be enabled
+  independently in Preferences. The server is off by default, binds only
+  loopback, and supports an optional bearer token before a tunnel is used.
+- **UI-thread command queue**: tool calls are executed on the UI thread and
+  become normal undo steps; they trigger the same viewer rebuilds as local
+  edits. Destructive calls ask for confirmation in a floating window.
+- **Bounded audit log**: MCP decisions and outcomes are recorded in
+  `mcp-audit.jsonl` beside the preferences file.
+- **Read-only snapshot bridge retained**: `noda --mcp <project>` still exposes
+  project inspection over stdio without opening a window.
+- **Welcome to Noda** appears at startup and closes on the first UI click.
+  Its checkbox opts in to a GitHub release check and download.
+- **Quit Noda** confirmation for File > Quit and the native window close
+  button, with Save, Abort and Cancel.
+- **Shared colour picker**, split viewer panes with independent sources,
+  universal node Info windows and Model3D Uniform Scale remain available.
+- **Interaction performance** from larger caches, FileIn proxy rebuilds,
+  mask reuse and static prefix checkpoints after Reformat/Merge.
+- **Public-release cleanup**: retired product names, legacy project
+  extensions, old icon assets and backup files are excluded from packages.
+
+## Scope
+
+VDB Volume and 3D Camera Tracker are present in the source tree but gated off
+in this 0.12 build. Projects containing them still load, and the render log
+reports any gated node it skips.
+
+## Validation
+
+Windows portable package:
+
+- ZIP test clean; no backslashes or directory entries; all files in
+  `SHA256SUMS.txt` with 0 mismatches.
+- Legacy-name scan of paths, text assets and `noda.exe`: 0 hits.
+- `noda.exe --selftest` and the embedded Python example render passed from
+  the extracted package with an isolated `PATH`.
+- Read-only `--mcp <project>` and `--mcp-attach` CLI paths smoke-tested.
+
+Source suite:
+
+- `cargo test --all-targets`: 1464 library tests, 3 binary tests and 4
+  integration tests passed; 7 ignored.
+- `cargo check --all-targets`, release build and shortcut-sheet check passed.
+- MCP loopback server, token rejection, tool queue and parameter conversion
+  regressions included in the library suite.
+
+Linux and macOS archives:
+
+- Each contains the shipped docs, reference comps and checksum file with 0
+  mismatches and 0 legacy-name hits in paths or text assets.
+- Built, tested, packaged and self-tested by the GitHub Actions
+  `Cross-platform builds (Linux + macOS)` workflow run `50266027813` on tag
+  `v0.12`; the Q1 gate run `50266028074` also passed. The three archives were
+  transferred from that successful run into the release by workflow run
+  `50271192090`, with their SHA-256 digests verified against the CI log.
+
+---
+
 # Noda 0.11 — Public release notes
 
 Noda is a node-based floating-point compositor written in Rust. Version

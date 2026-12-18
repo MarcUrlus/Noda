@@ -9634,3 +9634,50 @@ Validation (Windows host):
 - Final state: <https://github.com/MarcUrlus/Noda/releases/tag/v0.11> is
   published; `v0.1` remains as the previous public release. The repository is
   public on `master`.
+
+
+## Public release batch — Noda 0.12 (2026-12-18)
+
+- Implemented live MCP control in the normal build. `src/mcp.rs` now provides
+  a loopback Streamable HTTP/JSON-RPC server, a stdio-to-HTTP attach bridge,
+  scoped read/edit/files/render tools, bearer-token authentication, a bounded
+  audit log and a UI command queue. The original read-only `noda --mcp <file>`
+  snapshot bridge is preserved.
+- Wired MCP into `SlateApp`: preferences fields and UI, server start/stop,
+  per-frame command polling, UI-thread execution, undo integration, dirty
+  flags, viewer rebuilds and a floating permission window for destructive
+  calls. Added `noda --mcp-attach [port]` in `src/main.rs`.
+- Added regressions for tool scopes, initialization, read-only rejection,
+  parameter type conversion, finite numeric arguments, loopback token
+  rejection and the HTTP-to-UI queue. Fixed two stale tests that assumed
+  Grade `multiply` was scalar and that `v0.12` was newer than the crate.
+- Bumped the crate, MCP `serverInfo`, update-checker fixture, README, both user
+  manuals, cross-platform build notes and public release notes to 0.12.
+- Local validation: `cargo check --all-targets` passed; `cargo test
+  --all-targets` passed with 1464 library tests, 3 binary tests, 4 integration
+  tests and 7 ignored; the publish worktree release build and release test
+  suite passed; `noda.exe --selftest` and the embedded Python example render
+  passed from the extracted Windows package with an isolated `PATH`.
+- Source commit `a7f28d9` “Noda 0.12: live MCP control with scoped tools” was
+  pushed to `origin/master`; tag `v0.12` points to `a7f28d9`.
+- Windows portable ZIP: 188 entries, 187 checksums, 0 mismatches, 0
+  backslashes, 0 directory entries and 0 legacy-name hits. SHA-256
+  `caade99be206a3464cda94d54c76e9580aa5bcb76cec28740aa134a3f65cac2b`.
+  `noda.exe` SHA-256
+  `b6a0c704da0c7602e637c8b1d5147fc3aa3e5d04d11afd35cd069708c680f5dd`.
+- Cross-platform builds run `50266027813` and the Q1 gate run `50266028074`
+  completed `success`. The three Unix archives were taken from that CI run and
+  verified from its log:
+  `b9ce46b0d72a8a7075cda03bba55dc27e33e0b69fe82fd67be2ed0b5caafa98a`
+  (`Noda-Portable-0.12-linux-x86_64.tar.gz`, 19300487 bytes),
+  `ada529bd0844bd06d97f9f0da83926971bf1b90c0dd8d3fb1138ae67d3d9760d`
+  (`Noda-Portable-0.12-macos-arm64.zip`, 15901781 bytes) and
+  `843b0af9aed6e754ca788718c4d989a55c6fbf282d598d99a89358df146efc49`
+  (`Noda-Portable-0.12-macos-x86_64.zip`, 16599837 bytes). Each archive was
+  checked for `SHA256SUMS.txt` before upload.
+- GitHub release draft was created with the Windows asset; the three Unix
+  assets were uploaded by workflow run `50271192090`. The draft body was
+  replaced with the final release notes and the release was published as
+  https://github.com/MarcUrlus/Noda/releases/tag/v0.12 . All four attached
+  assets and their SHA-256 digests were re-read from the published release and
+  matched the recorded values.
