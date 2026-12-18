@@ -161,6 +161,18 @@ def main() -> int:
         )
         print(f"created draft release: {release['html_url']}")
 
+    # GitHub returns an `untagged-...` placeholder while a draft release is
+    # still being associated with an existing tag. Pin it explicitly so the
+    # published URL and release tag never disagree with the requested tag.
+    if release.get("tag_name", "").startswith("untagged-"):
+        release = request(
+            "PATCH",
+            f"{base}/releases/{release['id']}",
+            token,
+            {"tag_name": args.tag, "target_commitish": args.target},
+        )
+        print(f"pinned draft tag: {release['tag_name']}")
+
     is_draft = bool(release.get("draft"))
     if not is_draft:
         print("warning: this release is already published")

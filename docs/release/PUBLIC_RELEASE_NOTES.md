@@ -20,9 +20,21 @@ The Linux and macOS archives are built by the
 and attached to this release. The Windows ZIP is validated locally and
 uploaded with them. Every archive carries its own `SHA256SUMS.txt`.
 
-Every asset name, size and SHA-256 digest is checked against the local file
-before the draft is published. The digests are recorded in
-`docs/release/RELEASE_AUDIT.md` after the cross-platform run completes.
+Every asset name, size and SHA-256 digest was checked against the local file
+before publishing. Asset SHA-256:
+
+```text
+f3197510c50ab20434b6743feaa138813828f5e89da28cb69f399aa448820c53  Noda-Portable-0.11-windows-x64.zip
+414f768e63bb30cf3623285fefaa6e5093354bce728cf8b6f1edb48bc150cd90  Noda-Portable-0.11-linux-x86_64.tar.gz
+071cb14af019c2d8c0828d50aaa5608397907dc805c686b4cd16731703a7bcef  Noda-Portable-0.11-macos-arm64.zip
+33d181ce48ca724a4dbceadca593b660971e144b4e3982fef77ef0fe68425dfa  Noda-Portable-0.11-macos-x86_64.zip
+```
+
+`noda.exe` inside the Windows ZIP SHA-256:
+
+```text
+89cae35c17877a892aaab858220f49ddf7b4fea1301755c44acbb4bef05f8fea
+```
 
 ## Highlights
 
@@ -85,5 +97,7 @@ Linux and macOS archives:
 - Each contains the shipped docs, reference comps and checksum file with 0
   mismatches and 0 legacy-name hits in paths or text assets.
 - Built, tested, packaged and self-tested by the GitHub Actions
-  `Cross-platform builds (Linux + macOS)` workflow for tag `v0.11`; the final
-  run number and results are recorded in `RELEASE_AUDIT.md`.
+  `Cross-platform builds (Linux + macOS)` workflow run `50239648821` for tag
+  `v0.11`; Linux x86_64, macOS Apple Silicon and macOS Intel all succeeded.
+  Each job ran 1455 library tests, 3 binary tests, 1 + 3 integration tests and
+  `--selftest` with 0 failures.

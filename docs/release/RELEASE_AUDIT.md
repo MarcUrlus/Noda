@@ -9580,3 +9580,57 @@ Validation (Windows host):
   The repository is public, the only release present is `v0.1`, and tag `v0.1`
   points to `bed1a7c`.
 
+
+## Public release batch — Noda 0.11 (2026-12-18)
+
+- Added a first-launch **Welcome to Noda** floating window. It closes on the
+  first UI click and offers a persisted opt-in checkbox that checks GitHub for
+  a newer public release and downloads the matching portable archive to the
+  user's Downloads folder. The updater (`src/update.rs`) uses the GitHub
+  releases API, numeric tag comparison and platform asset suffixes; it never
+  replaces the running executable. The HTTPS feed was verified from the
+  embedded checker.
+- Added a **Quit Noda** floating confirmation for both File > Quit and the
+  native window close button, with **Save** (write then quit), **Abort** (quit
+  without saving) and **Cancel** (keep working). `save_internal` now reports
+  whether a real write happened, so cancelling the Save As dialog leaves Noda
+  open.
+- Bumped the crate, MCP server info, manuals, README, packaging docs and
+  release notes to 0.11. Documented the startup and quit windows in both user
+  manuals.
+- Final source commit: `e000ad7` “Noda 0.11: welcome window, update check and
+  quit confirmation”, pushed to `origin/master`; tag `v0.11` points to
+  `e000ad7`.
+- GitHub Actions run `50239648821` for tag `v0.11` succeeded on Linux x86_64,
+  macOS Apple Silicon and macOS Intel. Q1 gate runs `50239644219` (master)
+  and `50239648791` (tag) also succeeded. Each cross-platform job ran 1455
+  library tests, 3 binary tests, 1 + 3 integration tests and `--selftest`
+  with 0 failures; 7 tests remain intentionally ignored.
+- Windows portable ZIP: 188 entries, 187 checksums, 0 mismatches, 0
+  backslashes, 0 directory entries and 0 legacy-name hits. `noda.exe
+  --selftest` and the embedded-Python example render passed from the extracted
+  package with an isolated `PATH`.
+- Final release assets (all names, sizes and SHA-256 digests verified against
+  the local files before publication):
+  - `Noda-Portable-0.11-windows-x64.zip` — SHA-256
+    `f3197510c50ab20434b6743feaa138813828f5e89da28cb69f399aa448820c53`.
+    `noda.exe` SHA-256
+    `89cae35c17877a892aaab858220f49ddf7b4fea1301755c44acbb4bef05f8fea`.
+  - `Noda-Portable-0.11-linux-x86_64.tar.gz` — 130 files, 129 checksums, 0
+    mismatches, 0 legacy hits; SHA-256
+    `414f768e63bb30cf3623285fefaa6e5093354bce728cf8b6f1edb48bc150cd90`.
+  - `Noda-Portable-0.11-macos-arm64.zip` — 130 files, 129 checksums, 0
+    mismatches, 0 legacy hits; SHA-256
+    `071cb14af019c2d8c0828d50aaa5608397907dc805c686b4cd16731703a7bcef`.
+  - `Noda-Portable-0.11-macos-x86_64.zip` — 130 files, 129 checksums, 0
+    mismatches, 0 legacy hits; SHA-256
+    `33d181ce48ca724a4dbceadca593b660971e144b4e3982fef77ef0fe68425dfa`.
+- Draft release `487496467` was created first with all four assets. GitHub
+  initially returned an `untagged-...` placeholder tag for the draft; after
+  verifying names, sizes, digests and body, the release was published at
+  `2026-12-18T06:49:19Z` and the tag was pinned with a PATCH to `v0.11`.
+  `scripts/create_github_release.py` was fixed to pin that tag immediately on
+  future draft creations.
+- Final state: <https://github.com/MarcUrlus/Noda/releases/tag/v0.11> is
+  published; `v0.1` remains as the previous public release. The repository is
+  public on `master`.
