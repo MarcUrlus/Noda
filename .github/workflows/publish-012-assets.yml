@@ -35,9 +35,12 @@ jobs:
           mv artifacts/noda-macos-x86_64/Noda-Portable-*-macos-x86_64.zip \
              dist/Noda-Portable-0.12-macos-x86_64.zip
           sha256sum dist/*
-          tar -tzf dist/Noda-Portable-0.12-linux-x86_64.tar.gz | grep -q '/SHA256SUMS.txt'
-          unzip -l dist/Noda-Portable-0.12-macos-arm64.zip | grep -q 'SHA256SUMS.txt'
-          unzip -l dist/Noda-Portable-0.12-macos-x86_64.zip | grep -q 'SHA256SUMS.txt'
+          tar -tzf dist/Noda-Portable-0.12-linux-x86_64.tar.gz > /tmp/noda-linux-list.txt
+          grep -q '/SHA256SUMS.txt' /tmp/noda-linux-list.txt
+          unzip -l dist/Noda-Portable-0.12-macos-arm64.zip > /tmp/noda-macos-arm64-list.txt
+          grep -q 'SHA256SUMS.txt' /tmp/noda-macos-arm64-list.txt
+          unzip -l dist/Noda-Portable-0.12-macos-x86_64.zip > /tmp/noda-macos-x86_64-list.txt
+          grep -q 'SHA256SUMS.txt' /tmp/noda-macos-x86_64-list.txt
 
       - name: Upload assets to the v0.12 draft release
         env:
