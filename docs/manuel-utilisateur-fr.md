@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 0.11. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.12. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -1091,9 +1091,30 @@ haut.
 * Aucun plugin OFX n’est livré avec Noda : les effets doivent être installés
   séparément dans des bundles `.ofx`.
 
-## 7. Pont MCP optionnel en lecture seule
+## 7. Pilotage MCP en direct
 
-Les builds normaux n’ont pas de serveur MCP. Un build fait avec
-`cargo build --features mcp` peut lancer `noda --mcp <projet>` et répondre
-uniquement à `noda.ping`, `noda.get_project`, `noda.list_nodes` et
-`noda.get_node` via stdio. Il ne peut rien modifier, sauvegarder ni exécuter.
+Noda 0.12 contient un serveur MCP dans tous les builds normaux. Il est désactivé
+par défaut ; activez-le dans **Edit > Preferences > Live Control (MCP)**. Le
+serveur écoute uniquement `127.0.0.1` et utilise Streamable HTTP/JSON-RPC à
+l’adresse `http://127.0.0.1:7654/mcp`. Définissez un jeton bearer avant
+d’exposer ce point d’accès via un tunnel. Pour les clients MCP de bureau,
+utilisez plutôt le pont stdio :
+
+```sh
+noda --mcp-attach
+noda --mcp-attach 7777
+NODA_MCP_TOKEN=secret noda --mcp-attach 7777
+```
+
+Les outils de lecture inspectent le projet, la sélection et le statut en direct.
+Les outils d’édition modifient les paramètres, les nodes, les liens, la tête de
+lecture et le Viewer, et créent des états d’annulation normaux. Les outils
+Fichiers et Rendu ont leurs propres autorisations. La suppression d’un node,
+la sauvegarde du projet et un rendu vers un fichier demandent confirmation dans
+une fenêtre flottante. Les appels sont placés dans une file traitée par le
+thread UI : ils suivent les mêmes règles de recalcul que les éditions locales
+et ne modifient jamais le projet depuis un thread secondaire. Un journal borné
+est écrit dans `mcp-audit.jsonl` à côté du fichier de préférences.
+
+L’ancien mode `noda --mcp <projet>` reste un pont stdio en lecture seule. Il
+n’ouvre aucune fenêtre et ne peut pas modifier le projet.

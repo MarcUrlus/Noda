@@ -7,15 +7,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Pos2, Rect, RichText, Stroke};
+use serde_json::{json, Value as Json};
 
 use crate::crash;
 use crate::engine::output::{frame_path, MovieWriter, OutputFormat};
 use crate::engine::sequence::Sequence;
 use crate::engine::{self, CameraExportKind, Image, Renderer, TrackExportKind};
 use crate::gpu::{Frame as GpuFrame, GpuPreview};
+use crate::mcp::{self, McpCommand, McpServer, Scope};
 use crate::model::{
-    backup, Category, Format, Graph, Node, NodeId, NodeKind, NodePreset, PaneKind, PaneWindow,
-    Preferences, Project, Value,
+    backup, Category, Format, Graph, Interp, Node, NodeId, NodeKind, NodePreset, PaneKind,
+    PaneWindow, Preferences, Project, Value,
 };
 use crate::script::ScriptState;
 use crate::ui::{
@@ -1380,6 +1382,15 @@ struct PaneView {
     viewer: viewer::ViewerState,
 }
 
+/// One MCP call waiting for the artist to allow or decline it. The command
+/// keeps its JSON-RPC reply channel, so the model on the other end sees a
+/// normal tool result either way.
+struct McpConfirmation {
+    command: McpCommand,
+    title: String,
+    message: String,
+}
+
 pub struct SlateApp {
     project: Project,
     renderer: Renderer,
@@ -1489,6 +1500,12 @@ pub struct SlateApp {
     quit_confirm_open: bool,
     /// Set only after Save/Abort has authorised the actual viewport close.
     quit_confirmed: bool,
+    /// Live MCP control. The server runs on a background thread; every tool
+    /// call is queued back here because only the UI thread may mutate a project.
+    mcp_server: Option<McpServer>,
+    mcp_commands: Option<std::sync::mpsc::Receiver<McpCommand>>,
+    mcp_confirm: Option<McpConfirmation>,
+    mcp_status: String,
     /// Restart point for the dirty-project auto-save timer.
     last_autosave: Instant,
     /// Last persisted edit state, independent of image-cache invalidation.
@@ -1846,6 +1863,42 @@ impl EditHistory {
     }
 }
 
+fn start_mcp_server(
+    prefs: &Preferences,
+) -> (
+    Option<McpServer>,
+    Option<std::sync::mpsc::Receiver<McpCommand>>,
+    String,
+) {
+    if !prefs.mcp_enabled {
+        return (None, None, "MCP control is off".into());
+    }
+    match McpServer::start(prefs.mcp_port, prefs.mcp_token.clone()) {
+        Ok((server, receiver)) => (
+            Some(server),
+            Some(receiver),
+            format!(
+                "listening on 127.0.0.1:{}{}",
+                prefs.mcp_port,
+                if prefs.mcp_token.is_empty() {
+                    ""
+                } else {
+                    " with bearer token"
+                }
+            ),
+        ),
+        Err(error) => (None, None, format!("MCP server failed: {error}")),
+    }
+}
+
+fn send_mcp_reply(command: McpCommand, result: Result<Json, String>) {
+    let text = match result {
+        Ok(value) => mcp::ok(command.id, value),
+        Err(message) => mcp::err(command.id, -32603, &message),
+    };
+    let _ = command.reply.send(text);
+}
+
 impl SlateApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
@@ -1870,6 +1923,7 @@ impl SlateApp {
         } else {
             UpdateState::Idle
         };
+        let (mcp_server, mcp_commands, mcp_status) = start_mcp_server(&preferences);
         SlateApp {
             project: Project::demo(),
             renderer: {
@@ -1935,6 +1989,10 @@ impl SlateApp {
             update_result_open: false,
             quit_confirm_open: false,
             quit_confirmed: false,
+            mcp_server,
+            mcp_commands,
+            mcp_confirm: None,
+            mcp_status,
             last_autosave: Instant::now(),
             saved_edit_signature: None,
             right_tab: RightTab::Params,
@@ -7470,6 +7528,9 @@ impl SlateApp {
                     // A changed interval starts fresh instead of firing on the
                     // next frame from time accumulated under the old value.
                     self.last_autosave = Instant::now();
+                    // MCP settings change the live endpoint immediately. The
+                    // old server is dropped before the new port is bound.
+                    self.sync_mcp_server();
                     match self.preferences.save() {
                         Ok(_) => self.status = "preferences saved".into(),
                         Err(e) => self.status = format!("preferences save failed: {}", e),
@@ -8903,6 +8964,471 @@ impl SlateApp {
         }
     }
 
+    fn mcp_scope_allowed(&self, scope: Scope) -> bool {
+        match scope {
+            Scope::Read => true,
+            Scope::Edit => self.preferences.mcp_allow_edit,
+            Scope::Files => self.preferences.mcp_allow_files,
+            Scope::Render => self.preferences.mcp_allow_render,
+        }
+    }
+
+    /// Restart the loopback server after a Preferences change. Dropping the
+    /// old server stops its accept loop before the new port is bound.
+    fn sync_mcp_server(&mut self) {
+        self.mcp_server = None;
+        self.mcp_commands = None;
+        if self.mcp_confirm.is_some() {
+            self.mcp_confirm = None;
+            self.status = "MCP permission cancelled by settings change".into();
+        }
+        let (server, commands, status) = start_mcp_server(&self.preferences);
+        self.mcp_server = server;
+        self.mcp_commands = commands;
+        self.mcp_status = status;
+        self.status = format!("MCP · {}", self.mcp_status);
+    }
+
+    /// Bridge the HTTP worker's queue into the UI thread. The endpoint keeps
+    /// repainting Noda while enabled, otherwise a waiting tool call would only
+    /// be answered after the next mouse movement.
+    fn poll_mcp_commands(&mut self, ctx: &egui::Context) {
+        if self.mcp_server.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if self.mcp_confirm.is_some() {
+            ctx.request_repaint();
+        }
+        for _ in 0..8 {
+            if self.mcp_confirm.is_some() {
+                break;
+            }
+            let next = self
+                .mcp_commands
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok());
+            let Some(command) = next else { break };
+            self.handle_mcp_command(command, ctx);
+        }
+    }
+
+    fn handle_mcp_command(&mut self, command: McpCommand, ctx: &egui::Context) {
+        let tool_name = command.name.clone();
+        let Some(scope) = mcp::tool_scope(&tool_name) else {
+            send_mcp_reply(command, Err(format!("unknown tool: {tool_name}")));
+            return;
+        };
+        if !self.mcp_scope_allowed(scope) {
+            if self.preferences.mcp_audit {
+                mcp::audit(&tool_name, &command.args, "denied", "scope disabled");
+            }
+            send_mcp_reply(
+                command,
+                Err(format!("MCP {} scope is disabled in Preferences", scope.label())),
+            );
+            return;
+        }
+        let destructive = matches!(tool_name.as_str(), "noda.remove_node" | "noda.save_project")
+            || (tool_name == "noda.render_node" && command.args.get("path").is_some());
+        if self.preferences.mcp_confirm_edits && destructive {
+            let message = format!(
+                "{} wants to call {}.\n\n{}\n\nAllow this change in Noda?",
+                scope.label(),
+                tool_name,
+                serde_json::to_string_pretty(&command.args).unwrap_or_default()
+            );
+            if self.preferences.mcp_audit {
+                mcp::audit(&tool_name, &command.args, "pending", "awaiting GUI");
+            }
+            self.mcp_confirm = Some(McpConfirmation {
+                command,
+                title: format!("MCP · {tool_name}"),
+                message,
+            });
+            self.status = format!("MCP permission required · {tool_name}");
+            ctx.request_repaint();
+            return;
+        }
+        self.execute_mcp_command(command, ctx);
+    }
+
+    fn mcp_read_result(&self, command: &McpCommand) -> Result<Json, String> {
+        let value = match command.name.as_str() {
+            "noda.ping" => json!({ "ok": true, "product": "Noda", "scope": "live" }),
+            "noda.get_project" => json!({
+                "name": self.project.name,
+                "width": self.project.format.width,
+                "height": self.project.format.height,
+                "fps": self.project.format.fps,
+                "start": self.project.format.start,
+                "end": self.project.format.end,
+                "frame": self.project.current_frame,
+                "viewer": self.project.viewer,
+                "nodes": self.project.graph.nodes.len(),
+                "mcp": self.mcp_status,
+            }),
+            "noda.list_nodes" => json!({
+                "nodes": self.project.graph.nodes.iter().map(|n| json!({
+                    "id": n.id,
+                    "name": n.name,
+                    "class": n.kind.class_name(),
+                    "pos": n.pos,
+                    "bypassed": n.bypass,
+                })).collect::<Vec<_>>(),
+            }),
+            "noda.get_node" => {
+                let id = mcp::arg_id(&command.args, "id")?;
+                json!({ "node": mcp::node_json(id, &self.project).ok_or("node not found")? })
+            }
+            "noda.get_selection" => json!({ "selection": self.graph.selection }),
+            "noda.get_status" => json!({
+                "status": self.status,
+                "mcp": self.mcp_status,
+                "dirty": self.dirty,
+            }),
+            other => return Err(format!("unknown tool: {other}")),
+        };
+        Ok(mcp::tool_text(
+            serde_json::to_string_pretty(&value).unwrap_or_default(),
+        ))
+    }
+
+    fn execute_mcp_command(&mut self, command: McpCommand, ctx: &egui::Context) {
+        let result = self.run_mcp_tool(&command, ctx);
+        if self.preferences.mcp_audit {
+            let outcome = match &result {
+                Ok(_) => "ok",
+                Err(message) => message.as_str(),
+            };
+            mcp::audit(&command.name, &command.args, "executed", outcome);
+        }
+        if result.is_ok() {
+            self.status = format!("MCP · {}", command.name);
+        }
+        send_mcp_reply(command, result);
+        ctx.request_repaint();
+    }
+
+    fn run_mcp_tool(&mut self, command: &McpCommand, ctx: &egui::Context) -> Result<Json, String> {
+        let name = command.name.as_str();
+        let args = &command.args;
+        if mcp::tool_scope(name) == Some(Scope::Read) {
+            return self.mcp_read_result(command);
+        }
+        match name {
+            "noda.undo" => {
+                self.undo();
+                Ok(json!({ "status": self.status }))
+            }
+            "noda.redo" => {
+                self.redo();
+                Ok(json!({ "status": self.status }))
+            }
+            "noda.save_project" => {
+                let path = args
+                    .get("path")
+                    .and_then(Json::as_str)
+                    .map(PathBuf::from)
+                    .or_else(|| self.path.clone())
+                    .ok_or("no project path; pass a path argument")?;
+                let old_path = self.path.clone();
+                self.path = Some(path.clone());
+                if self.save_internal(false, false) {
+                    Ok(json!({ "path": path.display().to_string(), "status": self.status }))
+                } else {
+                    self.path = old_path;
+                    Err(self.status.clone())
+                }
+            }
+            "noda.render_node" => {
+                let id = args
+                    .get("id")
+                    .map(|_| mcp::arg_id(args, "id"))
+                    .transpose()?
+                    .or(self.project.viewer)
+                    .ok_or("no viewer node and no id supplied")?;
+                let frame = args
+                    .get("frame")
+                    .map(|_| mcp::arg_i32(args, "frame"))
+                    .transpose()?
+                    .unwrap_or(self.project.current_frame);
+                let scale = args
+                    .get("scale")
+                    .map(|_| mcp::arg_f32(args, "scale"))
+                    .transpose()?
+                    .unwrap_or(1.0)
+                    .clamp(0.01, 1.0);
+                let path = args.get("path").and_then(Json::as_str).map(str::to_string);
+                let mut fmt = self.project.format.clone();
+                fmt.width = ((fmt.width as f32 * scale).round() as u32).max(1);
+                fmt.height = ((fmt.height as f32 * scale).round() as u32).max(1);
+                let mut renderer = Renderer::new();
+                renderer.set_preview_scale(scale);
+                renderer.set_file_decode_limit(Some(2048));
+                renderer.set_colour_config(self.project.colour.config().ok());
+                let img = renderer
+                    .render(&self.project.graph, id, frame, &fmt)
+                    .ok_or_else(|| {
+                        format!(
+                            "node {} returned no image at frame {}",
+                            id, frame
+                        )
+                    })?;
+                if let Some(path) = path.as_deref() {
+                    let encode = match self.project.colour.display_processor() {
+                        Ok(Some(processor)) => engine::DisplayEncode::Ocio(processor),
+                        Ok(None) => engine::DisplayEncode::Gamma(1.0),
+                        Err(error) => {
+                            eprintln!("MCP render colour management unavailable: {error}");
+                            engine::DisplayEncode::Gamma(1.0)
+                        }
+                    };
+                    engine::write_png_display(&img, path, 0.0, &encode)
+                        .map_err(|e| format!("write PNG: {e}"))?;
+                }
+                Ok(json!({
+                    "id": id,
+                    "frame": frame,
+                    "scale": scale,
+                    "width": img.w,
+                    "height": img.h,
+                    "path": path,
+                    "logs": renderer.log.last(),
+                }))
+            }
+            "noda.set_frame" => {
+                let frame = mcp::arg_i32(args, "frame")?;
+                self.project.current_frame = frame;
+                self.status = format!("frame {frame}");
+                Ok(json!({ "frame": frame }))
+            }
+            _ => {
+                let before = self.snapshot();
+                let mut changed = false;
+                let result = match name {
+                    "noda.set_param" => {
+                        let id = mcp::arg_id(args, "id")?;
+                        let key = mcp::arg_str(args, "key")?;
+                        let frame = args
+                            .get("frame")
+                            .map(|_| mcp::arg_i32(args, "frame"))
+                            .transpose()?
+                            .unwrap_or(self.project.current_frame);
+                        let keyframe = args
+                            .get("keyframe")
+                            .and_then(Json::as_bool)
+                            .unwrap_or(false);
+                        let node = self
+                            .project
+                            .graph
+                            .node_mut(id)
+                            .ok_or_else(|| format!("node {id} not found"))?;
+                        let param = node
+                            .param_mut(key)
+                            .ok_or_else(|| format!("unknown parameter {key:?}"))?;
+                        let value = mcp::parse_param_value(
+                            param,
+                            args.get("value").unwrap_or(&Json::Null),
+                        )?;
+                        if keyframe {
+                            param.set_key(frame as f32, value, Interp::Linear);
+                            changed = true;
+                        } else if param.value != value {
+                            param.value = value;
+                            changed = true;
+                        }
+                        Ok(json!({ "id": id, "key": key, "frame": frame, "keyframe": keyframe }))
+                    }
+                    "noda.add_node" => {
+                        let class = mcp::arg_str(args, "class")?;
+                        let kind = NodeKind::from_class(class)
+                            .ok_or_else(|| format!("unknown node class {class:?}"))?;
+                        if !kind.is_creatable() {
+                            return Err(format!("{class} is not available in this build"));
+                        }
+                        let x = args
+                            .get("x")
+                            .map(|_| mcp::arg_f32(args, "x"))
+                            .transpose()?
+                            .unwrap_or(0.0);
+                        let y = args
+                            .get("y")
+                            .map(|_| mcp::arg_f32(args, "y"))
+                            .transpose()?
+                            .unwrap_or(0.0);
+                        let id = self.project.graph.add_node(kind, [x, y]);
+                        if let Some(name) = args.get("name").and_then(Json::as_str) {
+                            if !name.trim().is_empty() {
+                                if let Some(node) = self.project.graph.node_mut(id) {
+                                    node.name = name.trim().to_string();
+                                }
+                            }
+                        }
+                        self.finish_added_node(id, kind, None);
+                        changed = true;
+                        Ok(json!({ "id": id, "node": mcp::node_json(id, &self.project) }))
+                    }
+                    "noda.remove_node" => {
+                        let id = mcp::arg_id(args, "id")?;
+                        let name = self
+                            .project
+                            .graph
+                            .node(id)
+                            .map(|n| n.name.clone())
+                            .ok_or("node not found")?;
+                        self.project.graph.remove_node(id);
+                        self.graph.selection.retain(|selected| *selected != id);
+                        if self.project.viewer == Some(id) {
+                            self.project.viewer = None;
+                        }
+                        for pane in &mut self.pane_views {
+                            if pane.source == Some(id) {
+                                pane.source = None;
+                                pane.image = None;
+                                pane.texture = None;
+                            }
+                        }
+                        changed = true;
+                        Ok(json!({ "id": id, "name": name }))
+                    }
+                    "noda.connect" => {
+                        let from = mcp::arg_id(args, "from")?;
+                        let to = mcp::arg_id(args, "to")?;
+                        let slot = mcp::arg_i32(args, "slot")?;
+                        if slot < 0 {
+                            return Err("slot must not be negative".into());
+                        }
+                        let slot = slot as usize;
+                        self.project.graph.connect(from, to, slot)?;
+                        changed = true;
+                        Ok(json!({ "from": from, "to": to, "slot": slot }))
+                    }
+                    "noda.disconnect" => {
+                        let to = mcp::arg_id(args, "to")?;
+                        let slot = mcp::arg_i32(args, "slot")?;
+                        if slot < 0 {
+                            return Err("slot must not be negative".into());
+                        }
+                        let slot = slot as usize;
+                        let node = self
+                            .project
+                            .graph
+                            .node_mut(to)
+                            .ok_or_else(|| format!("node {to} not found"))?;
+                        if slot >= node.inputs.len() {
+                            return Err("no such input".into());
+                        }
+                        node.inputs[slot] = None;
+                        changed = true;
+                        Ok(json!({ "to": to, "slot": slot }))
+                    }
+                    "noda.set_bypass" => {
+                        let id = mcp::arg_id(args, "id")?;
+                        let bypass = args
+                            .get("bypass")
+                            .and_then(Json::as_bool)
+                            .ok_or("bypass must be a boolean")?;
+                        let node = self
+                            .project
+                            .graph
+                            .node_mut(id)
+                            .ok_or_else(|| format!("node {id} not found"))?;
+                        if node.bypass != bypass {
+                            node.bypass = bypass;
+                            changed = true;
+                        }
+                        Ok(json!({ "id": id, "bypass": bypass }))
+                    }
+                    "noda.rename_node" => {
+                        let id = mcp::arg_id(args, "id")?;
+                        let name = mcp::arg_str(args, "name")?.to_string();
+                        let mut status = String::new();
+                        rename_node_edit(&mut self.project, id, name, &mut status);
+                        if status.is_empty() {
+                            return Err(format!("node {id} not found"));
+                        }
+                        changed = true;
+                        self.status = status.clone();
+                        Ok(json!({ "id": id, "status": status }))
+                    }
+                    "noda.set_viewer" => {
+                        let id = mcp::arg_id(args, "id")?;
+                        let kind = self
+                            .project
+                            .graph
+                            .node(id)
+                            .map(|n| n.kind)
+                            .ok_or("node not found")?;
+                        if !kind.can_send_to_viewer() {
+                            return Err("node cannot drive the Viewer".into());
+                        }
+                        self.project.viewer = Some(id);
+                        changed = true;
+                        Ok(json!({ "viewer": id }))
+                    }
+                    other => Err(format!("unknown tool: {other}")),
+                };
+                if changed {
+                    self.history.push(before);
+                    self.history.frame = None;
+                    self.history.open = None;
+                    self.dirty = true;
+                    self.last_change = Instant::now();
+                    ctx.request_repaint();
+                }
+                result
+            }
+        }
+    }
+
+    fn mcp_confirm_window(&mut self, ctx: &egui::Context) {
+        if self.mcp_confirm.is_none() {
+            return;
+        }
+        let mut open = true;
+        let mut decision = None;
+        egui::Window::new("MCP permission")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if let Some(pending) = self.mcp_confirm.as_ref() {
+                    ui.label(RichText::new(&pending.title).strong());
+                    ui.add_space(6.0);
+                    ui.label(&pending.message);
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Deny").clicked() {
+                        decision = Some(false);
+                    }
+                    if ui.button("Allow").clicked() {
+                        decision = Some(true);
+                    }
+                });
+            });
+        if !open {
+            decision = Some(false);
+        }
+        let Some(allowed) = decision else { return };
+        let Some(pending) = self.mcp_confirm.take() else { return };
+        if self.preferences.mcp_audit {
+            mcp::audit(
+                &pending.command.name,
+                &pending.command.args,
+                if allowed { "allowed" } else { "denied" },
+                "GUI",
+            );
+        }
+        if allowed {
+            self.execute_mcp_command(pending.command, ctx);
+        } else {
+            self.status = format!("MCP call denied · {}", pending.command.name);
+            send_mcp_reply(pending.command, Err("MCP call denied in Noda".into()));
+            ctx.request_repaint();
+        }
+    }
+
     /// Save the project. Returns true only when a path was chosen and the
     /// write succeeded, so the quit confirmation can proceed after a real save.
     fn save(&mut self, force_dialog: bool) -> bool {
@@ -8984,6 +9510,7 @@ impl eframe::App for SlateApp {
             self.quit_confirm_open = true;
         }
         self.poll_update();
+        self.poll_mcp_commands(ctx);
         // Snapshot only frames that can mutate the project. Idle repaints do
         // not pay for a clone, and playback/scrubbing is excluded from the
         // signature so it never consumes an undo slot.
@@ -9070,6 +9597,7 @@ impl eframe::App for SlateApp {
         self.welcome_window(ctx);
         self.update_result_window(ctx);
         self.quit_confirm_window(ctx);
+        self.mcp_confirm_window(ctx);
         // The greeting is a transient first-click surface. Check after the
         // windows have consumed this frame's events so ticking the update box
         // still starts the check before the greeting disappears.

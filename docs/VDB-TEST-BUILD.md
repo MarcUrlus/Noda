@@ -1,6 +1,6 @@
 # VDB test build — build de test VDB
 
-This folder is a Windows portable test distribution for the 0.11 VDB
+This folder is a Windows portable test distribution for the 0.12 VDB
 workstream. It is the same launcher/runtime layout as the normal portable
 build, with the VDB reader, the reference comps and the VDB fixture added.
 

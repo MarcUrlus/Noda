@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use egui::{DragValue, RichText, TextEdit};
 
+use crate::mcp::DEFAULT_PORT;
 use crate::model::Preferences;
 use crate::ui::theme;
 
@@ -57,6 +58,78 @@ pub fn show(ui: &mut egui::Ui, prefs: &mut Preferences) -> bool {
             ui.label(
                 RichText::new(
                     "Hover a parameter title in the inspector to read what it does. Disable this if the hover text gets in your way while scrubbing controls.",
+                )
+                .size(theme::scaled(9.5))
+                .color(theme::TEXT_FAINT),
+            );
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(header("LIVE CONTROL (MCP)"));
+            egui::Grid::new("preferences-mcp-grid")
+                .num_columns(2)
+                .spacing([10.0, 5.0])
+                .show(ui, |ui| {
+                    ui.label(label("Enabled"));
+                    changed |= ui.checkbox(&mut prefs.mcp_enabled, "").changed();
+                    ui.end_row();
+
+                    ui.label(label("Loopback port"));
+                    ui.horizontal(|ui| {
+                        changed |= ui
+                            .add(
+                                DragValue::new(&mut prefs.mcp_port)
+                                    .speed(1.0)
+                                    .range(1024..=65535),
+                            )
+                            .changed();
+                        if ui.small_button("Default").clicked() {
+                            prefs.mcp_port = DEFAULT_PORT;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(label("Bearer token"));
+                    ui.horizontal(|ui| {
+                        let mut token = prefs.mcp_token.clone();
+                        let response = ui.add(
+                            TextEdit::singleline(&mut token)
+                                .password(true)
+                                .desired_width(220.0)
+                                .hint_text("Optional on loopback"),
+                        );
+                        if response.changed() {
+                            prefs.mcp_token = token;
+                            changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(label("Allow edits"));
+                    changed |= ui.checkbox(&mut prefs.mcp_allow_edit, "").changed();
+                    ui.end_row();
+
+                    ui.label(label("Allow files"));
+                    changed |= ui.checkbox(&mut prefs.mcp_allow_files, "").changed();
+                    ui.end_row();
+
+                    ui.label(label("Allow render"));
+                    changed |= ui.checkbox(&mut prefs.mcp_allow_render, "").changed();
+                    ui.end_row();
+
+                    ui.label(label("Ask before risky calls"));
+                    changed |= ui.checkbox(&mut prefs.mcp_confirm_edits, "").changed();
+                    ui.end_row();
+
+                    ui.label(label("Audit log"));
+                    changed |= ui.checkbox(&mut prefs.mcp_audit, "").changed();
+                    ui.end_row();
+                });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Noda only binds 127.0.0.1. Tools can inspect the live project, and edit/save/render tools are enabled one scope at a time. Set a token before exposing the endpoint through a tunnel. Connections attach with `noda --mcp-attach [port]` or directly to the HTTP endpoint.",
                 )
                 .size(theme::scaled(9.5))
                 .color(theme::TEXT_FAINT),

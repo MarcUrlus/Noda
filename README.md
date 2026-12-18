@@ -10,7 +10,7 @@ A node-based float compositor written in Rust, with a classic 1990s
 node-compositor interface: a large viewer, a tool shelf, a noodle graph, a
 parameter inspector, a timebar and a small command console.
 
-Current release line: **Noda 0.11** (portable Windows, Linux and macOS builds).
+Current release line: **Noda 0.12** (portable Windows, Linux and macOS builds).
 
 **Master scope.** This build carries the finished workstreams — 2D compositing,
 3D cameras and projectors, lights with projected and self shadows, HDRI
@@ -101,8 +101,8 @@ would otherwise drop the Linux window backends. A GitHub Actions workflow,
 macOS (`macos-15` Apple Silicon, optional `macos-15-intel`) on manual dispatch
 or `v*` tags, runs the release test suite and `--selftest`, and uploads the
 archives as workflow artifacts only — it never publishes a release. On a `v*`
-tag the archive names omit the run label (`Noda-Portable-0.11-linux-x86_64.tar.gz`,
-`Noda-Portable-0.11-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
+tag the archive names omit the run label (`Noda-Portable-0.12-linux-x86_64.tar.gz`,
+`Noda-Portable-0.12-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
 Packaging uses `scripts/package_unix.py`:
 
 ```sh
@@ -240,21 +240,47 @@ CorridorKey render through the full graph. The host advertises a CPU-only
 renderer and passes each bundle's path via `OfxPluginPropFilePath` so plugins
 can find shipped resources.
 
-### Optional read-only MCP bridge
+### Live MCP control
 
-The normal Noda build has no MCP server. The optional `mcp` feature exposes a
-read-only, newline-delimited JSON-RPC 2.0 bridge over stdio:
+Noda 0.12 can be driven live by an MCP client while the GUI is open. Open
+**Edit > Preferences > Live Control (MCP)**, tick **Enabled**, and optionally
+set a bearer token. The server only binds `127.0.0.1`; it never listens on all
+interfaces. Clients connect to `http://127.0.0.1:7654/mcp` with Streamable
+HTTP/JSON-RPC, or launch the stdio attach bridge:
 
 ```sh
-cargo run --features mcp -- --mcp Comps/Example.noda
+noda --mcp-attach          # uses port 7654
+noda --mcp-attach 7777     # custom port
+NODA_MCP_TOKEN=secret noda --mcp-attach 7777
+```
+
+The attach bridge forwards newline-delimited JSON-RPC to the running GUI. It
+is model-independent: any MCP host that supports stdio or HTTP can use it,
+including Claude Desktop, Cursor, VS Code and ChatGPT via a secure MCP tunnel.
+Noda itself remains an MCP server, not an MCP client.
+
+Tool calls are queued to the UI thread, which is the only thread allowed to
+mutate a live project. Read tools (`noda.ping`, `noda.get_project`,
+`noda.list_nodes`, `noda.get_node`, `noda.get_selection`, `noda.get_status`)
+are always available. Edit tools (`noda.set_param`, `noda.set_frame`,
+`noda.add_node`, `noda.remove_node`, `noda.connect`, `noda.disconnect`,
+`noda.set_bypass`, `noda.rename_node`, `noda.set_viewer`, `noda.undo`,
+`noda.redo`) require the **Allow edits** scope. `noda.save_project` requires
+**Allow files**, and `noda.render_node` requires **Allow render**. Each scope
+can be switched off independently. Destructive calls such as node removal,
+saving and rendering to a path ask for confirmation in a floating Noda window.
+MCP edits create normal undo steps and trigger the same viewer rebuild as a UI
+edit. A bounded audit log is written to `mcp-audit.jsonl` beside the Noda
+preferences file.
+
+The original read-only snapshot bridge still works without opening a window:
+
+```sh
+noda --mcp Comps/Example.noda
 ```
 
 It advertises only `noda.ping`, `noda.get_project`, `noda.list_nodes` and
-`noda.get_node`. There are no write, save, shell, file-browse, network or
-expression-execution tools; a binary built without the feature prints a clear
-message and exits. This is phase 1 of the design: Noda acts as an MCP server,
-not an MCP client, and later phases would add capability scopes, revisions and
-undo integration before any editing tool is considered.
+`noda.get_node`, and never mutates the project.
 
 Requirements: stable Rust and a GPU/GL driver for the `glow` backend. Images are
 read with the `image` crate (PNG, JPEG, TIFF, BMP, TGA, WebP), the `exr` crate

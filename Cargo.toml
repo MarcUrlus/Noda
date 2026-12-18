@@ -1,12 +1,13 @@
 [package]
 name = "slate"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 description = "Noda - a node-based float compositor in Rust"
 license = "MIT"
 
 [features]
-# Optional read-only Model Context Protocol bridge. Disabled in normal builds.
+# Kept for compatibility with older launch scripts. The MCP bridge is now
+# available in normal builds; this feature no longer changes the binary.
 mcp = []
 
 [dependencies]

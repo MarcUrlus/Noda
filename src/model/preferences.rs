@@ -284,7 +284,31 @@ pub struct Preferences {
     /// window checkbox writes this preference so the choice survives restarts.
     #[serde(default)]
     pub check_updates_on_startup: bool,
+    /// Live MCP control is off until the artist opts in. The server only binds
+    /// `127.0.0.1`; a tunnel or remote client must be authorised separately.
+    #[serde(default)]
+    pub mcp_enabled: bool,
+    #[serde(default)]
+    pub mcp_port: u16,
+    /// Optional bearer token. Empty is fine for a pure loopback setup, but a
+    /// token should be set before exposing the endpoint through a tunnel.
+    #[serde(default)]
+    pub mcp_token: String,
+    #[serde(default)]
+    pub mcp_allow_edit: bool,
+    #[serde(default)]
+    pub mcp_allow_files: bool,
+    #[serde(default)]
+    pub mcp_allow_render: bool,
+    /// Ask in the GUI before destructive edits, saves and writes to disk.
+    #[serde(default)]
+    pub mcp_confirm_edits: bool,
+    #[serde(default)]
+    pub mcp_audit: bool,
 }
+
+/// Default loopback port for the live MCP endpoint.
+pub const DEFAULT_MCP_PORT: u16 = 7654;
 
 /// How many entries the Open Recent submenu keeps. Enough to cover a day's
 /// work without turning the submenu into a scrollable wall.
@@ -319,6 +343,14 @@ impl Default for Preferences {
             param_tooltips: default_param_tooltips(),
             recent_projects: Vec::new(),
             check_updates_on_startup: false,
+            mcp_enabled: false,
+            mcp_port: DEFAULT_MCP_PORT,
+            mcp_token: String::new(),
+            mcp_allow_edit: true,
+            mcp_allow_files: false,
+            mcp_allow_render: true,
+            mcp_confirm_edits: true,
+            mcp_audit: true,
         }
     }
 }
@@ -423,6 +455,10 @@ impl Preferences {
         }
         self.color_presets.truncate(20);
         self.color_presets.retain(|c| c.iter().all(|v| v.is_finite()));
+        if self.mcp_port == 0 {
+            self.mcp_port = DEFAULT_MCP_PORT;
+        }
+        self.mcp_token.truncate(256);
         self.normalise_recent();
     }
 
@@ -608,6 +644,14 @@ mod tests {
             param_tooltips: false,
             recent_projects: vec![PathBuf::from("Comps/One.noda")],
             check_updates_on_startup: true,
+            mcp_enabled: true,
+            mcp_port: 7777,
+            mcp_token: "secret".into(),
+            mcp_allow_edit: false,
+            mcp_allow_files: true,
+            mcp_allow_render: false,
+            mcp_confirm_edits: false,
+            mcp_audit: false,
         };
         prefs.write_to(&path).unwrap();
         let loaded = Preferences::from_text(&fs::read_to_string(&path).unwrap());
@@ -756,6 +800,32 @@ mod tests {
         assert_eq!(found[0].name, "Soft");
         assert!(loaded.presets_for("Sharpen").is_empty());
         assert_eq!(found[0].kind, "Blur");
+    }
+
+    #[test]
+    fn mcp_defaults_are_loopback_and_opt_in() {
+        let p = Preferences::default();
+        assert!(!p.mcp_enabled);
+        assert_eq!(p.mcp_port, DEFAULT_MCP_PORT);
+        assert!(p.mcp_token.is_empty());
+        assert!(p.mcp_allow_edit);
+        assert!(!p.mcp_allow_files);
+        assert!(p.mcp_allow_render);
+        assert!(p.mcp_confirm_edits);
+        assert!(p.mcp_audit);
+
+        let old = Preferences::from_text("{}");
+        assert_eq!(old.mcp_port, DEFAULT_MCP_PORT);
+        assert!(!old.mcp_enabled);
+
+        let mut bad = Preferences {
+            mcp_port: 0,
+            mcp_token: "x".repeat(300),
+            ..Preferences::default()
+        };
+        bad.normalise();
+        assert_eq!(bad.mcp_port, DEFAULT_MCP_PORT);
+        assert_eq!(bad.mcp_token.len(), 256);
     }
 
     #[test]

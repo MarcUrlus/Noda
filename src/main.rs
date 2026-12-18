@@ -1,4 +1,4 @@
-use slate::{app, engine, model, ofx};
+use slate::{app, engine, mcp, model, ofx};
 
 /// Give Windows a stable taskbar identity. Without an explicit AppUserModelID
 /// the taskbar can group Noda with the generic terminal/icon that launched it,
@@ -36,33 +36,39 @@ fn main() -> eframe::Result<()> {
     // release build has no console: without this, a crash is an unexplained
     // disappearance.
     slate::crash::install();
-    // Optional read-only MCP bridge. It never opens a window and never writes
-    // to the project; the feature is compiled out of normal portable builds.
+    // stdio bridge to the live MCP endpoint of an already-open Noda GUI.
+    // Desktop MCP clients can launch Noda this way without knowing about HTTP.
+    if let Some(pos) = std::env::args().position(|a| a == "--mcp-attach") {
+        let args: Vec<String> = std::env::args().collect();
+        let port = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(mcp::DEFAULT_PORT);
+        let token = std::env::var("NODA_MCP_TOKEN").unwrap_or_default();
+        if let Err(e) = mcp::attach_stdio(port, &token) {
+            eprintln!("MCP attach bridge stopped: {e}");
+        }
+        return Ok(());
+    }
+    // Read-only snapshot bridge for a project file. It never opens a window
+    // and never writes to the project.
     if std::env::args().any(|a| a == "--mcp") {
-        #[cfg(feature = "mcp")]
-        {
-            let args: Vec<String> = std::env::args().collect();
-            let Some(path) = args.get(2).cloned() else {
-                eprintln!("usage: noda --mcp <file.noda>");
+        let args: Vec<String> = std::env::args().collect();
+        let Some(path) = args.get(2).cloned() else {
+            eprintln!("usage: noda --mcp <file.noda>");
+            return Ok(());
+        };
+        let project = match model::Project::load(std::path::Path::new(&path)) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("MCP project load FAILED: {}", e);
                 return Ok(());
-            };
-            let project = match model::Project::load(std::path::Path::new(&path)) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("MCP project load FAILED: {}", e);
-                    return Ok(());
-                }
-            };
-            if let Err(e) = slate::mcp::serve(&project) {
-                eprintln!("MCP bridge stopped: {}", e);
             }
-            return Ok(());
+        };
+        if let Err(e) = mcp::serve(&project) {
+            eprintln!("MCP bridge stopped: {}", e);
         }
-        #[cfg(not(feature = "mcp"))]
-        {
-            eprintln!("this build does not include the optional MCP bridge");
-            return Ok(());
-        }
+        return Ok(());
     }
     // Headless diagnostic path: load a saved scene and render one node without
     // opening a window. This is used to reproduce viewer stalls exactly as the

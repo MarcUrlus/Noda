@@ -1,6 +1,6 @@
 # Noda — User Manual
 
-*User manual — 0.11. Node and parameter names keep their exact English
+*User manual — 0.12. Node and parameter names keep their exact English
 interface spelling; this is the companion to the French manual in
 `docs/manuel-utilisateur-fr.md`.*
 
@@ -1068,9 +1068,27 @@ above.
 * No OFX plugins ship with Noda: effects must be installed separately as
   `.ofx` bundles.
 
-## 7. Optional read-only MCP bridge
+## 7. Live MCP control
 
-Normal builds have no MCP server. A build with `cargo build --features mcp` can
-run `noda --mcp <project>` and answer only `noda.ping`, `noda.get_project`,
-`noda.list_nodes` and `noda.get_node` over stdio. It cannot modify, save or
-execute anything.
+Noda 0.12 includes an MCP server in every normal build. It is off until you
+enable it in **Edit > Preferences > Live Control (MCP)**. The server binds only
+`127.0.0.1` and uses Streamable HTTP/JSON-RPC at `http://127.0.0.1:7654/mcp`.
+Set a bearer token before exposing that endpoint through a tunnel. For desktop
+MCP clients, launch the stdio attach bridge instead:
+
+```sh
+noda --mcp-attach
+noda --mcp-attach 7777
+NODA_MCP_TOKEN=secret noda --mcp-attach 7777
+```
+
+Read tools inspect the live project, selection and status. Edit tools change
+parameters, nodes, wires, the playhead and the Viewer, and create ordinary undo
+steps. File and render tools are separate scopes. Node removal, project saving
+and rendering to a path ask for confirmation in a floating window. Calls are
+queued to the UI thread, so they follow the same rebuild rules as local edits
+and never mutate the project from a background thread. A bounded audit log is
+written to `mcp-audit.jsonl` beside the preferences file.
+
+The older `noda --mcp <project>` mode remains a read-only snapshot bridge over
+stdio. It never opens a window and cannot modify the project.
