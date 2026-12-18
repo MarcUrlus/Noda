@@ -13,4 +13,5 @@ pub mod model;
 pub mod ofx;
 pub mod script;
 pub mod ui;
+pub mod update;
 pub mod util;

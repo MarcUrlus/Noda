@@ -22,6 +22,7 @@ use crate::ui::{
     anim, graphview, params, preferences, project_settings, shelf, theme, timeline, viewer,
     viewport3d, Action, ColorPickerTarget,
 };
+use crate::update::{self, UpdateOutcome, UpdateState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RightTab {
@@ -1477,6 +1478,17 @@ pub struct SlateApp {
     /// Application-wide settings loaded from the user's Noda preferences file.
     preferences: Preferences,
     preferences_open: bool,
+    /// First-launch greeting. Any click in the UI dismisses it.
+    welcome_open: bool,
+    /// Background GitHub update check state, started from the welcome checkbox
+    /// or from the persisted opt-in at startup.
+    update_state: UpdateState,
+    update_receiver: Option<Receiver<UpdateOutcome>>,
+    update_result_open: bool,
+    /// Quit confirmation shown for both File > Quit and the window close button.
+    quit_confirm_open: bool,
+    /// Set only after Save/Abort has authorised the actual viewport close.
+    quit_confirmed: bool,
     /// Restart point for the dirty-project auto-save timer.
     last_autosave: Instant,
     /// Last persisted edit state, independent of image-cache invalidation.
@@ -1844,6 +1856,20 @@ impl SlateApp {
         crate::engine::fonts::prefetch_catalog();
         let gpu = cc.gl.clone().map(GpuPreview::new);
         let gpu_preview_enabled = gpu.as_ref().map(|g| g.available()).unwrap_or(false);
+        let preferences = Preferences::load();
+        // A persisted opt-in starts the check with the window, before the
+        // greeting is dismissed. The checkbox in the greeting does the same
+        // for a first-time visitor.
+        let update_receiver = if preferences.check_updates_on_startup {
+            Some(update::spawn_check())
+        } else {
+            None
+        };
+        let update_state = if update_receiver.is_some() {
+            UpdateState::Checking
+        } else {
+            UpdateState::Idle
+        };
         SlateApp {
             project: Project::demo(),
             renderer: {
@@ -1901,8 +1927,14 @@ impl SlateApp {
             hover: None,
             status: "Noda — a nodal float compositor in Rust".into(),
             about: false,
-            preferences: Preferences::load(),
+            preferences,
             preferences_open: false,
+            welcome_open: true,
+            update_state,
+            update_receiver,
+            update_result_open: false,
+            quit_confirm_open: false,
+            quit_confirmed: false,
             last_autosave: Instant::now(),
             saved_edit_signature: None,
             right_tab: RightTab::Params,
@@ -5017,10 +5049,14 @@ impl SlateApp {
                 Action::ApplyCryptoPick(id, uv) => {
                     self.apply_crypto_pick(id, uv);
                 }
-                Action::SaveProject => self.save(false),
-                Action::SaveProjectAs => self.save(true),
+                Action::SaveProject => {
+                    self.save(false);
+                }
+                Action::SaveProjectAs => {
+                    self.save(true);
+                }
                 Action::OpenPreferences => self.preferences_open = true,
-                Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Action::Quit => self.request_quit(ctx),
             }
         }
     }
@@ -7349,7 +7385,7 @@ impl SlateApp {
             .default_width(430.0)
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Noda 0.1")
+                    RichText::new(concat!("Noda ", env!("CARGO_PKG_VERSION")))
                         .size(theme::scaled(18.0))
                         .strong()
                         .color(theme::TEXT),
@@ -7441,6 +7477,197 @@ impl SlateApp {
                 }
             });
         self.preferences_open = open;
+    }
+
+    /// First-launch greeting. One click anywhere closes it; ticking the box
+    /// also starts the opt-in GitHub check and remembers the choice.
+    fn welcome_window(&mut self, ctx: &egui::Context) {
+        if !self.welcome_open {
+            return;
+        }
+        let mut checked = self.preferences.check_updates_on_startup;
+        let mut start_check = false;
+        egui::Window::new("Welcome to Noda")
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -70.0))
+            .resizable(false)
+            .collapsible(false)
+            .default_width(470.0)
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(concat!("Welcome to Noda ", env!("CARGO_PKG_VERSION")))
+                            .size(theme::scaled(20.0))
+                            .strong()
+                            .color(theme::TEXT),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("A node-based float compositor.")
+                            .size(theme::scaled(11.0))
+                            .color(theme::TEXT_DIM),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(4.0);
+                let response = ui.checkbox(
+                    &mut checked,
+                    "Check GitHub for a newer version and download it",
+                );
+                if response.changed() {
+                    start_check = checked;
+                    self.preferences.check_updates_on_startup = checked;
+                    if let Err(error) = self.preferences.save() {
+                        self.status = format!("cannot save update preference: {error}");
+                    }
+                }
+                ui.label(
+                    RichText::new(
+                        "The download goes to your Downloads folder. Noda never replaces the \
+                         running executable automatically. Click anywhere to close this window.",
+                    )
+                    .size(theme::scaled(10.0))
+                    .color(theme::TEXT_FAINT),
+                );
+                ui.add_space(4.0);
+            });
+        if start_check && checked {
+            self.start_update_check();
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        self.update_state = UpdateState::Checking;
+        self.update_receiver = Some(update::spawn_check());
+        self.status = "checking GitHub for a newer Noda release…".into();
+    }
+
+    fn poll_update(&mut self) {
+        let Some(receiver) = self.update_receiver.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(outcome) => {
+                self.status = outcome.message();
+                self.update_state = UpdateState::Finished(outcome);
+                self.update_result_open = true;
+            }
+            Err(TryRecvError::Empty) => {
+                self.update_receiver = Some(receiver);
+            }
+            Err(TryRecvError::Disconnected) => {
+                let failed = UpdateOutcome::Failed("the update worker stopped".into());
+                self.status = failed.message();
+                self.update_state = UpdateState::Finished(failed);
+                self.update_result_open = true;
+            }
+        }
+    }
+
+    fn update_result_window(&mut self, ctx: &egui::Context) {
+        if !self.update_result_open {
+            return;
+        }
+        let mut open = true;
+        let mut close_clicked = false;
+        egui::Window::new("Noda update")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(450.0)
+            .show(ctx, |ui| {
+                match &self.update_state {
+                    UpdateState::Idle => {
+                        ui.label("No update check was started.");
+                    }
+                    UpdateState::Checking => {
+                        ui.label("Checking GitHub for a newer release…");
+                    }
+                    UpdateState::Finished(outcome) => {
+                        ui.label(RichText::new(outcome.message()).color(theme::TEXT));
+                        if let UpdateOutcome::Downloaded { path, .. } = outcome {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(path.display().to_string())
+                                    .monospace()
+                                    .size(theme::scaled(10.0))
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+                if ui.button("Close").clicked() {
+                    close_clicked = true;
+                }
+            });
+        self.update_result_open = open && !close_clicked;
+    }
+
+    /// Shared entry point for File > Quit and the native window close button.
+    fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.quit_confirmed {
+            return;
+        }
+        self.quit_confirm_open = true;
+        ctx.request_repaint();
+    }
+
+    fn quit_confirm_window(&mut self, ctx: &egui::Context) {
+        if !self.quit_confirm_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Quit Noda")
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .resizable(false)
+            .collapsible(false)
+            .default_width(400.0)
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Save your work before quitting?")
+                            .size(theme::scaled(14.0))
+                            .strong()
+                            .color(theme::TEXT),
+                    );
+                });
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(
+                        "Save writes the current .noda project and quits. Abort quits without \
+                         saving. Cancel returns to Noda.",
+                    )
+                    .size(theme::scaled(10.5))
+                    .color(theme::TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        if self.save(false) {
+                            self.quit_confirmed = true;
+                            self.quit_confirm_open = false;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        } else {
+                            self.status =
+                                "save cancelled — Noda is still open".into();
+                        }
+                    }
+                    if ui.button("Abort").clicked() {
+                        self.quit_confirmed = true;
+                        self.quit_confirm_open = false;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.quit_confirm_open = false;
+                    }
+                });
+                ui.add_space(4.0);
+            });
+        self.quit_confirm_open = open && self.quit_confirm_open;
     }
 
     fn playback(&mut self, ctx: &egui::Context) {
@@ -8676,11 +8903,13 @@ impl SlateApp {
         }
     }
 
-    fn save(&mut self, force_dialog: bool) {
-        self.save_internal(force_dialog, false);
+    /// Save the project. Returns true only when a path was chosen and the
+    /// write succeeded, so the quit confirmation can proceed after a real save.
+    fn save(&mut self, force_dialog: bool) -> bool {
+        self.save_internal(force_dialog, false)
     }
 
-    fn save_internal(&mut self, force_dialog: bool, autosave: bool) {
+    fn save_internal(&mut self, force_dialog: bool, autosave: bool) -> bool {
         let path = if force_dialog {
             None
         } else {
@@ -8692,7 +8921,7 @@ impl SlateApp {
                 .set_file_name("project.noda")
                 .save_file()
         });
-        let Some(p) = path else { return };
+        let Some(p) = path else { return false };
 
         let allow_backup = autosave || self.preferences.backup_on_manual_save;
         let display = p.display().to_string();
@@ -8728,8 +8957,12 @@ impl SlateApp {
                 // Autosave goes through the same path, which is harmless
                 // because the entry is de-duplicated and moved to the front.
                 self.remember_recent(&p);
+                true
             }
-            Err(e) => self.status = format!("save failed: {}", e),
+            Err(e) => {
+                self.status = format!("save failed: {}", e);
+                false
+            }
         }
     }
 }
@@ -8742,6 +8975,15 @@ impl eframe::App for SlateApp {
         if ctx.style().visuals.panel_fill != theme::BG_PANEL {
             theme::install(ctx);
         }
+        // The native title-bar X arrives as a close request. Cancel it while
+        // the Save / Abort / Confirmation window is deciding, otherwise the
+        // process exits before the artist can answer.
+        let native_close = ctx.input(|i| i.viewport().close_requested());
+        if native_close && !self.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_confirm_open = true;
+        }
+        self.poll_update();
         // Snapshot only frames that can mutate the project. Idle repaints do
         // not pay for a clone, and playback/scrubbing is excluded from the
         // signature so it never consumes an undo slot.
@@ -8825,6 +9067,15 @@ impl eframe::App for SlateApp {
         }
         self.about_window(ctx);
         self.preferences_window(ctx);
+        self.welcome_window(ctx);
+        self.update_result_window(ctx);
+        self.quit_confirm_window(ctx);
+        // The greeting is a transient first-click surface. Check after the
+        // windows have consumed this frame's events so ticking the update box
+        // still starts the check before the greeting disappears.
+        if self.welcome_open && ctx.input(|i| i.pointer.primary_pressed()) {
+            self.welcome_open = false;
+        }
         self.apply(actions, ctx);
         // Instance knobs are shared: reconcile after UI edits and actions but
         // before autosave/undo commit, so one gesture stays one undo step and

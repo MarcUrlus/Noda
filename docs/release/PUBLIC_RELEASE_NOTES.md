@@ -1,40 +1,39 @@
-# Noda 0.1 — Public release notes
+# Noda 0.11 — Public release notes
 
-Noda is a node-based floating-point compositor written in Rust. This is the
-first public Noda release, version **0.1**, with a portable Windows build and
-native Linux and macOS builds produced from the same source tree.
+Noda is a node-based floating-point compositor written in Rust. Version
+**0.11** keeps the portable Windows build and adds the same native Linux and
+macOS builds produced from the same source tree. It builds on the first public
+0.1 release with a first-click welcome window, opt-in GitHub update download
+and a Save / Abort / Cancel confirmation on quit.
 
 ## Assets
 
 | Platform | Asset |
 | --- | --- |
-| Windows x64 (portable ZIP) | `Noda-Portable-0.1-windows-x64.zip` |
-| Linux x86_64 (tarball) | `Noda-Portable-0.1-linux-x86_64.tar.gz` |
-| macOS Apple Silicon (ZIP with `Noda.app`) | `Noda-Portable-0.1-macos-arm64.zip` |
-| macOS Intel (ZIP with `Noda.app`) | `Noda-Portable-0.1-macos-x86_64.zip` |
+| Windows x64 (portable ZIP) | `Noda-Portable-0.11-windows-x64.zip` |
+| Linux x86_64 (tarball) | `Noda-Portable-0.11-linux-x86_64.tar.gz` |
+| macOS Apple Silicon (ZIP with `Noda.app`) | `Noda-Portable-0.11-macos-arm64.zip` |
+| macOS Intel (ZIP with `Noda.app`) | `Noda-Portable-0.11-macos-x86_64.zip` |
 
 The Linux and macOS archives are built by the
 `.github/workflows/cross-platform.yml` GitHub Actions workflow on a `v*` tag
 and attached to this release. The Windows ZIP is validated locally and
 uploaded with them. Every archive carries its own `SHA256SUMS.txt`.
 
-Asset SHA-256:
-
-```text
-dd9e099b8d31f736b710ef715984408cd4973c995c3573be15488ef2cf5f60f4  Noda-Portable-0.1-windows-x64.zip
-771309107e1caa31ab363535332d41f61f2ac7e3997e1206c82541ef307887e7  Noda-Portable-0.1-linux-x86_64.tar.gz
-cfb78744e9ca32e09a2be742d4966b8de8a19dae4e602db6b9d90e5c9dac6182  Noda-Portable-0.1-macos-arm64.zip
-9a1d1a892afffb903de750d586686ce264828d7aafc6238b244dc9aee3e59de9  Noda-Portable-0.1-macos-x86_64.zip
-```
-
-`noda.exe` inside the Windows ZIP SHA-256:
-
-```text
-25315a21fbeef9592e6a40ee7fdc1b8188b093cf354e40ae191950c617dbf8b3
-```
+Every asset name, size and SHA-256 digest is checked against the local file
+before the draft is published. The digests are recorded in
+`docs/release/RELEASE_AUDIT.md` after the cross-platform run completes.
 
 ## Highlights
 
+- **Welcome to Noda** appears at startup and closes on the first UI click.
+  Its checkbox opts in to a GitHub release check: when a newer public release
+  exists, Noda downloads the portable archive for this platform into the
+  user's Downloads folder. It never replaces the running executable. The
+  choice is saved in preferences.
+- **Quit Noda** confirmation for File > Quit and the window close button,
+  with **Save**, **Abort** and **Cancel**. Save writes the current `.noda`
+  project before exiting; Cancel returns to the session.
 - **Node-based float compositor** with viewer, shelf, node graph, inspector,
   timeline and command console.
 - **2D and 3D toolset**: transforms, colour, filters, keying, tracking, Roto
@@ -53,21 +52,21 @@ cfb78744e9ca32e09a2be742d4966b8de8a19dae4e602db6b9d90e5c9dac6182  Noda-Portable-
   rebuild-on-open, mask cache reuse and static prefix checkpoints after
   Reformat/Merge.
 - **Public-release cleanup**: retired product names, legacy project
-  extensions, old icon assets and backup files are excluded from the Windows
-  package, which is scanned before the ZIP is written.
+  extensions, old icon assets and backup files are excluded from packages,
+  which are scanned before each ZIP is written.
 
 ## Scope
 
 VDB Volume and 3D Camera Tracker are present in the source tree but gated off
-in this 0.1 build. Projects containing them still load, and the render log
+in this 0.11 build. Projects containing them still load, and the render log
 reports any gated node it skips.
 
 ## Validation
 
 Windows portable package:
 
-- ZIP test clean; 188 entries; 187 files listed in `SHA256SUMS.txt` with 0
-  mismatches; no backslashes or directory entries.
+- ZIP test clean; no backslashes or directory entries; all files in
+  `SHA256SUMS.txt` with 0 mismatches.
 - Legacy-name scan of paths, text assets and `noda.exe`: 0 hits.
 - `noda.exe --selftest`: passed from the extracted package with an isolated
   `PATH`.
@@ -75,17 +74,16 @@ Windows portable package:
 
 Source suite:
 
-- `cargo test --lib`: 1452 passed, 0 failed, 6 ignored.
-- `cargo test --bins`: 3 passed, 0 failed.
-- `cargo test --lib --features mcp`: 1455 passed, 0 failed, 6 ignored.
+- `cargo test --all-targets`: 1455 library tests, 3 binary tests and 4
+  integration tests passed; 7 ignored.
+- `cargo test --lib --features mcp`: 1458 passed, 0 failed, 7 ignored.
 - `cargo check --all-targets`, release build and shortcut-sheet check passed.
+- GitHub release feed reachable over HTTPS from the embedded update checker.
 
 Linux and macOS archives:
 
-- Each contains 130 files, 129 entries in `SHA256SUMS.txt` with 0 mismatches,
-  and 0 legacy-name hits in paths or text assets.
+- Each contains the shipped docs, reference comps and checksum file with 0
+  mismatches and 0 legacy-name hits in paths or text assets.
 - Built, tested, packaged and self-tested by the GitHub Actions
-  `Cross-platform builds (Linux + macOS)` workflow run `50169832617` for tag
-  `v0.1`; Linux x86_64, macOS Apple Silicon and macOS Intel all succeeded.
-- Test suite on Linux and macOS: 1452 passed, 0 failed, 6 ignored, plus 3
-  binary tests and the integration tests.
+  `Cross-platform builds (Linux + macOS)` workflow for tag `v0.11`; the final
+  run number and results are recorded in `RELEASE_AUDIT.md`.

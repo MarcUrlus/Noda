@@ -1,6 +1,6 @@
 # Noda — User Manual
 
-*User manual — 0.1. Node and parameter names keep their exact English
+*User manual — 0.11. Node and parameter names keep their exact English
 interface spelling; this is the companion to the French manual in
 `docs/manuel-utilisateur-fr.md`.*
 
@@ -189,6 +189,20 @@ Put it on a control monitor, keep manipulating masks or 3D objects in the main
 Viewer, and both windows show the same rebuilt picture. Its position, size and
 maximized state are saved per workspace; close it with **Close**, the menu item
 or the native window close button.
+
+### Welcome window, updates and quitting
+
+At startup a **Welcome to Noda** window appears. Any click in the interface
+closes it. Its checkbox opts in to a GitHub update check: Noda reads the latest
+public release, compares it with the running version and, when a newer release
+exists, downloads the portable archive for this platform into the user's
+Downloads folder. The choice is remembered in `preferences.json`. Noda never
+installs the download or replaces the running executable.
+
+**File > Quit** and the native window close button both open **Quit Noda**.
+**Save** writes the current project and exits, **Abort** exits without saving,
+and **Cancel** keeps the session open. If no file has been saved yet, **Save**
+opens the Save As dialog; cancelling that dialog leaves Noda running.
 
 ### File menu and recent projects
 

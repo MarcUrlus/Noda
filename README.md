@@ -10,7 +10,7 @@ A node-based float compositor written in Rust, with a classic 1990s
 node-compositor interface: a large viewer, a tool shelf, a noodle graph, a
 parameter inspector, a timebar and a small command console.
 
-Current release line: **Noda 0.1** (portable Windows, Linux and macOS builds).
+Current release line: **Noda 0.11** (portable Windows, Linux and macOS builds).
 
 **Master scope.** This build carries the finished workstreams — 2D compositing,
 3D cameras and projectors, lights with projected and self shadows, HDRI
@@ -27,6 +27,16 @@ User manuals are available in French
 ([`docs/manuel-utilisateur-fr.md`](docs/manuel-utilisateur-fr.md)) and English
 ([`docs/user-manual-en.md`](docs/user-manual-en.md)). Both are included in the
 portable packages.
+
+**Startup and quitting.** A *Welcome to Noda* window appears on launch and
+closes at the first click anywhere in the interface. Its checkbox opts in to a
+GitHub update check: when enabled, Noda compares the running version with the
+latest public release and downloads the matching portable archive to the user's
+Downloads folder. It never replaces the running executable. The choice is
+saved for later launches. Quitting through File > Quit or the window close
+button opens a *Quit Noda* window with **Save**, **Abort** and **Cancel**:
+Save writes the current `.noda` project before exiting, Abort exits without
+saving, and Cancel returns to the session.
 
 The application opens with a demo comp:
 
@@ -91,8 +101,8 @@ would otherwise drop the Linux window backends. A GitHub Actions workflow,
 macOS (`macos-15` Apple Silicon, optional `macos-15-intel`) on manual dispatch
 or `v*` tags, runs the release test suite and `--selftest`, and uploads the
 archives as workflow artifacts only — it never publishes a release. On a `v*`
-tag the archive names omit the run label (`Noda-Portable-0.1-linux-x86_64.tar.gz`,
-`Noda-Portable-0.1-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
+tag the archive names omit the run label (`Noda-Portable-0.11-linux-x86_64.tar.gz`,
+`Noda-Portable-0.11-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
 Packaging uses `scripts/package_unix.py`:
 
 ```sh

@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 0.1. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.11. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -200,6 +200,22 @@ travail. Placez-la sur un écran de contrôle, continuez à manipuler les masque
 ou les objets 3D dans le Viewer principal, et les deux fenêtres montrent la
 même image reconstruite. Sa position, sa taille et son état maximisé sont
 mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native.
+
+### Fenêtre d’accueil, mises à jour et quitter
+
+Au lancement, une fenêtre **Welcome to Noda** apparaît. Un clic n’importe où
+dans l’interface la ferme. Sa case à cocher active la vérification GitHub :
+Noda lit la dernière version publique, la compare à la version en cours et, si
+une version plus récente existe, télécharge l’archive portable correspondante
+dans le dossier Téléchargements de l’utilisateur. Le choix est mémorisé dans
+`preferences.json`. Noda n’installe jamais le téléchargement et ne remplace
+pas l’exécutable en cours d’utilisation.
+
+**File > Quit** et la croix native de la fenêtre ouvrent toutes les deux
+**Quit Noda**. **Save** enregistre le projet puis quitte, **Abort** quitte sans
+enregistrer, et **Cancel** revient à la session. Si aucun fichier n’a encore
+été enregistré, **Save** ouvre la boîte Enregistrer sous ; annuler cette boîte
+laisse Noda ouvert.
 
 ### Menu File et projets récents
 

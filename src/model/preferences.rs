@@ -280,6 +280,10 @@ pub struct Preferences {
     /// rather than silently rewriting the list behind their back.
     #[serde(default)]
     pub recent_projects: Vec<PathBuf>,
+    /// Opt-in startup check for a newer public Noda release. The welcome
+    /// window checkbox writes this preference so the choice survives restarts.
+    #[serde(default)]
+    pub check_updates_on_startup: bool,
 }
 
 /// How many entries the Open Recent submenu keeps. Enough to cover a day's
@@ -314,6 +318,7 @@ impl Default for Preferences {
             panes: PaneLayouts::default(),
             param_tooltips: default_param_tooltips(),
             recent_projects: Vec::new(),
+            check_updates_on_startup: false,
         }
     }
 }
@@ -602,6 +607,7 @@ mod tests {
             panes: PaneLayouts::default(),
             param_tooltips: false,
             recent_projects: vec![PathBuf::from("Comps/One.noda")],
+            check_updates_on_startup: true,
         };
         prefs.write_to(&path).unwrap();
         let loaded = Preferences::from_text(&fs::read_to_string(&path).unwrap());

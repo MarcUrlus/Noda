@@ -7,12 +7,12 @@ It never prints the token. The release is created as a draft unless
 visibility.
 
     python scripts/create_github_release.py \
-        --tag v0.1 \
-        --title "Noda 0.1" \
+        --tag v0.11 \
+        --title "Noda 0.11" \
         --notes docs/release/PUBLIC_RELEASE_NOTES.md \
-        --asset dist/Noda-Portable-0.1-windows-x64.zip \
-        --asset dist/Noda-Portable-0.1-linux-x86_64.tar.gz \
-        --asset dist/Noda-Portable-0.1-macos-arm64.zip
+        --asset dist/Noda-Portable-0.11-windows-x64.zip \
+        --asset dist/Noda-Portable-0.11-linux-x86_64.tar.gz \
+        --asset dist/Noda-Portable-0.11-macos-arm64.zip
 """
 
 from __future__ import annotations

@@ -146,7 +146,7 @@ pub fn handle_line(line: &str, project: &Project) -> Option<String> {
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "noda", "version": "0.1.0" },
+                "serverInfo": { "name": "noda", "version": env!("CARGO_PKG_VERSION") },
             }),
         )),
         "ping" => Some(ok(id, json!({}))),

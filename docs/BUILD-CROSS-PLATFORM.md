@@ -77,7 +77,7 @@ lists `x11` and `wayland` explicitly. Those features are no-ops on Windows and
 macOS. `rfd` already defaults to the XDG portal backend, so GTK development
 packages are not required to build.
 
-Output: `dist/Noda-Portable-0.1-<label>-linux-<arch>.tar.gz`, containing
+Output: `dist/Noda-Portable-0.11-<label>-linux-<arch>.tar.gz`, containing
 `noda`, `INSTALL-LINUX.txt`, `noda.desktop` and a hicolor icon under `share/`,
 plus the docs, reference comps, HDRI fixture, tool icons and `SHA256SUMS.txt`.
 
@@ -100,7 +100,7 @@ from `assets/noda.png` through `sips` and `iconutil`), signs it ad-hoc with
 on another Mac, Gatekeeper may require `xattr -dr com.apple.quarantine Noda.app`
 or right-click → *Open*.
 
-Output: `dist/Noda-Portable-0.1-<label>-macos-<arch>.zip`.
+Output: `dist/Noda-Portable-0.11-<label>-macos-<arch>.zip`.
 
 ## Runtime notes
 
