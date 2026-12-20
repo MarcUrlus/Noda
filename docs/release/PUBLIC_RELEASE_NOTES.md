@@ -21,7 +21,7 @@ carries its own `SHA256SUMS.txt`.
 Asset SHA-256:
 
 ```text
-46cfbd81ddc3c737355884eb93103739b4d63ccb586874832ed9ebd39d7451d1  Noda-Portable-0.12.1-windows-x64.zip
+d99e1aa0f1497d90bb16a3dedda23577b8caed6dc200a86cb6235ccf71a2790a  Noda-Portable-0.12.1-windows-x64.zip
 PENDING-CI  Noda-Portable-0.12.1-linux-x86_64.tar.gz
 PENDING-CI  Noda-Portable-0.12.1-macos-arm64.zip
 PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
@@ -42,6 +42,10 @@ PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
 - **Uniform Scale edits**: only the axis the artist moved is captured, then the
   value is written to all linked axes. An unedited axis can no longer overwrite
   the edit and snap it back.
+- **Scale slider travel**: 3D Model and 3D Card scale sliders now move at
+  0.001 units per pixel (0.0001 with Shift). Card Width/Height use the same
+  precision slider instead of a full-range 0.001–10000 slider. Numeric fields
+  still accept large typed values.
 - Everything from 0.12 remains available: live scoped MCP control, the shared
   colour picker, split viewer panes, universal node Info windows, first-launch
   welcome, opt-in update download, quit confirmation and the interaction

@@ -9705,6 +9705,12 @@ Validation (Windows host):
   the value snapped back. It now captures only the row whose value actually
   changed, via `uniform_scale_edit_value`. Added
   `uniform_scale_only_captures_the_row_that_changed`.
+- Slowed 3D scale slider travel. Model3D and Card3D scale axes now use
+  `0.001` units per pixel (`0.0001` with Shift) instead of `0.004`, and Card3D
+  Width/Height now use the precision slider rather than the full authored
+  0.001..10000 range. Other 3D nodes keep the previous `0.004` rate; numeric
+  fields still accept typed values outside the slider window. Extended
+  `precision_rates_are_slow_for_3d_transforms_only`.
 - Archive names now include the patch version (`Noda-Portable-0.12.1-...`) so
   they cannot be confused with the already published `0.12` assets.
 - Local Windows validation: Pass. `cargo build --release` produced
@@ -9712,11 +9718,11 @@ Validation (Windows host):
   bundled 10 FFmpeg files, the public-content scan reported zero legacy hits,
   and `dist/Noda-Portable-0.12.1-windows-x64.zip` contains 188 entries with no
   backslashes or directory entries. ZIP SHA-256:
-  `46cfbd81ddc3c737355884eb93103739b4d63ccb586874832ed9ebd39d7451d1`.
+  `d99e1aa0f1497d90bb16a3dedda23577b8caed6dc200a86cb6235ccf71a2790a`.
   A fresh extraction passed `sha256sum -c SHA256SUMS.txt`, `noda.exe --selftest`
   with a reduced `PATH`, and `noda.exe --project-render Examples/PythonExpression.noda`
   with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`). The ZIP was
-  rebuilt after both scale-header and Uniform Scale edit fixes and revalidated
-  end to end.
+  rebuilt after the scale-header, Uniform Scale edit and slider-travel fixes,
+  then revalidated end to end.
 - Linux and macOS validation: PENDING-CI.
 - GitHub `v0.12.1` draft/publication: PENDING-CI.

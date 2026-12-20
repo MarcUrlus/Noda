@@ -581,7 +581,19 @@ fn precision_rate(kind: NodeKind, key: &str) -> Option<PrecisionRate> {
     let (normal, fine) = match key {
         "translate_x" | "translate_y" | "translate_z" => (0.25, 0.02),
         "rotate_x" | "rotate_y" | "rotate_z" => (0.25, 0.02),
-        "scale" | "scale_x" | "scale_y" | "scale_z" => (0.004, 0.0004),
+        "scale" => (0.004, 0.0004),
+        // Model and Card scale knobs are the ones artists nudge by eye. Their
+        // authored range is 0.001..10000, so without a precision slider even
+        // a short drag changes the size by an order of magnitude.
+        "scale_x" | "scale_y" | "scale_z"
+            if matches!(kind, NodeKind::Model3D | NodeKind::Card3D) =>
+        {
+            (0.001, 0.0001)
+        }
+        // Card Width/Height used to ride the full parameter range. Give them
+        // the same gentle units-per-pixel travel as the other two axes.
+        "width" | "height" if kind == NodeKind::Card3D => (0.001, 0.0001),
+        "scale_x" | "scale_y" | "scale_z" => (0.004, 0.0004),
         "focal" => (0.5, 0.05),
         "aperture" | "near" | "ortho_height" => (0.05, 0.005),
         "far" => (5.0, 0.5),
@@ -6303,6 +6315,16 @@ mod tests {
         assert!(translate.fine < translate.normal);
         let scale = precision_rate(NodeKind::Projector3D, "scale").unwrap();
         assert!(scale.normal < 0.01);
+        let model = precision_rate(NodeKind::Model3D, "scale_x").unwrap();
+        assert!((model.normal - 0.001).abs() < 1e-6);
+        assert!(model.fine < model.normal);
+        for key in ["width", "height", "scale_z"] {
+            let card = precision_rate(NodeKind::Card3D, key).unwrap();
+            assert_eq!(card.normal, model.normal, "Card3D {key} slider is too fast");
+            assert_eq!(card.fine, model.fine);
+        }
+        let transform = precision_rate(NodeKind::Transform3D, "scale_x").unwrap();
+        assert!((transform.normal - 0.004).abs() < 1e-6);
         assert!(precision_rate(NodeKind::Blur, "radius").is_none());
         assert!(precision_rate(NodeKind::Camera3D, "enabled").is_none());
     }
