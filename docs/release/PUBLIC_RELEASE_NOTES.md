@@ -21,7 +21,7 @@ carries its own `SHA256SUMS.txt`.
 Asset SHA-256:
 
 ```text
-PENDING-CI  Noda-Portable-0.12.1-windows-x64.zip
+842edf64a5549f3bed54e78e2f5198d3da66e50cc92554ed931e690605023030  Noda-Portable-0.12.1-windows-x64.zip
 PENDING-CI  Noda-Portable-0.12.1-linux-x86_64.tar.gz
 PENDING-CI  Noda-Portable-0.12.1-macos-arm64.zip
 PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
@@ -46,12 +46,16 @@ PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
 
 Windows portable package:
 
-- ZIP test, checksums, public-content scan and extracted smoke tests are
-  recorded in the release audit.
+- Local build passed: 188 ZIP entries, no backslashes, no directory entries,
+  no legacy-name hits, clean `sha256sum -c`, reduced-PATH `--selftest` and a
+  reduced-PATH render of `Examples/PythonExpression.noda`. Full evidence is in
+  the release audit.
 
 Source suite:
 
-- `cargo check --all-targets` and `cargo test --all-targets`: PENDING-CI.
+- `cargo check --all-targets` and `cargo test --all-targets`: passed. Library:
+  1468 passed, 7 ignored. Binary: 3 passed. Integration: 4 passed. Failures:
+  0.
 
 Linux and macOS archives:
 

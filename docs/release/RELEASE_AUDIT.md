@@ -9696,5 +9696,14 @@ Validation (Windows host):
   drag.
 - Archive names now include the patch version (`Noda-Portable-0.12.1-...`) so
   they cannot be confused with the already published `0.12` assets.
-- Public validation: PENDING-CI.
+- Local Windows validation: Pass. `cargo build --release` produced
+  `target/release/noda.exe`; the staged package passed the shortcut check,
+  bundled 10 FFmpeg files, the public-content scan reported zero legacy hits,
+  and `dist/Noda-Portable-0.12.1-windows-x64.zip` contains 188 entries with no
+  backslashes or directory entries. ZIP SHA-256:
+  `842edf64a5549f3bed54e78e2f5198d3da66e50cc92554ed931e690605023030`.
+  A fresh extraction passed `sha256sum -c SHA256SUMS.txt`, `noda.exe --selftest`
+  with a reduced `PATH`, and `noda.exe --project-render Examples/PythonExpression.noda`
+  with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`).
+- Linux and macOS validation: PENDING-CI.
 - GitHub `v0.12.1` draft/publication: PENDING-CI.
