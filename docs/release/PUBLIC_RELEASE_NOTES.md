@@ -22,9 +22,9 @@ Asset SHA-256:
 
 ```text
 d99e1aa0f1497d90bb16a3dedda23577b8caed6dc200a86cb6235ccf71a2790a  Noda-Portable-0.12.1-windows-x64.zip
-PENDING-CI  Noda-Portable-0.12.1-linux-x86_64.tar.gz
-PENDING-CI  Noda-Portable-0.12.1-macos-arm64.zip
-PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
+2a0d2aae365003e684c1bd85513b8bbd7762900998db79ae49d2efd8ebf34de7  Noda-Portable-0.12.1-linux-x86_64.tar.gz
+f5311a08021d1b4c84af7deaf64f81a38f02dbcde4b3e72880f18db18bd676dd  Noda-Portable-0.12.1-macos-arm64.zip
+700961efd3d01129ca5265b78820e9c9798fc007a9c0af1c3ecc6eb02ef3cd14  Noda-Portable-0.12.1-macos-x86_64.zip
 ```
 
 ## Highlights
@@ -68,8 +68,9 @@ Source suite:
 
 Linux and macOS archives:
 
-- Built, tested, packaged and self-tested by the cross-platform workflow on tag
-  `v0.12.1`: PENDING-CI.
+- Built, tested, packaged and self-tested by cross-platform workflow run
+  `50594939868` on tag `v0.12.1`: Linux x86_64, macOS Apple Silicon and macOS
+  Intel all passed.
 
 ---
 
