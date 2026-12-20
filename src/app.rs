@@ -1489,8 +1489,12 @@ pub struct SlateApp {
     /// Application-wide settings loaded from the user's Noda preferences file.
     preferences: Preferences,
     preferences_open: bool,
-    /// First-launch greeting. Any click in the UI dismisses it.
+    /// First-launch greeting. Clicks inside the window are ignored; clicks in
+    /// the main UI dismiss it.
     welcome_open: bool,
+    /// Set when the checkbox starts an update check, so the greeting stays
+    /// open until that result arrives instead of closing on the same click.
+    welcome_update_pending: bool,
     /// Background GitHub update check state, started from the welcome checkbox
     /// or from the persisted opt-in at startup.
     update_state: UpdateState,
@@ -1984,6 +1988,7 @@ impl SlateApp {
             preferences,
             preferences_open: false,
             welcome_open: true,
+            welcome_update_pending: false,
             update_state,
             update_receiver,
             update_result_open: false,
@@ -7540,15 +7545,38 @@ impl SlateApp {
         self.preferences_open = open;
     }
 
-    /// First-launch greeting. One click anywhere closes it; ticking the box
-    /// also starts the opt-in GitHub check and remembers the choice.
+    /// True when a click should dismiss the greeting. A press inside its own
+    /// window (including the checkbox) must never dismiss it; an explicit
+    /// Continue button always does.
+    fn welcome_dismissed(
+        primary_pressed: bool,
+        press_origin: Option<Pos2>,
+        window_rect: Option<Rect>,
+        continue_clicked: bool,
+    ) -> bool {
+        if continue_clicked {
+            return true;
+        }
+        if !primary_pressed {
+            return false;
+        }
+        match (press_origin, window_rect) {
+            (Some(point), Some(rect)) => !rect.contains(point),
+            _ => true,
+        }
+    }
+
+    /// First-launch greeting. Clicks in the main UI dismiss it; clicks inside
+    /// this window do not. Ticking the update box persists the choice and
+    /// starts the check immediately, keeping the window open until it finishes.
     fn welcome_window(&mut self, ctx: &egui::Context) {
         if !self.welcome_open {
             return;
         }
         let mut checked = self.preferences.check_updates_on_startup;
         let mut start_check = false;
-        egui::Window::new("Welcome to Noda")
+        let mut continue_clicked = false;
+        let shown = egui::Window::new("Welcome to Noda")
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -70.0))
             .resizable(false)
             .collapsible(false)
@@ -7577,24 +7605,54 @@ impl SlateApp {
                     "Check GitHub for a newer version and download it",
                 );
                 if response.changed() {
-                    start_check = checked;
                     self.preferences.check_updates_on_startup = checked;
                     if let Err(error) = self.preferences.save() {
                         self.status = format!("cannot save update preference: {error}");
                     }
+                    if checked {
+                        start_check = true;
+                    } else {
+                        self.welcome_update_pending = false;
+                    }
+                }
+                if self.welcome_update_pending && matches!(self.update_state, UpdateState::Checking) {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Checking GitHub for a newer release…")
+                            .size(theme::scaled(10.0))
+                            .color(theme::TEXT_DIM),
+                    );
                 }
                 ui.label(
                     RichText::new(
                         "The download goes to your Downloads folder. Noda never replaces the \
-                         running executable automatically. Click anywhere to close this window.",
+                         running executable automatically. Tick the box to check now; the window \
+                         closes when the check finishes. Click outside or press Continue to close.",
                     )
                     .size(theme::scaled(10.0))
                     .color(theme::TEXT_FAINT),
                 );
                 ui.add_space(4.0);
+                if ui.button("Continue").clicked() {
+                    continue_clicked = true;
+                }
             });
-        if start_check && checked {
+        let window_rect = shown.as_ref().map(|inner| inner.response.rect);
+        if start_check {
+            self.welcome_update_pending = true;
             self.start_update_check();
+        }
+        let dismissed = ctx.input(|input| {
+            Self::welcome_dismissed(
+                input.pointer.primary_pressed(),
+                input.pointer.press_origin(),
+                window_rect,
+                continue_clicked,
+            )
+        });
+        if dismissed {
+            self.welcome_open = false;
+            self.welcome_update_pending = false;
         }
     }
 
@@ -7604,24 +7662,29 @@ impl SlateApp {
         self.status = "checking GitHub for a newer Noda release…".into();
     }
 
+    fn finish_update_check(&mut self, outcome: UpdateOutcome) {
+        self.status = outcome.message();
+        self.update_state = UpdateState::Finished(outcome);
+        self.update_result_open = true;
+        if self.welcome_update_pending {
+            self.welcome_open = false;
+            self.welcome_update_pending = false;
+        }
+    }
+
     fn poll_update(&mut self) {
         let Some(receiver) = self.update_receiver.take() else {
             return;
         };
         match receiver.try_recv() {
-            Ok(outcome) => {
-                self.status = outcome.message();
-                self.update_state = UpdateState::Finished(outcome);
-                self.update_result_open = true;
-            }
+            Ok(outcome) => self.finish_update_check(outcome),
             Err(TryRecvError::Empty) => {
                 self.update_receiver = Some(receiver);
             }
             Err(TryRecvError::Disconnected) => {
-                let failed = UpdateOutcome::Failed("the update worker stopped".into());
-                self.status = failed.message();
-                self.update_state = UpdateState::Finished(failed);
-                self.update_result_open = true;
+                self.finish_update_check(UpdateOutcome::Failed(
+                    "the update worker stopped".into(),
+                ));
             }
         }
     }
@@ -9598,12 +9661,6 @@ impl eframe::App for SlateApp {
         self.update_result_window(ctx);
         self.quit_confirm_window(ctx);
         self.mcp_confirm_window(ctx);
-        // The greeting is a transient first-click surface. Check after the
-        // windows have consumed this frame's events so ticking the update box
-        // still starts the check before the greeting disappears.
-        if self.welcome_open && ctx.input(|i| i.pointer.primary_pressed()) {
-            self.welcome_open = false;
-        }
         self.apply(actions, ctx);
         // Instance knobs are shared: reconcile after UI edits and actions but
         // before autosave/undo commit, so one gesture stays one undo step and
@@ -10286,6 +10343,39 @@ fn frame_change_needs_rebuild(before: i32, after: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn welcome_window_ignores_clicks_inside_itself() {
+        let rect = Rect::from_min_size(Pos2::new(120.0, 80.0), egui::vec2(400.0, 220.0));
+        let inside = Pos2::new(200.0, 140.0);
+        let outside = Pos2::new(20.0, 20.0);
+
+        assert!(!SlateApp::welcome_dismissed(
+            true,
+            Some(inside),
+            Some(rect),
+            false
+        ));
+        assert!(SlateApp::welcome_dismissed(
+            true,
+            Some(outside),
+            Some(rect),
+            false
+        ));
+        assert!(SlateApp::welcome_dismissed(
+            false,
+            None,
+            Some(rect),
+            true
+        ));
+        assert!(!SlateApp::welcome_dismissed(
+            false,
+            None,
+            Some(rect),
+            false
+        ));
+        assert!(SlateApp::welcome_dismissed(true, None, None, false));
+    }
 
     #[test]
     fn graph_tab_tool_menu_follows_the_pointer_over_the_canvas() {

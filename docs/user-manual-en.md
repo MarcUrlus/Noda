@@ -192,12 +192,15 @@ or the native window close button.
 
 ### Welcome window, updates and quitting
 
-At startup a **Welcome to Noda** window appears. Any click in the interface
-closes it. Its checkbox opts in to a GitHub update check: Noda reads the latest
-public release, compares it with the running version and, when a newer release
-exists, downloads the portable archive for this platform into the user's
-Downloads folder. The choice is remembered in `preferences.json`. Noda never
-installs the download or replaces the running executable.
+At startup a **Welcome to Noda** window appears. Click elsewhere in Noda or
+press **Continue** to close it; clicks inside the window, including the
+checkbox, do not dismiss it. Its checkbox opts in to a GitHub update check:
+ticking it starts the check immediately and the window closes when the result
+arrives. Noda reads the latest public release, compares it with the running
+version and, when a newer release exists, downloads the portable archive for
+this platform into the user's Downloads folder. The choice is remembered in
+`preferences.json` until you uncheck it. Noda never installs the download or
+replaces the running executable.
 
 **File > Quit** and the native window close button both open **Quit Noda**.
 **Save** writes the current project and exits, **Abort** exits without saving,

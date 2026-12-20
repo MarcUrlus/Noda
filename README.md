@@ -29,11 +29,13 @@ User manuals are available in French
 portable packages.
 
 **Startup and quitting.** A *Welcome to Noda* window appears on launch and
-closes at the first click anywhere in the interface. Its checkbox opts in to a
-GitHub update check: when enabled, Noda compares the running version with the
-latest public release and downloads the matching portable archive to the user's
-Downloads folder. It never replaces the running executable. The choice is
-saved for later launches. Quitting through File > Quit or the window close
+closes when you click elsewhere in Noda or press **Continue**. Clicks inside
+the window, including the checkbox, do not dismiss it. Ticking the update box
+starts the GitHub check immediately and keeps the window open until the result
+arrives; the choice is saved for later launches until you uncheck it. Noda
+compares the running version with the latest public release and downloads the
+matching portable archive to the user's Downloads folder. It never replaces
+the running executable. Quitting through File > Quit or the window close
 button opens a *Quit Noda* window with **Save**, **Abort** and **Cancel**:
 Save writes the current `.noda` project before exiting, Abort exits without
 saving, and Cancel returns to the session.

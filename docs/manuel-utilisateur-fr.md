@@ -203,13 +203,16 @@ mémorisés par workspace ; fermez-la avec **Close**, le menu ou la croix native
 
 ### Fenêtre d’accueil, mises à jour et quitter
 
-Au lancement, une fenêtre **Welcome to Noda** apparaît. Un clic n’importe où
-dans l’interface la ferme. Sa case à cocher active la vérification GitHub :
-Noda lit la dernière version publique, la compare à la version en cours et, si
-une version plus récente existe, télécharge l’archive portable correspondante
-dans le dossier Téléchargements de l’utilisateur. Le choix est mémorisé dans
-`preferences.json`. Noda n’installe jamais le téléchargement et ne remplace
-pas l’exécutable en cours d’utilisation.
+Au lancement, une fenêtre **Welcome to Noda** apparaît. Cliquez ailleurs dans
+Noda ou appuyez sur **Continue** pour la fermer ; les clics dans la fenêtre, y
+compris sur la case à cocher, ne la ferment pas. Sa case à cocher active la
+vérification GitHub : la cocher lance immédiatement la vérification et la
+fenêtre se ferme quand le résultat arrive. Noda lit la dernière version
+publique, la compare à la version en cours et, si une version plus récente
+existe, télécharge l’archive portable correspondante dans le dossier
+Téléchargements de l’utilisateur. Le choix est mémorisé dans `preferences.json`
+jusqu’à ce que vous décochiez la case. Noda n’installe jamais le téléchargement
+et ne remplace pas l’exécutable en cours d’utilisation.
 
 **File > Quit** et la croix native de la fenêtre ouvrent toutes les deux
 **Quit Noda**. **Save** enregistre le projet puis quitte, **Abort** quitte sans
