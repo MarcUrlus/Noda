@@ -1744,6 +1744,30 @@ fn set_uniform_scale(node: &mut Node, value: f32, frame: i32, auto_key: bool) ->
     changed
 }
 
+/// Capture a scale edit for Uniform Scale propagation.
+///
+/// The inspector applies the deferred write after the Grid borrow ends. Only
+/// the row the user actually changed may supply the value: if every scale row
+/// captures itself, the last unedited axis overwrites the edit and the value
+/// snaps back, which looks like the scale has been locked.
+fn uniform_scale_edit_value(
+    key: &str,
+    uniform_on: bool,
+    before: &Value,
+    after: &Value,
+) -> Option<f32> {
+    if !uniform_on || before == after {
+        return None;
+    }
+    if !matches!(key, "scale_x" | "scale_y" | "scale_z" | "width" | "height") {
+        return None;
+    }
+    match after {
+        Value::Float(value) => Some(*value),
+        _ => None,
+    }
+}
+
 /// First scale control shown for a node with Uniform Scale, used when the
 /// switch is turned on and the three axes need to be synchronised.
 fn uniform_scale_anchor(node: &Node) -> f32 {
@@ -5102,15 +5126,10 @@ pub fn show(
                             p.set_key(frame as f32, v, interp);
                         }
                         let _ = auto_key_edit(p, frame, *auto_key, &value_before);
-                        if uniform_scale_on
-                            && matches!(
-                                key.as_str(),
-                                "scale_x" | "scale_y" | "scale_z" | "width" | "height"
-                            )
+                        if let Some(value) =
+                            uniform_scale_edit_value(&key, uniform_scale_on, &value_before, &p.value)
                         {
-                            if let Value::Float(value) = p.value {
-                                uniform_scale_value = Some(value);
-                            }
+                            uniform_scale_value = Some(value);
                         }
                         if axis_link {
                             if let Some(delta) = axis_delta(&value_before, &p.value) {
@@ -6358,6 +6377,38 @@ mod tests {
         assert_eq!(node.f("scale_z"), 3.0);
         assert!(!set_uniform_scale(&mut node, 3.0, 4, false));
         assert_eq!(uniform_scale_anchor(&node), 3.0);
+    }
+
+    #[test]
+    fn uniform_scale_only_captures_the_row_that_changed() {
+        let before = Value::Float(1.0);
+        let edited = Value::Float(2.5);
+
+        assert_eq!(
+            uniform_scale_edit_value("scale_x", true, &before, &edited),
+            Some(2.5)
+        );
+        assert_eq!(
+            uniform_scale_edit_value("width", true, &before, &edited),
+            Some(2.5)
+        );
+        assert_eq!(
+            uniform_scale_edit_value("scale_z", true, &before, &edited),
+            Some(2.5)
+        );
+        // An unedited axis must never win over the row the artist moved.
+        assert_eq!(
+            uniform_scale_edit_value("scale_z", true, &before, &before),
+            None
+        );
+        assert_eq!(
+            uniform_scale_edit_value("scale_x", false, &before, &edited),
+            None
+        );
+        assert_eq!(
+            uniform_scale_edit_value("opacity", true, &before, &edited),
+            None
+        );
     }
 
     #[test]

@@ -9700,6 +9700,11 @@ Validation (Windows host):
   wrapping to another row. Card3D parameter order now places `uniform_scale`
   immediately after `lock_scale`. Added
   `uniform_scale_sits_next_to_lock_scale_in_3d_nodes`.
+- Fixed Uniform Scale propagation: the deferred write-back previously captured
+  a value from every scale row, so the last unedited axis overwrote the edit and
+  the value snapped back. It now captures only the row whose value actually
+  changed, via `uniform_scale_edit_value`. Added
+  `uniform_scale_only_captures_the_row_that_changed`.
 - Archive names now include the patch version (`Noda-Portable-0.12.1-...`) so
   they cannot be confused with the already published `0.12` assets.
 - Local Windows validation: Pass. `cargo build --release` produced
@@ -9707,10 +9712,11 @@ Validation (Windows host):
   bundled 10 FFmpeg files, the public-content scan reported zero legacy hits,
   and `dist/Noda-Portable-0.12.1-windows-x64.zip` contains 188 entries with no
   backslashes or directory entries. ZIP SHA-256:
-  `9b212cb3f99c257ddf3634f532c4e1d792dea93b83bf2438af6de8946e15dcac`.
+  `46cfbd81ddc3c737355884eb93103739b4d63ccb586874832ed9ebd39d7451d1`.
   A fresh extraction passed `sha256sum -c SHA256SUMS.txt`, `noda.exe --selftest`
   with a reduced `PATH`, and `noda.exe --project-render Examples/PythonExpression.noda`
   with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`). The ZIP was
-  rebuilt after the scale-header layout fix and revalidated end to end.
+  rebuilt after both scale-header and Uniform Scale edit fixes and revalidated
+  end to end.
 - Linux and macOS validation: PENDING-CI.
 - GitHub `v0.12.1` draft/publication: PENDING-CI.
