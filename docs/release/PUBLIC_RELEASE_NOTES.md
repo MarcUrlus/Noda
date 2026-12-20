@@ -21,7 +21,7 @@ carries its own `SHA256SUMS.txt`.
 Asset SHA-256:
 
 ```text
-842edf64a5549f3bed54e78e2f5198d3da66e50cc92554ed931e690605023030  Noda-Portable-0.12.1-windows-x64.zip
+9b212cb3f99c257ddf3634f532c4e1d792dea93b83bf2438af6de8946e15dcac  Noda-Portable-0.12.1-windows-x64.zip
 PENDING-CI  Noda-Portable-0.12.1-linux-x86_64.tar.gz
 PENDING-CI  Noda-Portable-0.12.1-macos-arm64.zip
 PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
@@ -37,6 +37,8 @@ PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
 - **3D Card Uniform Scale**: beside Lock Scale in the Size drawer and 3D
   viewport toolbar, linking Width, Height and Scale Z. Editing one of the three,
   or dragging the card scale handle, writes the same value to all three.
+- **Scale header layout**: Uniform Scale now sits directly beside Lock Scale in
+  both the 3D Model Scale drawer and the 3D Card Size drawer.
 - Everything from 0.12 remains available: live scoped MCP control, the shared
   colour picker, split viewer panes, universal node Info windows, first-launch
   welcome, opt-in update download, quit confirmation and the interaction
@@ -54,7 +56,7 @@ Windows portable package:
 Source suite:
 
 - `cargo check --all-targets` and `cargo test --all-targets`: passed. Library:
-  1468 passed, 7 ignored. Binary: 3 passed. Integration: 4 passed. Failures:
+  1469 passed, 7 ignored. Binary: 3 passed. Integration: 4 passed. Failures:
   0.
 
 Linux and macOS archives:

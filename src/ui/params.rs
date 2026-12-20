@@ -4119,6 +4119,10 @@ pub fn show(
                             if drawers && !display_group.is_empty() {
                                 group_open = drawer_group_open(ui, node_id, display_group);
                                 let mut toggled = false;
+                                // Keep the drawer title and every header toggle
+                                // in one Grid cell. Adding them as separate cells
+                                // wrapped Uniform Scale onto the next row, so it
+                                // no longer sat beside Lock Scale.
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     let (icon_rect, icon_resp) = ui.allocate_exact_size(
@@ -4153,64 +4157,57 @@ pub fn show(
                                         icon_resp.on_hover_text(help.clone());
                                         label_resp.on_hover_text(help);
                                     }
+                                    if let Some(scope) = group_link_scope.as_deref() {
+                                        let mut linked = xy_linked(ui.ctx(), node_id, scope);
+                                        let help =
+                                            format!("Move {} X and Y together", display_group);
+                                        if ui
+                                            .checkbox(&mut linked, "Link X/Y")
+                                            .on_hover_text(help)
+                                            .changed()
+                                        {
+                                            set_xy_linked(ui.ctx(), node_id, scope, linked);
+                                        }
+                                    }
+                                    // Scale lock and Uniform Scale are both
+                                    // header controls: Lock Scale guards the
+                                    // slider and gizmo, Uniform Scale links the
+                                    // three scale axes. They stay adjacent.
+                                    if node_has_scale_lock(node.kind)
+                                        && scale_lock_present
+                                        && matches!(display_group, "Scale" | "Size")
+                                    {
+                                        let mut locked = scale_lock_value;
+                                        if ui
+                                            .checkbox(&mut locked, "Lock Scale")
+                                            .on_hover_text(
+                                                "Lock the scale slider and the 3D gizmo \
+                                                 against accidental drags. Number \
+                                                 fields stay editable.",
+                                            )
+                                            .changed()
+                                        {
+                                            scale_lock = Some(locked);
+                                        }
+                                    }
+                                    if uniform_scale_present
+                                        && matches!(display_group, "Scale" | "Size")
+                                    {
+                                        let mut unified = uniform_scale_on;
+                                        let help = if node.kind == NodeKind::Card3D {
+                                            "Link Width, Height and Scale Z. Changing one changes all three."
+                                        } else {
+                                            "Link Scale X, Y and Z. Changing one axis changes all three."
+                                        };
+                                        if ui
+                                            .checkbox(&mut unified, "Uniform Scale")
+                                            .on_hover_text(help)
+                                            .changed()
+                                        {
+                                            uniform_scale_toggle = Some(unified);
+                                        }
+                                    }
                                 });
-                                // The link toggle rides in the value column of the
-                                // drawer row: beside its drawer, without widening
-                                // the parameter-name column.
-                                if let Some(scope) = group_link_scope.as_deref() {
-                                    let mut linked = xy_linked(ui.ctx(), node_id, scope);
-                                    let help =
-                                        format!("Move {} X and Y together", display_group);
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .checkbox(&mut linked, "Link X/Y")
-                                                .on_hover_text(help)
-                                                .changed()
-                                            {
-                                                set_xy_linked(ui.ctx(), node_id, scope, linked);
-                                            }
-                                        },
-                                    );
-                                }
-                                // Scale lock rides in the Scale/Size drawer
-                                // header. It guards sliders and the 3D gizmo;
-                                // number fields remain editable.
-                                if node_has_scale_lock(node.kind)
-                                    && scale_lock_present
-                                    && matches!(display_group, "Scale" | "Size")
-                                {
-                                    let mut locked = scale_lock_value;
-                                    if ui
-                                        .checkbox(&mut locked, "Lock Scale")
-                                        .on_hover_text(
-                                            "Lock the scale slider and the 3D gizmo \
-                                             against accidental drags. Number \
-                                             fields stay editable.",
-                                        )
-                                        .changed()
-                                    {
-                                        scale_lock = Some(locked);
-                                    }
-                                }
-                                if uniform_scale_present
-                                    && matches!(display_group, "Scale" | "Size")
-                                {
-                                    let mut unified = uniform_scale_on;
-                                    let help = if node.kind == NodeKind::Card3D {
-                                        "Link Width, Height and Scale Z. Changing one changes all three."
-                                    } else {
-                                        "Link Scale X, Y and Z. Changing one axis changes all three."
-                                    };
-                                    if ui
-                                        .checkbox(&mut unified, "Uniform Scale")
-                                        .on_hover_text(help)
-                                        .changed()
-                                    {
-                                        uniform_scale_toggle = Some(unified);
-                                    }
-                                }
                                 if toggled {
                                     group_open = !group_open;
                                     set_drawer_group_open(ui, node_id, display_group, group_open);

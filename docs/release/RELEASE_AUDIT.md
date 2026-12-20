@@ -9694,6 +9694,12 @@ Validation (Windows host):
   Inspector edits, keyframes and gizmo scale drags write all three. Tests added
   for parameter defaults, inspector propagation, compiled depth scale and gizmo
   drag.
+- Corrected the Scale/Size drawer header grid: the drawer title, Link X/Y,
+  Lock Scale and Uniform Scale now share one horizontal row, so Uniform Scale
+  sits directly beside Lock Scale in both 3D Model and 3D Card instead of
+  wrapping to another row. Card3D parameter order now places `uniform_scale`
+  immediately after `lock_scale`. Added
+  `uniform_scale_sits_next_to_lock_scale_in_3d_nodes`.
 - Archive names now include the patch version (`Noda-Portable-0.12.1-...`) so
   they cannot be confused with the already published `0.12` assets.
 - Local Windows validation: Pass. `cargo build --release` produced
@@ -9701,9 +9707,10 @@ Validation (Windows host):
   bundled 10 FFmpeg files, the public-content scan reported zero legacy hits,
   and `dist/Noda-Portable-0.12.1-windows-x64.zip` contains 188 entries with no
   backslashes or directory entries. ZIP SHA-256:
-  `842edf64a5549f3bed54e78e2f5198d3da66e50cc92554ed931e690605023030`.
+  `9b212cb3f99c257ddf3634f532c4e1d792dea93b83bf2438af6de8946e15dcac`.
   A fresh extraction passed `sha256sum -c SHA256SUMS.txt`, `noda.exe --selftest`
   with a reduced `PATH`, and `noda.exe --project-render Examples/PythonExpression.noda`
-  with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`).
+  with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`). The ZIP was
+  rebuilt after the scale-header layout fix and revalidated end to end.
 - Linux and macOS validation: PENDING-CI.
 - GitHub `v0.12.1` draft/publication: PENDING-CI.

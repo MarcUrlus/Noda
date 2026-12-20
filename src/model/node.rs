@@ -3636,8 +3636,8 @@ impl NodeKind {
                 Param::float("height", "Height", 1.0, 0.001, 10000.0).group("Size"),
                 Param::bool("project_ratio", "Project Ratio", true).group("Size"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Size"),
-                Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Size"),
                 Param::bool("uniform_scale", "Uniform Scale", false).group("Size"),
+                Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Size"),
                 Param::int("subdiv_x", "Subdivisions X", 10, 1, 128).group("Mesh"),
                 Param::int("subdiv_y", "Subdivisions Y", 10, 1, 128).group("Mesh"),
                 // Blender-style Simple Deform Bend. The control mesh above is
@@ -4408,6 +4408,27 @@ mod tests {
             .default_params()
             .iter()
             .all(|p| p.key != "uniform_scale"));
+    }
+
+    #[test]
+    fn uniform_scale_sits_next_to_lock_scale_in_3d_nodes() {
+        for kind in [NodeKind::Model3D, NodeKind::Card3D] {
+            let params = kind.default_params();
+            let lock = params
+                .iter()
+                .position(|p| p.key == "lock_scale")
+                .unwrap_or_else(|| panic!("{kind:?} is missing Lock Scale"));
+            let uniform = params
+                .iter()
+                .position(|p| p.key == "uniform_scale")
+                .unwrap_or_else(|| panic!("{kind:?} is missing Uniform Scale"));
+            assert_eq!(
+                uniform,
+                lock + 1,
+                "{kind:?} must place Uniform Scale beside Lock Scale"
+            );
+            assert_eq!(params[lock].group, params[uniform].group);
+        }
     }
 
     #[test]
