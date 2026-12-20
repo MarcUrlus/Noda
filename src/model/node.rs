@@ -3636,6 +3636,8 @@ impl NodeKind {
                 Param::float("height", "Height", 1.0, 0.001, 10000.0).group("Size"),
                 Param::bool("project_ratio", "Project Ratio", true).group("Size"),
                 Param::bool("lock_scale", "Lock Scale", false).group("Size"),
+                Param::float("scale_z", "Scale Z", 1.0, 0.001, 10000.0).group("Size"),
+                Param::bool("uniform_scale", "Uniform Scale", false).group("Size"),
                 Param::int("subdiv_x", "Subdivisions X", 10, 1, 128).group("Mesh"),
                 Param::int("subdiv_y", "Subdivisions Y", 10, 1, 128).group("Mesh"),
                 // Blender-style Simple Deform Bend. The control mesh above is
@@ -4462,6 +4464,11 @@ mod tests {
         assert_eq!(axis.options, vec!["X", "Y"]);
         let origin = params.iter().find(|p| p.key == "bend_origin").unwrap();
         assert_eq!(origin.value.as_f32(), 0.0);
+        let depth = params.iter().find(|p| p.key == "scale_z").unwrap();
+        assert_eq!(depth.value.as_f32(), 1.0);
+        let uniform = params.iter().find(|p| p.key == "uniform_scale").unwrap();
+        assert_eq!(uniform.label, "Uniform Scale");
+        assert!(matches!(uniform.value, Value::Bool(false)));
     }
 
     #[test]

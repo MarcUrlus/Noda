@@ -1,6 +1,6 @@
 # Noda — User Manual
 
-*User manual — 0.12. Node and parameter names keep their exact English
+*User manual — 0.12.1. Node and parameter names keep their exact English
 interface spelling; this is the companion to the French manual in
 `docs/manuel-utilisateur-fr.md`.*
 
@@ -285,10 +285,11 @@ On `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model`
 and `3D Particles`, the Translate and Rotate drawers have no **Link X/Y**.
 The Scale drawer — Size for 3D Card — carries a **Lock Scale** checkbox instead,
 also available in the 3D viewport toolbar. Locking it makes the scale slider and
-gizmo inert, while typed values remain editable. **3D Model** also has
-**Uniform Scale** beside Lock Scale, in both the Scale drawer and the 3D
-toolbar: checking it writes any Scale X/Y/Z edit, including an axis-handle drag
-in the 3D gizmo, to all three axes. The square pivot handle always scales
+gizmo inert, while typed values remain editable. **3D Model** and **3D Card**
+also have **Uniform Scale** beside Lock Scale, in both the Scale/Size drawer
+and the 3D toolbar. On 3D Model it links Scale X/Y/Z; on 3D Card it links Width,
+Height and Scale Z. Any edit to one of those three, including a gizmo scale
+drag, writes the same value to all three. The square pivot handle always scales
 uniformly. Other 3D nodes keep independent axes.
 
 The 3D view offers **Textured** and **Lit** toggles. Cards and models show
@@ -969,7 +970,7 @@ above.
 
 - **Role:** Textured plane object placed in 3D space.
 - **Sockets:** `IMG`
-- **Settings:** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Size › Lock Scale`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
+- **Settings:** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Size › Lock Scale`, `Size › Scale Z`, `Size › Uniform Scale`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Scene3D`
 
@@ -1073,7 +1074,7 @@ above.
 
 ## 7. Live MCP control
 
-Noda 0.12 includes an MCP server in every normal build. It is off until you
+Noda 0.12.1 includes an MCP server in every normal build. It is off until you
 enable it in **Edit > Preferences > Live Control (MCP)**. The server binds only
 `127.0.0.1` and uses Streamable HTTP/JSON-RPC at `http://127.0.0.1:7654/mcp`.
 Set a bearer token before exposing that endpoint through a tunnel. For desktop

@@ -10,7 +10,7 @@ A node-based float compositor written in Rust, with a classic 1990s
 node-compositor interface: a large viewer, a tool shelf, a noodle graph, a
 parameter inspector, a timebar and a small command console.
 
-Current release line: **Noda 0.12** (portable Windows, Linux and macOS builds).
+Current release line: **Noda 0.12.1** (portable Windows, Linux and macOS builds).
 
 **Master scope.** This build carries the finished workstreams — 2D compositing,
 3D cameras and projectors, lights with projected and self shadows, HDRI
@@ -103,8 +103,8 @@ would otherwise drop the Linux window backends. A GitHub Actions workflow,
 macOS (`macos-15` Apple Silicon, optional `macos-15-intel`) on manual dispatch
 or `v*` tags, runs the release test suite and `--selftest`, and uploads the
 archives as workflow artifacts only — it never publishes a release. On a `v*`
-tag the archive names omit the run label (`Noda-Portable-0.12-linux-x86_64.tar.gz`,
-`Noda-Portable-0.12-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
+tag the archive names omit the run label (`Noda-Portable-0.12.1-linux-x86_64.tar.gz`,
+`Noda-Portable-0.12.1-macos-arm64.zip`); manual runs keep a `ci-<run>` label.
 Packaging uses `scripts/package_unix.py`:
 
 ```sh
@@ -244,7 +244,7 @@ can find shipped resources.
 
 ### Live MCP control
 
-Noda 0.12 can be driven live by an MCP client while the GUI is open. Open
+Noda 0.12.1 can be driven live by an MCP client while the GUI is open. Open
 **Edit > Preferences > Live Control (MCP)**, tick **Enabled**, and optionally
 set a bearer token. The server only binds `127.0.0.1`; it never listens on all
 interfaces. Clients connect to `http://127.0.0.1:7654/mcp` with Streamable

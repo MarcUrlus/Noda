@@ -362,6 +362,8 @@ struct GizmoDrag {
     start_rotate: [f32; 3],
     /// `width`, `height` when the drag began.
     start_size: [f32; 2],
+    /// `scale_z` when the drag began; the 3D Card depth axis.
+    start_card_depth: f32,
     /// `scale_x/y/z` when the drag began.
     start_scale: [f32; 3],
     /// The single `scale` knob used by cameras and lights.
@@ -1179,9 +1181,10 @@ fn toolbar(
                 let lock_present =
                     node_has_scale_lock(node.kind) && node.param("lock_scale").is_some();
                 let mut locked = node.b("lock_scale");
-                let uniform_present = node.kind == NodeKind::Model3D
+                let uniform_present = matches!(node.kind, NodeKind::Model3D | NodeKind::Card3D)
                     && node.param("uniform_scale").is_some();
                 let mut uniform = node.b("uniform_scale");
+                let card_kind = node.kind == NodeKind::Card3D;
                 if lock_present {
                     if ui
                         .checkbox(&mut locked, "Lock Scale")
@@ -1197,12 +1200,15 @@ fn toolbar(
                     }
                 }
                 if uniform_present {
+                    let help = if card_kind {
+                        "Link Width, Height and Scale Z. Dragging the card scale handle scales all three together."
+                    } else {
+                        "Link Scale X, Y and Z. Changing one axis or dragging one axis handle \
+                         scales all three together."
+                    };
                     if ui
                         .checkbox(&mut uniform, "Uniform Scale")
-                        .on_hover_text(
-                            "Link Scale X, Y and Z. Changing one axis or dragging one axis handle \
-                             scales all three together.",
-                        )
+                        .on_hover_text(help)
                         .changed()
                     {
                         if let Some(p) = graph
@@ -3115,6 +3121,10 @@ fn begin_drag_frame(
         .node(frame.node)
         .map(|n| (n.f("width"), n.f("height")))
         .unwrap_or((1.0, 1.0));
+    let card_depth = graph
+        .node(frame.node)
+        .map(|n| n.f_or("scale_z", 1.0))
+        .unwrap_or(1.0);
     GizmoDrag {
         node: frame.node,
         handle,
@@ -3124,6 +3134,7 @@ fn begin_drag_frame(
         start_translate: read_axis_params(graph, frame.node, "translate"),
         start_rotate: read_axis_params(graph, frame.node, "rotate"),
         start_size: [width, height],
+        start_card_depth: card_depth,
         start_scale: read_axis_params(graph, frame.node, "scale"),
         start_uniform_scale: graph.node(frame.node).map(|n| n.f("scale")).unwrap_or(1.0),
         target: frame.target,
@@ -3322,6 +3333,15 @@ fn apply_drag_frame_keyed(
                         frame,
                         auto_key,
                     );
+                    if node.b("uniform_scale") {
+                        changed |= set_f_if_changed(
+                            node,
+                            "scale_z",
+                            drag.start_card_depth * factor,
+                            frame,
+                            auto_key,
+                        );
+                    }
                 }
             }
         }
@@ -3872,6 +3892,30 @@ mod tests {
     }
 
     #[test]
+    fn card_uniform_scale_drag_writes_depth_too() {
+        let mut g = Graph::new();
+        let card = g.add_node(NodeKind::Card3D, [0.0, 0.0]);
+        if let Some(n) = g.node_mut(card) {
+            n.param_mut("uniform_scale").unwrap().value = Value::Bool(true);
+            n.param_mut("scale_z").unwrap().value = Value::Float(2.0);
+        }
+        let plan = compile(&g, Some(card), None);
+        let (mut state, view, r) = rig();
+        let c = &plan.cards[0];
+        let pivot = card_pivot(c);
+        let start = view.screen(pivot, r).unwrap() + egui::Vec2::new(40.0, 0.0);
+
+        state.drag = Some(begin_drag(&g, &view, r, c, Handle::Scale, start));
+        let moved = start + egui::Vec2::new(40.0, 0.0);
+        apply_drag(&mut state, &mut g, &view, r, moved, egui::Vec2::new(40.0, 0.0));
+
+        let n = g.node(card).unwrap();
+        assert!((n.f("width") - 2.0).abs() < 1e-5, "width: {}", n.f("width"));
+        assert!((n.f("height") - 2.0).abs() < 1e-5, "height: {}", n.f("height"));
+        assert!((n.f("scale_z") - 4.0).abs() < 1e-5, "depth: {}", n.f("scale_z"));
+    }
+
+    #[test]
     fn dragging_the_x_arrow_moves_the_card_along_x() {
         let mut g = Graph::new();
         let card = g.add_node(NodeKind::Card3D, [0.0, 0.0]);
@@ -3957,6 +4001,7 @@ mod tests {
             start_translate: [0.0; 3],
             start_rotate: [0.0; 3],
             start_size: [1.0, 1.0],
+            start_card_depth: 1.0,
             start_scale: [1.0; 3],
             start_uniform_scale: 1.0,
             target: GizmoTarget::Card,
@@ -4042,6 +4087,7 @@ mod tests {
             start_translate: [0.0; 3],
             start_rotate: [0.0; 3],
             start_size: [1.0, 1.0],
+            start_card_depth: 1.0,
             start_scale: [1.0; 3],
             start_uniform_scale: 1.0,
             target: GizmoTarget::Card,
@@ -4078,6 +4124,7 @@ mod tests {
             start_translate: [0.0; 3],
             start_rotate: [0.0; 3],
             start_size: [2.0, 3.0],
+            start_card_depth: 1.0,
             start_scale: [1.0; 3],
             start_uniform_scale: 1.0,
             target: GizmoTarget::Card,

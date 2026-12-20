@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 0.12. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.12.1. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -300,12 +300,13 @@ Sur `3D Camera`, `3D Projector`, `3D Card`, `3D Text`, `3D Light`, `3D Model` et
 Le tiroir Scale — ou Size pour 3D Card — porte une case **Lock Scale**,
 également visible dans la barre d’outils de la vue 3D. Verrouiller rend le
 curseur et le gizmo de scale inertes ; la saisie numérique reste possible.
-**3D Model** ajoute aussi **Uniform Scale** à côté de Lock Scale, dans le tiroir
-Scale comme dans la barre d’outils de la vue 3D : une fois cochée, toute
-modification de Scale X/Y/Z, y compris le glissement d’une poignée d’axe du
-gizmo 3D, écrit la même valeur sur les trois axes. La poignée carrée au centre
-du gizmo met toujours l’échelle uniformément. Les autres nodes 3D gardent des
-axes indépendants.
+**3D Model** et **3D Card** ajoutent aussi **Uniform Scale** à côté de Lock
+Scale, dans le tiroir Scale/Size comme dans la barre d’outils de la vue 3D.
+Sur 3D Model, la case relie Scale X/Y/Z ; sur 3D Card, elle relie Width, Height
+et Scale Z. Toute modification de l’un des trois, y compris un glissement du
+gizmo, écrit la même valeur sur les trois axes. La poignée carrée au centre du
+gizmo met toujours l’échelle uniformément. Les autres nodes 3D gardent des axes
+indépendants.
 
 La vue 3D propose **Textured** et **Lit**. Les plans et les modèles montrent
 leur plaque de couleur, et les lumières de la scène colorent et atténuent les
@@ -993,7 +994,7 @@ haut.
 
 - **Rôle :** Plan texturé placé dans l’espace 3D.
 - **Connecteurs :** `IMG`
-- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Size › Lock Scale`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
+- **Réglages :** `Translate › Translate X`, `Translate › Translate Y`, `Translate › Translate Z`, `Rotate › Rotate X`, `Rotate › Rotate Y`, `Rotate › Rotate Z`, `Size › Width`, `Size › Height`, `Size › Project Ratio`, `Size › Lock Scale`, `Size › Scale Z`, `Size › Uniform Scale`, `Mesh › Subdivisions X`, `Mesh › Subdivisions Y`, `Bend › Bend Angle`, `Bend › Bend Axis`, `Bend › Bend Origin`, `Options › Opacity`, `Options › Double Sided`.
 
 #### `Scene3D`
 
@@ -1096,7 +1097,7 @@ haut.
 
 ## 7. Pilotage MCP en direct
 
-Noda 0.12 contient un serveur MCP dans tous les builds normaux. Il est désactivé
+Noda 0.12.1 contient un serveur MCP dans tous les builds normaux. Il est désactivé
 par défaut ; activez-le dans **Edit > Preferences > Live Control (MCP)**. Le
 serveur écoute uniquement `127.0.0.1` et utilise Streamable HTTP/JSON-RPC à
 l’adresse `http://127.0.0.1:7654/mcp`. Définissez un jeton bearer avant

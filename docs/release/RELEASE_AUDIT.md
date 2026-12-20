@@ -9681,3 +9681,20 @@ Validation (Windows host):
   https://github.com/MarcUrlus/Noda/releases/tag/v0.12 . All four attached
   assets and their SHA-256 digests were re-read from the published release and
   matched the recorded values.
+
+## Patch release batch — Noda 0.12.1 (2026-12-20)
+
+- Fixed the Welcome to Noda window. Clicks inside the window no longer dismiss
+  it; clicks outside or the new **Continue** button do. The update checkbox is
+  persisted until explicitly unchecked, starts the check immediately, shows a
+  checking line and closes the greeting when the result arrives. Regression
+  test `welcome_window_ignores_clicks_inside_itself` added.
+- Added **Uniform Scale** to 3D Card, matching 3D Model. The Size drawer and the
+  3D viewport toolbar link Width, Height and the new Scale Z depth axis.
+  Inspector edits, keyframes and gizmo scale drags write all three. Tests added
+  for parameter defaults, inspector propagation, compiled depth scale and gizmo
+  drag.
+- Archive names now include the patch version (`Noda-Portable-0.12.1-...`) so
+  they cannot be confused with the already published `0.12` assets.
+- Public validation: PENDING-CI.
+- GitHub `v0.12.1` draft/publication: PENDING-CI.

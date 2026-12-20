@@ -509,7 +509,8 @@ pub fn card_world_with_aspect(n: &Node, aspect: Option<f32>) -> Mat4 {
             width = height * aspect;
         }
     }
-    Mat4::from_trs(translate, rotate, Vec3::new(width, height, 1.0))
+    let depth = n.f_or("scale_z", 1.0).max(1e-6);
+    Mat4::from_trs(translate, rotate, Vec3::new(width, height, depth))
 }
 
 /// Read Bend from a `Card3D`. The radius is derived from the card's own local
@@ -1793,6 +1794,19 @@ mod tests {
         let legacy = compile(&g, Some(card), None);
         let corner = legacy.cards[0].world.transform_point(Vec3::new(0.5, 0.0, 0.0));
         assert!((corner.x - 99.0 * 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn card_scale_z_reaches_the_compiled_world_matrix() {
+        let mut g = Graph::new();
+        let card = add(&mut g, NodeKind::Card3D, "Depth Card");
+        set(&mut g, card, "scale_z", 2.5);
+        let plan = compile(&g, Some(card), None);
+        let depth = plan.cards[0]
+            .world
+            .transform_vector(Vec3::Z)
+            .length();
+        assert!((depth - 2.5).abs() < 1e-5, "depth scale must reach the card");
     }
 
     #[test]

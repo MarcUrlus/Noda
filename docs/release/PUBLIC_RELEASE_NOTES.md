@@ -1,3 +1,65 @@
+# Noda 0.12.1 — Public release notes
+
+Noda is a node-based floating-point compositor written in Rust. Version
+**0.12.1** is a patch release on top of 0.12. The already published `v0.12`
+release is left untouched.
+
+## Assets
+
+| Platform | Asset |
+| --- | --- |
+| Windows x64 (portable ZIP) | `Noda-Portable-0.12.1-windows-x64.zip` |
+| Linux x86_64 (tarball) | `Noda-Portable-0.12.1-linux-x86_64.tar.gz` |
+| macOS Apple Silicon (ZIP with `Noda.app`) | `Noda-Portable-0.12.1-macos-arm64.zip` |
+| macOS Intel (ZIP with `Noda.app`) | `Noda-Portable-0.12.1-macos-x86_64.zip` |
+
+The patch version is part of every archive name, so these assets cannot be
+confused with the `0.12` files. The Linux and macOS archives are built by the
+`.github/workflows/cross-platform.yml` workflow on tag `v0.12.1`. Every archive
+carries its own `SHA256SUMS.txt`.
+
+Asset SHA-256:
+
+```text
+PENDING-CI  Noda-Portable-0.12.1-windows-x64.zip
+PENDING-CI  Noda-Portable-0.12.1-linux-x86_64.tar.gz
+PENDING-CI  Noda-Portable-0.12.1-macos-arm64.zip
+PENDING-CI  Noda-Portable-0.12.1-macos-x86_64.zip
+```
+
+## Highlights
+
+- **Welcome window**: clicks inside the greeting no longer dismiss it. The
+  update checkbox can be ticked, persists in `preferences.json` until unticked,
+  and starts the GitHub check immediately; the greeting closes when the check
+  finishes. A **Continue** button and clicks outside the window still dismiss
+  it.
+- **3D Card Uniform Scale**: beside Lock Scale in the Size drawer and 3D
+  viewport toolbar, linking Width, Height and Scale Z. Editing one of the three,
+  or dragging the card scale handle, writes the same value to all three.
+- Everything from 0.12 remains available: live scoped MCP control, the shared
+  colour picker, split viewer panes, universal node Info windows, first-launch
+  welcome, opt-in update download, quit confirmation and the interaction
+  performance work.
+
+## Validation
+
+Windows portable package:
+
+- ZIP test, checksums, public-content scan and extracted smoke tests are
+  recorded in the release audit.
+
+Source suite:
+
+- `cargo check --all-targets` and `cargo test --all-targets`: PENDING-CI.
+
+Linux and macOS archives:
+
+- Built, tested, packaged and self-tested by the cross-platform workflow on tag
+  `v0.12.1`: PENDING-CI.
+
+---
+
 # Noda 0.12 — Public release notes
 
 Noda is a node-based floating-point compositor written in Rust. Version

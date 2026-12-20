@@ -6,8 +6,8 @@ Run on the target OS (the GitHub Actions cross-platform workflow does this):
     python3 scripts/package_unix.py --platform linux --binary target/release/noda
     python3 scripts/package_unix.py --platform macos --binary target/release/noda --adhoc-sign
 
-Linux output:  dist/Noda-Portable-<major.minor>-<label>-linux-<arch>.tar.gz
-macOS output:  dist/Noda-Portable-<major.minor>-<label>-macos-<arch>.zip
+Linux output:  dist/Noda-Portable-<version>-<label>-linux-<arch>.tar.gz
+macOS output:  dist/Noda-Portable-<version>-<label>-macos-<arch>.zip
 
 Both archives hold a single top-level folder with the executable (or
 `Noda.app`), the shipped docs, the reference comps, the HDRI fixture, the
@@ -124,8 +124,9 @@ def crate_version() -> str:
 
 
 def short_version(version: str) -> str:
-    parts = version.split(".")
-    return ".".join(parts[:2])
+    # Patch releases need their own archive names: a v0.12.1 build must not be
+    # confused with the already published v0.12 assets.
+    return version
 
 
 def arch_label() -> str:

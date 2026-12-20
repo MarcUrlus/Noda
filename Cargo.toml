@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "0.12.0"
+version = "0.12.1"
 edition = "2021"
 description = "Noda - a node-based float compositor in Rust"
 license = "MIT"

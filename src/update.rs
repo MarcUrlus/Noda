@@ -243,14 +243,14 @@ mod tests {
 
     fn release_json() -> Value {
         serde_json::json!({
-            "tag_name": "v0.12",
+            "tag_name": "v0.12.1",
             "assets": [
                 {
-                    "name": "Noda-Portable-0.12-windows-x64.zip",
+                    "name": "Noda-Portable-0.12.1-windows-x64.zip",
                     "browser_download_url": "https://example.invalid/windows.zip"
                 },
                 {
-                    "name": "Noda-Portable-0.12-linux-x86_64.tar.gz",
+                    "name": "Noda-Portable-0.12.1-linux-x86_64.tar.gz",
                     "browser_download_url": "https://example.invalid/linux.tar.gz"
                 }
             ]
@@ -261,10 +261,11 @@ mod tests {
     fn version_tuple_orders_minor_versions_numerically() {
         assert_eq!(version_tuple("v0.11"), Some((0, 11, 0)));
         assert_eq!(version_tuple("v0.12"), Some((0, 12, 0)));
+        assert_eq!(version_tuple("v0.12.1"), Some((0, 12, 1)));
         assert_eq!(version_tuple("V0.1.2-beta"), Some((0, 1, 2)));
         assert_eq!(version_tuple("junk"), None);
         assert_eq!(
-            version_tuple("v0.12"),
+            version_tuple("v0.12.1"),
             version_tuple(env!("CARGO_PKG_VERSION"))
         );
         assert!(version_tuple("v0.13") > version_tuple(env!("CARGO_PKG_VERSION")));
@@ -274,7 +275,7 @@ mod tests {
     fn find_asset_matches_the_platform_suffix() {
         let release = release_json();
         let (name, url) = find_asset(&release, "windows-x64.zip").expect("windows asset");
-        assert_eq!(name, "Noda-Portable-0.12-windows-x64.zip");
+        assert_eq!(name, "Noda-Portable-0.12.1-windows-x64.zip");
         assert_eq!(url, "https://example.invalid/windows.zip");
         assert!(find_asset(&release, "macos-arm64.zip").is_none());
     }

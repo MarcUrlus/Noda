@@ -332,6 +332,11 @@ fn node_info_text(node: &Node) -> String {
             "axis handle while it is on, writes the same value to all three. The square at the 3D ",
             "gizmo pivot always scales uniformly."
         ),
+        NodeKind::Card3D => concat!(
+            "Size drawer: Uniform Scale links Width, Height and Scale Z. Changing one of them, or ",
+            "dragging the 3D gizmo scale handle while it is on, writes the same value to all three. ",
+            "Project Ratio still controls how Width follows Height when it is enabled."
+        ),
         NodeKind::GridWarp => {
             "Edit the red mesh directly in the viewer. Right-click a point for expressions and wiggle controls."
         }
@@ -1723,14 +1728,30 @@ fn set_node_int_value(node: &mut Node, key: &str, value: i32, frame: i32, auto_k
     }
 }
 
-/// Model3D's Uniform Scale switch writes the same value to all three scale axes.
+/// Uniform Scale writes the same value to every scale control the node owns.
+/// Model3D uses Scale X/Y/Z; 3D Card uses Width, Height and the depth axis.
 /// `set_node_float` keeps each axis' own range and animation behaviour.
 fn set_uniform_scale(node: &mut Node, value: f32, frame: i32, auto_key: bool) -> bool {
+    let keys: &[&str] = if node.kind == NodeKind::Card3D {
+        &["width", "height", "scale_z"]
+    } else {
+        &["scale_x", "scale_y", "scale_z"]
+    };
     let mut changed = false;
-    for key in ["scale_x", "scale_y", "scale_z"] {
+    for key in keys {
         changed |= set_node_float(node, key, value, frame, auto_key);
     }
     changed
+}
+
+/// First scale control shown for a node with Uniform Scale, used when the
+/// switch is turned on and the three axes need to be synchronised.
+fn uniform_scale_anchor(node: &Node) -> f32 {
+    if node.kind == NodeKind::Card3D {
+        node.f("width")
+    } else {
+        node.f("scale_x")
+    }
 }
 
 /// Write an edit as a key. AutoKey starts a new animation; a parameter that
@@ -3922,8 +3943,8 @@ pub fn show(
             // The Scale lock lives in its drawer header, so its new state is
             // applied once the grid borrow ends, like the intensity lock.
             let mut scale_lock: Option<bool> = None;
-            // Model3D only: the Uniform Scale switch and a deferred scale value so
-            // all three axis parameters can be written after the grid borrow.
+            // Model3D and 3D Card: the Uniform Scale switch and a deferred
+            // scale value so all three axes can be written after the grid borrow.
             let mut uniform_scale_toggle: Option<bool> = None;
             let mut uniform_scale_value: Option<f32> = None;
             let defaults = if node.kind == NodeKind::Ofx {
@@ -3997,8 +4018,10 @@ pub fn show(
                             node.kind == NodeKind::DepthMap && !node.b("postprocessing");
                         let scale_lock_present = node.param("lock_scale").is_some();
                         let scale_lock_value = node.b("lock_scale");
-                        let uniform_scale_present = node.kind == NodeKind::Model3D
-                            && node.param("uniform_scale").is_some();
+                        let uniform_scale_present = matches!(
+                            node.kind,
+                            NodeKind::Model3D | NodeKind::Card3D
+                        ) && node.param("uniform_scale").is_some();
                         let uniform_scale_on = node.b("uniform_scale");
                         let primitive_is_file = node.kind != NodeKind::Model3D
                             || crate::engine::scene::Primitive::from_index(node.e("primitive"))
@@ -4171,13 +4194,18 @@ pub fn show(
                                         scale_lock = Some(locked);
                                     }
                                 }
-                                if uniform_scale_present && display_group == "Scale" {
+                                if uniform_scale_present
+                                    && matches!(display_group, "Scale" | "Size")
+                                {
                                     let mut unified = uniform_scale_on;
+                                    let help = if node.kind == NodeKind::Card3D {
+                                        "Link Width, Height and Scale Z. Changing one changes all three."
+                                    } else {
+                                        "Link Scale X, Y and Z. Changing one axis changes all three."
+                                    };
                                     if ui
                                         .checkbox(&mut unified, "Uniform Scale")
-                                        .on_hover_text(
-                                            "Link Scale X, Y and Z. Changing one axis changes all three.",
-                                        )
+                                        .on_hover_text(help)
                                         .changed()
                                     {
                                         uniform_scale_toggle = Some(unified);
@@ -5078,7 +5106,10 @@ pub fn show(
                         }
                         let _ = auto_key_edit(p, frame, *auto_key, &value_before);
                         if uniform_scale_on
-                            && matches!(key.as_str(), "scale_x" | "scale_y" | "scale_z")
+                            && matches!(
+                                key.as_str(),
+                                "scale_x" | "scale_y" | "scale_z" | "width" | "height"
+                            )
                         {
                             if let Value::Float(value) = p.value {
                                 uniform_scale_value = Some(value);
@@ -5184,7 +5215,7 @@ pub fn show(
                     changed = true;
                 }
                 if unified {
-                    let value = node.f("scale_x");
+                    let value = uniform_scale_anchor(node);
                     if set_uniform_scale(node, value, frame, *auto_key) {
                         changed = true;
                     }
@@ -6317,6 +6348,19 @@ mod tests {
         assert_eq!(node.f("scale_y"), 2.5);
         assert_eq!(node.f("scale_z"), 2.5);
         assert!(!set_uniform_scale(&mut node, 2.5, 4, false));
+    }
+
+    #[test]
+    fn card3d_uniform_scale_writes_width_height_and_depth() {
+        let mut node = Node::new(1, NodeKind::Card3D, "Card".into(), [0.0, 0.0]);
+        assert!(node.param("uniform_scale").is_some());
+        assert!(node.param("scale_z").is_some());
+        assert!(set_uniform_scale(&mut node, 3.0, 4, false));
+        assert_eq!(node.f("width"), 3.0);
+        assert_eq!(node.f("height"), 3.0);
+        assert_eq!(node.f("scale_z"), 3.0);
+        assert!(!set_uniform_scale(&mut node, 3.0, 4, false));
+        assert_eq!(uniform_scale_anchor(&node), 3.0);
     }
 
     #[test]
