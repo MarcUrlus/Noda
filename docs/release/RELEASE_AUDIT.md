@@ -9724,5 +9724,20 @@ Validation (Windows host):
   with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`). The ZIP was
   rebuilt after the scale-header, Uniform Scale edit and slider-travel fixes,
   then revalidated end to end.
-- Linux and macOS validation: PENDING-CI.
-- GitHub `v0.12.1` draft/publication: PENDING-CI.
+- Linux and macOS validation: Pass. Cross-platform workflow run
+  `50594939868` completed all three jobs successfully on tag `v0.12.1`:
+  Linux x86_64, macOS Apple Silicon and macOS Intel. The assets were transferred
+  server-side into the draft release by workflow `50596173274`, with GitHub
+  reporting these sizes and digests:
+  `Noda-Portable-0.12.1-linux-x86_64.tar.gz` 19,304,327 bytes,
+  `sha256:2a0d2aae365003e684c1bd85513b8bbd7762900998db79ae49d2efd8ebf34de7`;
+  `Noda-Portable-0.12.1-macos-arm64.zip` 15,921,581 bytes,
+  `sha256:f5311a08021d1b4c84af7deaf64f81a38f02dbcde4b3e72880f18db18bd676dd`;
+  `Noda-Portable-0.12.1-macos-x86_64.zip` 16,591,473 bytes,
+  `sha256:700961efd3d01129ca5265b78820e9c9798fc007a9c0af1c3ecc6eb02ef3cd14`.
+- GitHub `v0.12.1` publication: Pass. The draft was verified with all four
+  assets and the final body, then published as a public release at
+  `https://github.com/MarcUrlus/Noda/releases/tag/v0.12.1`. The published
+  release reports tag `v0.12.1`, `draft: false`, `prerelease: false`, and all
+  four asset URLs use the `/releases/download/v0.12.1/` prefix. `v0.12`
+  remains published and untouched.
