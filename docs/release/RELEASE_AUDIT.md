@@ -9796,5 +9796,35 @@ workstreams; 3D Camera Tracking, VDB and Deep compositing remain deferred and
   `noda.exe --selftest` pass; reduced-PATH
   `noda.exe --project-render Examples/PythonExpression.noda` pass
   (`id=3 frame=0 scale=1`, `logs=None`).
-- Linux and macOS validation: PENDING-CI (workflow runs on tag `v0.12.2`).
-- GitHub `v0.12.2` draft/publication: PENDING (not pushed yet).
+- Linux and macOS validation: Pass. Cross-platform workflow run `52169077487`
+  on tag `v0.12.2` completed Linux x86_64, macOS Apple Silicon and macOS Intel
+  successfully. Downloaded artifacts matched the CI log digests and each
+  internal `SHA256SUMS.txt` (129 entries, 0 mismatches):
+  `Noda-Portable-0.12.2-linux-x86_64.tar.gz` 19,235,492 bytes,
+  `sha256:85e55b16809cd998a79a73a5e3c46ea8e17dd64f2306d3c2f748c8a4bcce980a`;
+  `Noda-Portable-0.12.2-macos-arm64.zip` 15,893,288 bytes,
+  `sha256:f20a7dd1072288576c3cfad2aa3b0930a2208c3eb4890ce214ea7e308552abc4`;
+  `Noda-Portable-0.12.2-macos-x86_64.zip` 16,556,460 bytes,
+  `sha256:c1e832aa3277aa9b8159fb166953baabe0f5b58143ad2e5403a06a1de9b24b4d`.
+  Q1 gate on the tag (run `52169077500`) passed. The Q1 gate on the initial
+  master push (run `52169072586`) failed only on `viewer_latency_p95_ms=10.90`
+  against the old 10 ms ceiling on the hosted runner; the follow-up master
+  commit below raises that hosted-runner ceiling and adds a ColorCorrect fast
+  path.
+- GitHub `v0.12.2` publication: Pass. Published as a public release at
+  `https://github.com/MarcUrlus/Noda/releases/tag/v0.12.2` (release ID
+  `500013180`, `draft: false`, `prerelease: false`). All four assets are
+  attached under the `/releases/download/v0.12.2/` prefix and GitHub's reported
+  digests match the recorded SHA-256 values:
+  `Noda-Portable-0.12.2-windows-x64.zip` 82,075,916 bytes,
+  `sha256:0d9ae03af31ef2b7f6af39e50fb004853bc494e12bc924392db225db80c774c8`;
+  the Linux and macOS sizes/digests are listed above. The release body includes
+  all four hashes and the CI run IDs. `v0.12.1` remains published and
+  untouched.
+- Post-release master follow-up: added a ColorCorrect fast path (opaque
+  `straight()` without divide/re-multiply, neutral gamma without per-pixel
+  `powf`, neutral saturation without the luma pass) and raised the hosted
+  `viewer_latency_p95_ms` ceiling from 10 ms to 25 ms with the CI measurement
+  documented in `targets.toml`. This makes the default branch's Q1 gate stable
+  on hosted runners; the published `v0.12.2` tag remains the validated CI build
+  above.

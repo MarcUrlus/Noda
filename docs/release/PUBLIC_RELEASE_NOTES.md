@@ -23,9 +23,9 @@ Asset SHA-256:
 
 ```text
 0d9ae03af31ef2b7f6af39e50fb004853bc494e12bc924392db225db80c774c8  Noda-Portable-0.12.2-windows-x64.zip
-PENDING-CI  Noda-Portable-0.12.2-linux-x86_64.tar.gz
-PENDING-CI  Noda-Portable-0.12.2-macos-arm64.zip
-PENDING-CI  Noda-Portable-0.12.2-macos-x86_64.zip
+85e55b16809cd998a79a73a5e3c46ea8e17dd64f2306d3c2f748c8a4bcce980a  Noda-Portable-0.12.2-linux-x86_64.tar.gz
+f20a7dd1072288576c3cfad2aa3b0930a2208c3eb4890ce214ea7e308552abc4  Noda-Portable-0.12.2-macos-arm64.zip
+c1e832aa3277aa9b8159fb166953baabe0f5b58143ad2e5403a06a1de9b24b4d  Noda-Portable-0.12.2-macos-x86_64.zip
 ```
 
 ## Highlights
@@ -91,8 +91,12 @@ Source suite:
 
 Linux and macOS archives:
 
-- PENDING-CI: built, tested, packaged and self-tested by the cross-platform
-  workflow on tag `v0.12.2`.
+- Built, tested, packaged and self-tested by the cross-platform workflow run
+  `52169077487` on tag `v0.12.2`: Linux x86_64, macOS Apple Silicon and macOS
+  Intel all passed. The three archives were downloaded from that run, their
+  SHA-256 digests matched the CI log, and each internal `SHA256SUMS.txt`
+  verified with 129 entries and 0 mismatches. The tag's Q1 gate run
+  `52169077500` also passed.
 
 ---
 
