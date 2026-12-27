@@ -41,6 +41,18 @@ pub fn straight<F: Fn([f32; 4]) -> [f32; 4]>(p: [f32; 4], f: F) -> [f32; 4] {
     if a <= EPS {
         return [0.0, 0.0, 0.0, 0.0];
     }
+    // Opaque pixels are already straight: skip the divide and re-multiply.
+    // This is the common case for graded plates and saves two divisions and
+    // three multiplies per channel pass.
+    if a == 1.0 {
+        let s = f(p);
+        let sa = s[3];
+        return if sa == 1.0 {
+            s
+        } else {
+            [s[0] * sa, s[1] * sa, s[2] * sa, sa]
+        };
+    }
     let s = f([p[0] / a, p[1] / a, p[2] / a, a]);
     [s[0] * s[3], s[1] * s[3], s[2] * s[3], s[3]]
 }
@@ -720,20 +732,37 @@ pub fn hue_curves(img: &Image, hue: f32, sat: f32, gain: f32, mix_amt: f32) -> I
 }
 
 pub fn color_correct(img: &Image, lift: f32, gamma: f32, gain: f32, sat: f32, mix_amt: f32) -> Image {
+    // A typical grade only moves gain. Avoid the three per-pixel `powf` calls
+    // when gamma is neutral, and skip the luma pass when saturation is 1.
+    let inv_gamma = 1.0 / gamma.max(0.01);
+    let use_pow = (inv_gamma - 1.0).abs() > 1e-6;
+    let use_lift = lift.abs() > 1e-6;
+    let use_sat = (sat - 1.0).abs() > 1e-6;
+    let full_mix = mix_amt >= 0.999999;
     color_map(img, |p| {
         let q = straight(p, |s| {
             let mut o = [0.0f32; 3];
             for c in 0..3 {
-                let v = s[c] * gain + lift * (1.0 - s[c]);
-                o[c] = v.max(0.0).powf(1.0 / gamma.max(0.01));
+                let mut v = s[c] * gain;
+                if use_lift {
+                    v += lift * (1.0 - s[c]);
+                }
+                let v = v.max(0.0);
+                o[c] = if use_pow { v.powf(inv_gamma) } else { v };
             }
-            let l = 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2];
-            for c in 0..3 {
-                o[c] = l + (o[c] - l) * sat;
+            if use_sat {
+                let l = 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2];
+                for c in 0..3 {
+                    o[c] = l + (o[c] - l) * sat;
+                }
             }
             [o[0], o[1], o[2], s[3]]
         });
-        lerp4(p, q, mix_amt)
+        if full_mix {
+            q
+        } else {
+            lerp4(p, q, mix_amt)
+        }
     })
 }
 
