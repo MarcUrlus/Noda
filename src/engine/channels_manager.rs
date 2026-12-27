@@ -622,6 +622,7 @@ mod tests {
             px,
             channels: BTreeMap::new(),
             alpha_state: AlphaState::Premultiplied,
+            windows: None,
         }
     }
 

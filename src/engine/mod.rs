@@ -269,6 +269,42 @@ impl DisplayEncode {
     }
 }
 
+/// A rectangle in OpenEXR pixel coordinates. Origins may be negative and the
+/// data window may extend beyond the display window, which is how cropped
+/// plates, overscan and render regions are represented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageWindow {
+    pub x: i32,
+    pub y: i32,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl ImageWindow {
+    pub const fn new(x: i32, y: i32, width: usize, height: usize) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn is_valid(self) -> bool {
+        self.width > 0 && self.height > 0
+    }
+}
+
+/// The two independent EXR windows carried by an image. The pixel buffer is
+/// the data window; the display window only defines where that buffer sits in
+/// the full frame. Ordinary operators that allocate a new buffer drop this
+/// metadata, while pass-through nodes and FileOut preserve it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageWindows {
+    pub data: ImageWindow,
+    pub display: ImageWindow,
+}
+
 #[derive(Clone, Debug)]
 pub struct Image {
     pub w: usize,
@@ -282,6 +318,9 @@ pub struct Image {
     /// Alpha convention of the RGB planes. Defaults to premultiplied so every
     /// existing buffer keeps its historical interpretation.
     pub alpha_state: AlphaState,
+    /// Optional EXR data/display window pair. `None` means the buffer is a
+    /// full-frame image anchored at `(0, 0)`.
+    pub windows: Option<ImageWindows>,
 }
 
 impl Image {
@@ -292,6 +331,7 @@ impl Image {
             px: vec![[0.0; 4]; w.max(1) * h.max(1)],
             channels: BTreeMap::new(),
             alpha_state: AlphaState::Premultiplied,
+            windows: None,
         }
     }
 

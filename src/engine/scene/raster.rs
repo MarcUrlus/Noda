@@ -324,6 +324,7 @@ pub fn rasterise_projected(
         px,
         channels: Default::default(),
         alpha_state: crate::engine::AlphaState::Premultiplied,
+        windows: None,
     }
 }
 
@@ -2341,6 +2342,7 @@ mod tests {
             px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
             channels: Default::default(),
             alpha_state: crate::engine::AlphaState::Premultiplied,
+            windows: None,
         })
     }
 

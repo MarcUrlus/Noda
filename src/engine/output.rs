@@ -604,6 +604,12 @@ fn write_exr(img: &Image, path: &str, half: bool) -> std::result::Result<(), Str
     // inference pass. Skip malformed sidecars rather than writing a short
     // channel that would make the whole file invalid.
     for (name, samples) in &img.channels {
+        // The main RGBA planes are always written above. A loaded EXR also
+        // keeps its own R/G/B/A in the sidecar map, so writing them again
+        // would create duplicate channel names in the output file.
+        if name.is_empty() || matches!(name.as_str(), "R" | "G" | "B" | "A") {
+            continue;
+        }
         if samples.len() != img.w * img.h {
             continue;
         }
@@ -615,13 +621,41 @@ fn write_exr(img: &Image, path: &str, half: bool) -> std::result::Result<(), Str
         list.push(AnyChannel::new(name.as_str(), channel));
     }
     let channels = AnyChannels::sort(SmallVec::from_vec(list));
+    // A data window describes the pixel buffer. Ignore stale metadata if an
+    // operator resized the buffer without rewriting the window pair.
+    let windows = img.windows.filter(|windows| {
+        windows.data.width == img.w
+            && windows.data.height == img.h
+            && windows.data.is_valid()
+            && windows.display.is_valid()
+    });
+    let mut attrs = LayerAttributes::default();
+    if let Some(windows) = windows {
+        attrs = attrs.with_position(Vec2(windows.data.x, windows.data.y));
+    }
+    let alpha_state = match img.alpha_state {
+        crate::engine::AlphaState::Premultiplied => "premultiplied",
+        crate::engine::AlphaState::Straight => "straight",
+        crate::engine::AlphaState::Opaque => "opaque",
+    };
+    attrs.other.insert(
+        Text::from(super::exr_io::ALPHA_STATE_ATTRIBUTE),
+        AttributeValue::Text(Text::from(alpha_state)),
+    );
     let layer = Layer::new(
         (img.w, img.h),
-        LayerAttributes::default(),
+        attrs,
         Encoding::FAST_LOSSLESS,
         channels,
     );
-    exr::image::Image::from_layer(layer)
+    let mut image = exr::image::Image::from_layer(layer);
+    if let Some(windows) = windows {
+        image.attributes.display_window = IntegerBounds {
+            position: Vec2(windows.display.x, windows.display.y),
+            size: Vec2(windows.display.width, windows.display.height),
+        };
+    }
+    image
         .write()
         .to_file(path)
         .map_err(|e| e.to_string())
@@ -954,6 +988,113 @@ mod tests {
         let p = back.pixel_at(1, 1);
         assert!((p[0] - 0.125).abs() < 0.001);
         assert!((p[1] - 0.5).abs() < 0.001);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn exr_round_trips_independent_data_and_display_windows() {
+        use crate::engine::{ImageWindow, ImageWindows};
+
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("noda_windows.exr");
+        let mut img = Image::filled(2, 1, [0.25, 0.125, 0.0, 0.5]);
+        let windows = ImageWindows {
+            data: ImageWindow::new(-2, 5, 2, 1),
+            display: ImageWindow::new(-4, 0, 8, 6),
+        };
+        img.windows = Some(windows);
+
+        write_still(&img, path.to_str().unwrap(), OutputFormat::Exr32, 0.0, 1.0).unwrap();
+        let back = crate::engine::exr_io::load(path.to_str().unwrap(), None, true).unwrap();
+
+        assert_eq!((back.w, back.h), (2, 1));
+        assert_eq!(back.windows, Some(windows));
+        assert_eq!(back.pixel_at(0, 0), [0.25, 0.125, 0.0, 0.5]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn exr_alpha_state_round_trips_and_premultiplies_straight_once() {
+        use crate::engine::AlphaState;
+
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("noda_alpha_state.exr");
+        let p = path.to_str().unwrap();
+
+        let straight = Image::filled(2, 1, [0.8, 0.4, 0.2, 0.5]).with_alpha_state(AlphaState::Straight);
+        write_still(&straight, p, OutputFormat::Exr32, 0.0, 1.0).unwrap();
+
+        let raw = crate::engine::exr_io::load(p, None, false).unwrap();
+        assert_eq!(raw.alpha_state, AlphaState::Straight);
+        assert_eq!(raw.pixel_at(0, 0), [0.8, 0.4, 0.2, 0.5]);
+
+        let converted = crate::engine::exr_io::load(p, None, true).unwrap();
+        assert_eq!(converted.alpha_state, AlphaState::Premultiplied);
+        assert!((converted.pixel_at(0, 0)[0] - 0.4).abs() < 1.0e-6);
+        assert!((converted.pixel_at(0, 0)[1] - 0.2).abs() < 1.0e-6);
+        assert!((converted.pixel_at(0, 0)[2] - 0.1).abs() < 1.0e-6);
+        assert_eq!(converted.pixel_at(0, 0)[3], 0.5);
+
+        let premultiplied = Image::filled(2, 1, [0.4, 0.2, 0.1, 0.5]);
+        write_still(&premultiplied, p, OutputFormat::Exr32, 0.0, 1.0).unwrap();
+        let back = crate::engine::exr_io::load(p, None, true).unwrap();
+        assert_eq!(back.alpha_state, AlphaState::Premultiplied);
+        assert!((back.pixel_at(0, 0)[0] - 0.4).abs() < 1.0e-6);
+        assert!((back.pixel_at(0, 0)[1] - 0.2).abs() < 1.0e-6);
+        assert!((back.pixel_at(0, 0)[2] - 0.1).abs() < 1.0e-6);
+        assert_eq!(back.pixel_at(0, 0)[3], 0.5);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn exr_writer_does_not_duplicate_rgba_channels_from_the_sidecar() {
+        use exr::prelude::*;
+
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("noda_no_duplicate_rgba.exr");
+        let p = path.to_str().unwrap();
+        let mut img = crate::engine::Image::filled(1, 1, [0.1, 0.2, 0.3, 0.4]);
+        for (name, value) in [("R", 9.0f32), ("G", 8.0), ("B", 7.0), ("A", 6.0)] {
+            img.channels.insert(name.into(), vec![value]);
+        }
+        img.channels.insert("depth.Z".into(), vec![0.5]);
+
+        write_still(&img, p, OutputFormat::Exr32, 0.0, 1.0).unwrap();
+        let file = read()
+            .no_deep_data()
+            .largest_resolution_level()
+            .all_channels()
+            .all_layers()
+            .all_attributes()
+            .from_file(p)
+            .unwrap();
+        let names: Vec<String> = file.layer_data[0]
+            .channel_data
+            .list
+            .iter()
+            .map(|channel| channel.name.to_string())
+            .collect();
+        for name in ["R", "G", "B", "A"] {
+            assert_eq!(
+                names.iter().filter(|candidate| candidate.as_str() == name).count(),
+                1,
+                "{name} must be written exactly once: {names:?}"
+            );
+        }
+        assert!(names.contains(&"depth.Z".to_string()));
+
+        let back = crate::engine::exr_io::load(p, None, false).unwrap();
+        assert_eq!(back.pixel_at(0, 0), [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(back.channels.get("depth.Z").unwrap(), &vec![0.5]);
         std::fs::remove_file(path).unwrap();
     }
 
