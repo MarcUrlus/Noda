@@ -7,9 +7,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::engine::{AlphaState, Image};
+use crate::engine::{AlphaState, Image, ImageWindow, ImageWindows};
 use exr::meta::attribute::AttributeValue;
 use exr::prelude::*;
+
+/// Custom header attribute used to round-trip Noda's alpha convention. OpenEXR
+/// has no standard flag for associated versus straight RGB, so external files
+/// are treated as associated (the usual render convention) and Noda-written
+/// files carry the exact state.
+pub(crate) const ALPHA_STATE_ATTRIBUTE: &str = "nodaAlphaState";
 
 type LayerData = exr::image::Layer<exr::image::AnyChannels<exr::image::FlatSamples>>;
 type ChannelData = exr::image::AnyChannel<exr::image::FlatSamples>;
@@ -156,6 +162,46 @@ fn samples(channel: &ChannelData) -> Vec<f32> {
     channel.sample_data.values_as_f32().collect()
 }
 
+fn layer_windows(image: &ExrImage, layer: &LayerData) -> ImageWindows {
+    let position = layer.attributes.layer_position;
+    let display = image.attributes.display_window;
+    ImageWindows {
+        data: ImageWindow::new(
+            position.x(),
+            position.y(),
+            layer.size.x(),
+            layer.size.y(),
+        ),
+        display: ImageWindow::new(
+            display.position.x(),
+            display.position.y(),
+            display.size.x(),
+            display.size.y(),
+        ),
+    }
+}
+
+fn stored_alpha_state(image: &ExrImage, layer: &LayerData) -> Option<AlphaState> {
+    let read = |attrs: &std::collections::HashMap<Text, AttributeValue>| {
+        attrs.iter().find_map(|(key, value)| {
+            if key.to_string() != ALPHA_STATE_ATTRIBUTE {
+                return None;
+            }
+            match value {
+                AttributeValue::Text(text) => Some(text.to_string()),
+                _ => None,
+            }
+        })
+    };
+    let value = read(&layer.attributes.other).or_else(|| read(&image.attributes.other))?;
+    match value.to_ascii_lowercase().as_str() {
+        "premultiplied" | "associated" => Some(AlphaState::Premultiplied),
+        "straight" | "unassociated" => Some(AlphaState::Straight),
+        "opaque" => Some(AlphaState::Opaque),
+        _ => None,
+    }
+}
+
 fn find_channel<'a>(image: &'a ExrImage, name: &str) -> Option<(&'a LayerData, &'a ChannelData)> {
     for layer in &image.layer_data {
         for channel in &layer.channel_data.list {
@@ -172,6 +218,10 @@ fn find_channel<'a>(image: &'a ExrImage, name: &str) -> Option<(&'a LayerData, &
 /// `R`, `G` and `B` is used as the image. Otherwise the requested channel is
 /// returned as a linear greyscale image with opaque alpha. In both cases the
 /// returned Image carries every qualified float channel in its sidecar map.
+///
+/// `premultiply` converts straight source RGB to associated alpha. EXR files
+/// without a Noda alpha-state attribute are assumed associated, so reading a
+/// normal rendered EXR never multiplies RGB by alpha a second time.
 pub fn load(path: &str, channel: Option<&str>, premultiply: bool) -> std::result::Result<Image, String> {
     let image = read_image(path)?;
     let channel = channel.map(str::trim).filter(|s| !s.is_empty());
@@ -214,21 +264,22 @@ fn rgba(image: &ExrImage, premultiply: bool) -> std::result::Result<Image, Strin
         let bs = samples(b);
         let (w, h) = (layer.size.x(), layer.size.y());
         let mut out = Image::new(w, h);
-        if alpha.is_some() {
-            out.alpha_state = if premultiply {
-                AlphaState::Premultiplied
-            } else {
-                AlphaState::Straight
-            };
+        out.windows = Some(layer_windows(image, layer));
+        let source_state = stored_alpha_state(image, layer).unwrap_or(AlphaState::Premultiplied);
+        let multiply = alpha.is_some() && premultiply && source_state == AlphaState::Straight;
+        out.alpha_state = if alpha.is_none() {
+            AlphaState::Opaque
+        } else if multiply {
+            AlphaState::Premultiplied
         } else {
-            out.alpha_state = AlphaState::Opaque;
-        }
+            source_state
+        };
         for (i, p) in out.px.iter_mut().enumerate() {
             let a = alpha
                 .as_ref()
                 .and_then(|v| v.get(i).copied())
                 .unwrap_or(1.0);
-            let k = if premultiply { a } else { 1.0 };
+            let k = if multiply { a } else { 1.0 };
             *p = [
                 rs.get(i).copied().unwrap_or(0.0) * k,
                 gs.get(i).copied().unwrap_or(0.0) * k,
@@ -247,6 +298,7 @@ fn extract_channel(image: &ExrImage, name: &str) -> std::result::Result<Image, S
     let values = samples(channel);
     let (w, h) = (layer.size.x(), layer.size.y());
     let mut out = Image::new(w, h).with_alpha_state(AlphaState::Opaque);
+    out.windows = Some(layer_windows(image, layer));
     for (i, p) in out.px.iter_mut().enumerate() {
         let v = values.get(i).copied().unwrap_or(0.0);
         *p = [v, v, v, 1.0];
@@ -387,20 +439,22 @@ pub fn resolve_ids(set: &CryptomatteSet, selection: &str) -> Vec<f32> {
 fn crypto_planes(
     path: &str,
     set: &CryptomatteSet,
-) -> std::result::Result<(usize, usize, Vec<Vec<f32>>), String> {
+) -> std::result::Result<(usize, usize, Vec<Vec<f32>>, ImageWindows), String> {
     let image = read_image(path)?;
     let mut arrays = Vec::with_capacity(set.channels.len());
     let mut size = None;
+    let mut windows = None;
     for name in &set.channels {
         let (layer, channel) = find_channel(&image, name)
             .ok_or_else(|| format!("no EXR channel '{}'", name))?;
         if size.is_none() {
             size = Some((layer.size.x(), layer.size.y()));
+            windows = Some(layer_windows(&image, layer));
         }
         arrays.push(samples(channel));
     }
     let (w, h) = size.ok_or_else(|| "Cryptomatte set has no channels".to_string())?;
-    Ok((w, h, arrays))
+    Ok((w, h, arrays, windows.unwrap()))
 }
 
 /// Sum the coverage of the selected IDs at every pixel. The result is a
@@ -410,8 +464,9 @@ pub fn decode_matte(
     set: &CryptomatteSet,
     selected: &[f32],
 ) -> std::result::Result<Image, String> {
-    let (w, h, arrays) = crypto_planes(path, set)?;
+    let (w, h, arrays, windows) = crypto_planes(path, set)?;
     let mut out = Image::new(w, h);
+    out.windows = Some(windows);
     for (i, pixel) in out.px.iter_mut().enumerate() {
         let mut coverage = 0.0f32;
         for pair in arrays.chunks_exact(4) {
@@ -450,8 +505,9 @@ pub fn id_color(id: f32) -> [f32; 3] {
 /// This is the immediate "combined" view shown when a Cryptomatte node is
 /// connected but no object has been selected yet.
 pub fn decode_combined(path: &str, set: &CryptomatteSet) -> std::result::Result<Image, String> {
-    let (w, h, arrays) = crypto_planes(path, set)?;
+    let (w, h, arrays, windows) = crypto_planes(path, set)?;
     let mut out = Image::new(w, h);
+    out.windows = Some(windows);
     for (i, pixel) in out.px.iter_mut().enumerate() {
         let mut best_coverage = 0.0f32;
         let mut best_id = 0.0f32;
@@ -480,7 +536,7 @@ pub fn pick_id_at(
     u: f32,
     v: f32,
 ) -> std::result::Result<Option<f32>, String> {
-    let (w, h, arrays) = crypto_planes(path, set)?;
+    let (w, h, arrays, _) = crypto_planes(path, set)?;
     if w == 0 || h == 0 {
         return Ok(None);
     }
@@ -636,6 +692,83 @@ mod tests {
 
         assert!(names.contains(&"depth.R".to_string()));
         assert!(names.contains(&"depth.Z".to_string()));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn write_windowed_sample(path: &PathBuf) {
+        let channels = AnyChannels::sort(SmallVec::from_vec(vec![
+            AnyChannel::new("R", FlatSamples::F32(vec![0.25, 0.5])),
+            AnyChannel::new("G", FlatSamples::F32(vec![0.125, 0.25])),
+            AnyChannel::new("B", FlatSamples::F32(vec![0.0, 0.0])),
+            AnyChannel::new("A", FlatSamples::F32(vec![0.5, 1.0])),
+        ]));
+        let attrs = LayerAttributes::default().with_position(Vec2(-2, 5));
+        let layer = Layer::new((2, 1), attrs, Encoding::FAST_LOSSLESS, channels);
+        let mut image = exr::image::Image::from_layer(layer);
+        image.attributes.display_window = IntegerBounds {
+            position: Vec2(-4, 0),
+            size: Vec2(8, 6),
+        };
+        image
+            .write()
+            .to_file(path)
+            .expect("write windowed test EXR");
+    }
+
+    #[test]
+    fn external_exr_keeps_associated_rgb_and_window_metadata() {
+        let path = sample_file("associated_windows");
+        write_windowed_sample(&path);
+        let p = path.to_str().unwrap();
+
+        let img = load(p, None, true).unwrap();
+        assert_eq!((img.w, img.h), (2, 1));
+        assert_eq!(img.alpha_state, AlphaState::Premultiplied);
+        assert_eq!(img.pixel_at(0, 0), [0.25, 0.125, 0.0, 0.5]);
+        assert_eq!(img.pixel_at(1, 0), [0.5, 0.25, 0.0, 1.0]);
+        assert_eq!(
+            img.windows,
+            Some(ImageWindows {
+                data: ImageWindow::new(-2, 5, 2, 1),
+                display: ImageWindow::new(-4, 0, 8, 6),
+            })
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn file_in_default_premultiply_reads_an_associated_exr_once() {
+        use crate::engine::Renderer;
+        use crate::model::{Format, Graph, NodeKind, Value};
+
+        let path = sample_file("associated_file_in");
+        write_windowed_sample(&path);
+        let p = path.to_str().unwrap();
+
+        let mut g = Graph::new();
+        let file = g.add_node(NodeKind::FileIn, [0.0, 0.0]);
+        g.node_mut(file).unwrap().param_mut("path").unwrap().value =
+            Value::Text(p.into());
+
+        let fmt = Format {
+            width: 2,
+            height: 1,
+            ..Format::default()
+        };
+        let out = Renderer::new().render(&g, file, 0, &fmt).unwrap();
+        assert_eq!(out.alpha_state, AlphaState::Premultiplied);
+        assert_eq!(
+            out.pixel_at(0, 0),
+            [0.25, 0.125, 0.0, 0.5],
+            "FileIn's default Premultiply must not multiply associated EXR RGB twice"
+        );
+        assert_eq!(
+            out.windows,
+            Some(ImageWindows {
+                data: ImageWindow::new(-2, 5, 2, 1),
+                display: ImageWindow::new(-4, 0, 8, 6),
+            })
+        );
         std::fs::remove_file(path).unwrap();
     }
 

@@ -12,12 +12,15 @@
 # harness is deliberately single-sample/p95-based, so a small CPU steal can
 # otherwise fail an otherwise healthy build.
 graph_eval_p95_ms = 250
-# p95 of a warm-cache render, used as the CPU-side viewer latency proxy.
+# p95 of editing the last node before the Viewer (ColorCorrect gain),
+# invalidating its branch and re-rendering with the upstream cache warm.
+# CPU-side slider-drag cost; UI paint and GPU display are excluded.
 viewer_latency_p95_ms = 10
-# p95 of a warm-cache render (cache reuse path).
+# p95 of repeated renders of the same node on a populated renderer (cache hit).
 cache_reuse_p95_ms = 10
 # Single cold full-frame render on the reference scene. Same hosted-runner
 # allowance as graph_eval above (127.88 ms observed on GitHub Actions).
 full_frame_render_ms = 250
-# Peak render-cache bytes during the benchmark.
+# Peak Renderer::cache_bytes during the benchmark (render cache only; excludes
+# decoded file cache, GPU textures and process overhead).
 memory_peak_bytes = 62914560

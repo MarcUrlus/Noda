@@ -124,8 +124,8 @@ def crate_version() -> str:
 
 
 def short_version(version: str) -> str:
-    # Patch releases need their own archive names: a v0.12.1 build must not be
-    # confused with the already published v0.12 assets.
+    # Patch releases need their own archive names so a new build cannot be
+    # confused with already published assets from an earlier version.
     return version
 
 

@@ -1,6 +1,6 @@
 # Noda — Mode d’emploi
 
-*Manuel utilisateur — version 0.12.1. Les noms de nodes et de paramètres
+*Manuel utilisateur — version 0.12.2. Les noms de nodes et de paramètres
 conservent leur libellé exact de l’interface anglaise ; les descriptions sont
 en français. La version anglaise se trouve dans [`docs/user-manual-en.md`](user-manual-en.md).*
 
@@ -1097,7 +1097,7 @@ haut.
 
 ## 7. Pilotage MCP en direct
 
-Noda 0.12.1 contient un serveur MCP dans tous les builds normaux. Il est désactivé
+Noda 0.12.2 contient un serveur MCP dans tous les builds normaux. Il est désactivé
 par défaut ; activez-le dans **Edit > Preferences > Live Control (MCP)**. Le
 serveur écoute uniquement `127.0.0.1` et utilise Streamable HTTP/JSON-RPC à
 l’adresse `http://127.0.0.1:7654/mcp`. Définissez un jeton bearer avant

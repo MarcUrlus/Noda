@@ -443,6 +443,7 @@ mod tests {
             px: Vec::new(),
             channels: Default::default(),
             alpha_state: crate::engine::AlphaState::Premultiplied,
+            windows: None,
         };
         assert!(estimate(&img, &[], &ProceduralParams::default()).is_empty());
     }

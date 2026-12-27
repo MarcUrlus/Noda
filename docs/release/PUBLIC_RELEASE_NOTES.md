@@ -1,3 +1,101 @@
+# Noda 0.12.2 — Public release notes
+
+Noda is a node-based floating-point compositor written in Rust. Version
+**0.12.2** is a patch release on top of 0.12.1: compositing/EXR fidelity
+corrections from the audit, measured interaction performance work, and no new
+gated workstreams. The already published `v0.12.1` release is left untouched.
+
+## Assets
+
+| Platform | Asset |
+| --- | --- |
+| Windows x64 (portable ZIP) | `Noda-Portable-0.12.2-windows-x64.zip` |
+| Linux x86_64 (tarball) | `Noda-Portable-0.12.2-linux-x86_64.tar.gz` |
+| macOS Apple Silicon (ZIP with `Noda.app`) | `Noda-Portable-0.12.2-macos-arm64.zip` |
+| macOS Intel (ZIP with `Noda.app`) | `Noda-Portable-0.12.2-macos-x86_64.zip` |
+
+The patch version is part of every archive name, so these assets cannot be
+confused with the `0.12` or `0.12.1` files. The Linux and macOS archives are
+built by the `.github/workflows/cross-platform.yml` workflow on tag `v0.12.2`.
+Every archive carries its own `SHA256SUMS.txt`.
+
+Asset SHA-256:
+
+```text
+0d9ae03af31ef2b7f6af39e50fb004853bc494e12bc924392db225db80c774c8  Noda-Portable-0.12.2-windows-x64.zip
+PENDING-CI  Noda-Portable-0.12.2-linux-x86_64.tar.gz
+PENDING-CI  Noda-Portable-0.12.2-macos-arm64.zip
+PENDING-CI  Noda-Portable-0.12.2-macos-x86_64.zip
+```
+
+## Highlights
+
+- **HDR-correct Merge (CPU)**: Merge Over and Plus no longer clamp scene-linear
+  RGB to alpha. HDR highlights, negative values and additive emission at zero
+  alpha survive a merge; only alpha is clamped to `[0, 1]`. The GPU preview
+  Over shader already behaved this way, restoring CPU/GPU parity.
+- **Merge/Mix GPU parity**: the GPU preview now converts `Straight` inputs to
+  associated alpha before Merge Over, and clamps Strength and Fade to the same
+  `[0, 1]` range as the CPU path.
+- **ZCompose bounds**: depth lookups outside a layer now return far depth
+  instead of indexing out of bounds, fixing panics when foreground and
+  background have different sizes.
+- **EXR alpha fidelity**: associated EXR plates are no longer premultiplied a
+  second time on read. Noda-written EXRs carry a `nodaAlphaState` attribute
+  (`premultiplied`, `straight`, `opaque`); external EXRs without it are treated
+  as associated, and `Straight` sources are converted once only when FileIn
+  asks for premultiplication.
+- **EXR windows and channels**: independent `dataWindow` and `displayWindow`
+  origins and extents (including negative coordinates and overscan) are read
+  and written back unchanged through FileIn, FileOut, pass-through nodes and
+  Cryptomatte outputs. The EXR writer no longer duplicates `R/G/B/A` sidecar
+  entries while keeping auxiliary passes such as `depth.Z`.
+- **Interaction performance**: removed two full-frame image copies performed
+  for every node with default Strength and no mask; Merge/Mix/KeyMix now borrow
+  already-premultiplied inputs instead of cloning both plates; checkpoint
+  invalidation only drops snapshots at the edited node and downstream, keeping
+  upstream or independent static prefixes; the Viewer GPU preview reuses its
+  float textures/framebuffers across frames and uploads pixels zero-copy.
+- **Honest benchmark**: `viewer_latency_p95_ms` now measures a real parameter
+  edit plus branch invalidation and re-render with the upstream cache warm,
+  instead of reporting a 0 ms cache hit. The report states that
+  `memory_peak_bytes` covers the render cache only. On the development
+  workstation (release bench, 1280×720): cold graph evaluation p95 51.17 ms,
+  viewer edit p95 3.87 ms, full-frame render 54.73 ms, render cache peak
+  58,982,400 bytes, status `pass`.
+- **Scope**: 3D Camera Tracking, VDB volumes and Deep compositing remain
+  deferred to later releases. `CameraTracker3D` and `VdbIn` are still gated off;
+  Deep EXR is not part of this build.
+
+## Validation
+
+Windows portable package:
+
+- Local build passed: `cargo build --release --locked --bin noda`, shortcut
+  sheet check (28 core bindings), public-content scan clean, 187 package files
+  plus `SHA256SUMS.txt`, 188 ZIP entries with no backslashes or directory
+  entries. Fresh extraction: `sha256sum -c SHA256SUMS.txt` 0 mismatches,
+  reduced-PATH `noda.exe --selftest` passed, and reduced-PATH
+  `noda.exe --project-render Examples/PythonExpression.noda` passed
+  (`id=3 frame=0 scale=1`, `logs=None`). ZIP SHA-256:
+  `0d9ae03af31ef2b7f6af39e50fb004853bc494e12bc924392db225db80c774c8`.
+
+Source suite:
+
+- `cargo check --all-targets` passed. `cargo test --lib --bins --tests`:
+  1481 library tests, 3 binary tests and 4 integration tests passed, 7
+  ignored, 0 failed. `cargo bench --bench interaction` (release bench):
+  `status: pass`, `graph_eval_p95_ms=51.17`, `viewer_latency_p95_ms=3.87`,
+  `cache_reuse_p95_ms=0.00`, `full_frame_render_ms=54.73`,
+  `memory_peak_bytes=58982400`.
+
+Linux and macOS archives:
+
+- PENDING-CI: built, tested, packaged and self-tested by the cross-platform
+  workflow on tag `v0.12.2`.
+
+---
+
 # Noda 0.12.1 — Public release notes
 
 Noda is a node-based floating-point compositor written in Rust. Version
@@ -70,7 +168,8 @@ Linux and macOS archives:
 
 - Built, tested, packaged and self-tested by cross-platform workflow run
   `50594939868` on tag `v0.12.1`: Linux x86_64, macOS Apple Silicon and macOS
-  Intel all passed.
+  Intel all passed. The three archives were transferred into the release by
+  run `50596173274` and their SHA-256 digests verified.
 
 ---
 

@@ -730,6 +730,7 @@ mod tests {
             px: fg_px,
             alpha_state: super::super::AlphaState::Premultiplied,
             channels: Default::default(),
+            windows: None,
         };
         let clean = Image::filled(2, 1, [0.0, 1.0, 0.0, 1.0]);
         let inside = Image {
@@ -738,6 +739,7 @@ mod tests {
             px: vec![[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]],
             alpha_state: super::super::AlphaState::Premultiplied,
             channels: Default::default(),
+            windows: None,
         };
         let mut p = key_params();
         p.alpha_bias = [0.5; 4];

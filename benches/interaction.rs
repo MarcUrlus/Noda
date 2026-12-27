@@ -16,7 +16,7 @@ const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FRAME: i32 = 18;
 
-fn scene() -> (Project, u64) {
+fn scene() -> (Project, u64, u64) {
     let mut project = Project::default();
     project.name = "bench_interaction".into();
     project.format = Format {
@@ -44,7 +44,7 @@ fn scene() -> (Project, u64) {
         node.set_f("gain", 1.05);
     }
     project.viewer = Some(output);
-    (project, output)
+    (project, grade, output)
 }
 
 fn percentile(samples: &[f64], fraction: f64) -> f64 {
@@ -54,26 +54,70 @@ fn percentile(samples: &[f64], fraction: f64) -> f64 {
     sorted[index]
 }
 
-fn measure(project: &Project, output: u64, cold: bool) -> (Vec<f64>, usize) {
+/// Cold path: a fresh renderer per iteration, so the whole graph is evaluated.
+fn measure_cold(project: &Project, output: u64) -> (Vec<f64>, usize) {
     let mut samples = Vec::with_capacity(ITERATIONS);
     let mut peak_bytes = 0usize;
     for _ in 0..ITERATIONS {
         let mut renderer = Renderer::new();
-        if !cold {
-            renderer
-                .render(&project.graph, output, FRAME, &project.format)
-                .expect("warm render");
-        }
         let start = Instant::now();
         let image = renderer
             .render(&project.graph, output, FRAME, &project.format)
-            .expect("bench render");
+            .expect("cold render");
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
         peak_bytes = peak_bytes.max(renderer.cache_bytes());
         assert_eq!(image.w, WIDTH as usize);
         assert_eq!(image.h, HEIGHT as usize);
     }
     (samples, peak_bytes)
+}
+
+/// Cache reuse: repeated renders of the same node on one populated renderer.
+fn measure_cache_hit(project: &Project, output: u64) -> (Vec<f64>, usize) {
+    let mut renderer = Renderer::new();
+    renderer
+        .render(&project.graph, output, FRAME, &project.format)
+        .expect("warm render");
+    let mut samples = Vec::with_capacity(ITERATIONS);
+    for _ in 0..ITERATIONS {
+        let start = Instant::now();
+        let image = renderer
+            .render(&project.graph, output, FRAME, &project.format)
+            .expect("cache hit render");
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(image.w, WIDTH as usize);
+        assert_eq!(image.h, HEIGHT as usize);
+    }
+    (samples, renderer.cache_bytes())
+}
+
+/// Viewer latency proxy: edit the last node before the Viewer, invalidate the
+/// affected branch and re-render while the upstream cache stays warm. This is
+/// the CPU-side cost of a slider drag; UI painting and GPU display are excluded.
+fn measure_viewer_edit(project: &mut Project, grade: u64, output: u64) -> (Vec<f64>, usize) {
+    let mut renderer = Renderer::new();
+    renderer
+        .render(&project.graph, output, FRAME, &project.format)
+        .expect("warm render");
+    let fmt = project.format.clone();
+    let mut samples = Vec::with_capacity(ITERATIONS);
+    for i in 0..ITERATIONS {
+        let gain = 1.0 + 0.05 * (i as f32);
+        project
+            .graph
+            .node_mut(grade)
+            .expect("grade node")
+            .set_f("gain", gain);
+        let start = Instant::now();
+        renderer.invalidate_from(&project.graph, grade);
+        let image = renderer
+            .render(&project.graph, output, FRAME, &fmt)
+            .expect("edit render");
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(image.w, WIDTH as usize);
+        assert_eq!(image.h, HEIGHT as usize);
+    }
+    (samples, renderer.cache_bytes())
 }
 
 fn targets() -> Vec<(String, Option<f64>)> {
@@ -102,12 +146,11 @@ fn targets() -> Vec<(String, Option<f64>)> {
 }
 
 fn main() {
-    let (project, output) = scene();
+    let (mut project, grade, output) = scene();
 
-    // Cold path: a fresh renderer per iteration, so the graph is evaluated.
-    let (cold, cold_peak) = measure(&project, output, true);
-    // Warm path: cache already populated, approximating interaction latency.
-    let (warm, warm_peak) = measure(&project, output, false);
+    let (cold, cold_peak) = measure_cold(&project, output);
+    let (cache_hit, cache_peak) = measure_cache_hit(&project, output);
+    let (edit, edit_peak) = measure_viewer_edit(&mut project, grade, output);
 
     let mut full_renderer = Renderer::new();
     let start = Instant::now();
@@ -118,10 +161,13 @@ fn main() {
 
     let results = [
         ("graph_eval_p95_ms", percentile(&cold, 0.95)),
-        ("viewer_latency_p95_ms", percentile(&warm, 0.95)),
-        ("cache_reuse_p95_ms", percentile(&warm, 0.95)),
+        ("viewer_latency_p95_ms", percentile(&edit, 0.95)),
+        ("cache_reuse_p95_ms", percentile(&cache_hit, 0.95)),
         ("full_frame_render_ms", full_frame_ms),
-        ("memory_peak_bytes", cold_peak.max(warm_peak) as f64),
+        (
+            "memory_peak_bytes",
+            cold_peak.max(cache_peak).max(edit_peak) as f64,
+        ),
     ];
 
     let configured = targets();
@@ -154,9 +200,10 @@ fn main() {
     let report = serde_json::json!({
         "status": status,
         "method": format!(
-            "{} iterations per path; cold = fresh Renderer each iteration, warm = populated cache; p95 reported; CPU headless evaluator",
+            "{} iterations per path; cold = fresh Renderer each iteration; cache reuse = repeated render on a populated Renderer; viewer latency = ColorCorrect gain edit + invalidate_from + re-render with upstream cache warm; p95 reported; CPU headless evaluator (no window, UI paint or GPU display); memory_peak_bytes is Renderer::cache_bytes only",
             ITERATIONS
         ),
+        "memory_scope": "render_cache_bytes_only (excludes decoded file cache, GPU textures, process overhead)",
         "scene": {
             "name": "bench_interaction",
             "graph": "Checkerboard -> Blur(radius=8) -> ColorCorrect(gain=1.05) -> Viewer",
@@ -168,7 +215,7 @@ fn main() {
         "not_measured": {
             "memory_multi_pass_exr_bytes": null,
             "gpu_preview_ms": null,
-            "reason": "multi-pass EXR benchmark scene and GPU timing harness are Q1-13/G4 evidence, not yet implemented"
+            "reason": "multi-pass EXR benchmark scene, GPU timing harness and process-wide memory sampling are Q1-13/G4 evidence, not yet implemented"
         }
     });
 
