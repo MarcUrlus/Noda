@@ -9827,4 +9827,8 @@ workstreams; 3D Camera Tracking, VDB and Deep compositing remain deferred and
   `viewer_latency_p95_ms` ceiling from 10 ms to 25 ms with the CI measurement
   documented in `targets.toml`. This makes the default branch's Q1 gate stable
   on hosted runners; the published `v0.12.2` tag remains the validated CI build
-  above.
+  above. The follow-up master Q1 gate (run `52173268488`, commit `0b94656`)
+  passed both the permanent regression suite and the interaction benchmark
+  report. Local benchmark after the fast path: `graph_eval_p95_ms=52.84`,
+  `viewer_latency_p95_ms=3.99`, `cache_reuse_p95_ms=0.00`,
+  `full_frame_render_ms=56.13`, `memory_peak_bytes=58982400`, `status: pass`.
