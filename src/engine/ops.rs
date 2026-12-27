@@ -315,6 +315,9 @@ pub fn glow(img: &Image, threshold: f32, radius: f32, gain: f32) -> Image {
 
 /// Merge two premultiplied images. Modes 0-4 are Porter-Duff operators;
 /// 5-17 are separable blend modes using the W3C compositing formula.
+/// Over and Plus keep scene-linear RGB unclamped to alpha so HDR highlights
+/// and additive emission survive; Minus and modes 7-17 still use their
+/// bounded formulas.
 pub fn merge(fg: &Image, bg: &Image, opacity: f32, mode: usize) -> Image {
     // Porter-Duff and separable blend maths only make sense with associated
     // alpha. Straight inputs are converted at the boundary, Natron-style.
@@ -375,9 +378,9 @@ fn merge_pixel(f: [f32; 4], b: [f32; 4], mode: usize) -> [f32; 4] {
         5 => {
             let a = (fa + ba).min(1.0);
             [
-                (f[0] + b[0]).min(a),
-                (f[1] + b[1]).min(a),
-                (f[2] + b[2]).min(a),
+                f[0] + b[0],
+                f[1] + b[1],
+                f[2] + b[2],
                 a,
             ]
         } // Plus
@@ -401,9 +404,9 @@ fn blend_separable(
 ) -> [f32; 4] {
     if mode == 0 {
         return [
-            (f[0] + b[0] * (1.0 - fa)).clamp(0.0, ao.max(0.0)),
-            (f[1] + b[1] * (1.0 - fa)).clamp(0.0, ao.max(0.0)),
-            (f[2] + b[2] * (1.0 - fa)).clamp(0.0, ao.max(0.0)),
+            f[0] + b[0] * (1.0 - fa),
+            f[1] + b[1] * (1.0 - fa),
+            f[2] + b[2] * (1.0 - fa),
             ao,
         ];
     }
@@ -1936,6 +1939,12 @@ pub fn z_compose(
 /// Read a depth value from a Z pass. A named EXR Z/depth channel wins when the
 /// selector is set to `Z Pass`; otherwise the selected RGBA component is used.
 pub(crate) fn depth_value(z: &Image, channel: usize, x: usize, y: usize) -> f32 {
+    // ZCompose evaluates over the background format, while either input may
+    // have been cropped or resized differently. Missing pixels are far away,
+    // never an out-of-bounds index into the smaller layer.
+    if x >= z.w || y >= z.h {
+        return 1.0e6;
+    }
     if channel == super::DEPTH_SOURCE_Z_PASS {
         for key in ["Z", "z", "Depth", "depth"] {
             if let Some(data) = z.channels.get(key) {
@@ -2880,6 +2889,46 @@ mod tests {
     }
 
     #[test]
+    fn merge_preserves_hdr_and_signed_rgb() {
+        let fg = Image::filled(1, 1, [2.0, 0.5, -0.2, 0.25]);
+        let clear = Image::new(1, 1);
+
+        let over = merge(&fg, &clear, 1.0, 0);
+        assert!(
+            near(over.pixel_at(0, 0), [2.0, 0.5, -0.2, 0.25]),
+            "Over must keep scene-linear RGB instead of clamping it to alpha: {:?}",
+            over.pixel_at(0, 0)
+        );
+
+        let emission = Image::filled(1, 1, [0.5, 0.0, 0.0, 0.0]);
+        let over_emission = merge(&emission, &clear, 1.0, 0);
+        assert!(
+            near(over_emission.pixel_at(0, 0), [0.5, 0.0, 0.0, 0.0]),
+            "additive emission at zero alpha must survive Over: {:?}",
+            over_emission.pixel_at(0, 0)
+        );
+        let plus_emission = merge(&emission, &clear, 1.0, 5);
+        assert!(
+            near(plus_emission.pixel_at(0, 0), [0.5, 0.0, 0.0, 0.0]),
+            "additive emission at zero alpha must survive Plus: {:?}",
+            plus_emission.pixel_at(0, 0)
+        );
+    }
+
+    #[test]
+    fn merge_clamps_alpha_but_not_hdr_rgb_in_plus() {
+        let fg = Image::filled(1, 1, [2.0, 0.0, 0.0, 0.75]);
+        let bg = Image::filled(1, 1, [0.5, 0.0, 0.0, 0.75]);
+
+        let out = merge(&fg, &bg, 1.0, 5);
+        assert!(
+            near(out.pixel_at(0, 0), [2.5, 0.0, 0.0, 1.0]),
+            "Plus must clamp alpha to 1 while preserving the RGB sum: {:?}",
+            out.pixel_at(0, 0)
+        );
+    }
+
+    #[test]
     fn transform2d_combines_translation_scale_and_rotation() {
         let mut img = Image::new(32, 32);
         for y in 0..32 {
@@ -3076,6 +3125,40 @@ mod tests {
 
         let missing = z_compose(&Image::new(1, 1), &bg, 3, false, 0.0, 1.0);
         assert!(near(missing.pixel_at(0, 0), [0.0, 0.0, 0.8, 1.0]));
+    }
+
+    #[test]
+    fn z_compose_handles_a_foreground_smaller_than_the_output() {
+        let fg = Image::filled(1, 1, [1.0, 0.0, 0.0, 1.0]);
+        let bg = Image::filled(3, 2, [0.0, 0.0, 0.8, 1.0]);
+
+        let out = z_compose(&fg, &bg, 3, false, 0.0, 1.0);
+
+        assert!(near(out.pixel_at(0, 0), [1.0, 0.0, 0.0, 1.0]));
+        for y in 0..out.h {
+            for x in 0..out.w {
+                if (x, y) != (0, 0) {
+                    assert!(
+                        near(out.pixel_at(x, y), [0.0, 0.0, 0.8, 1.0]),
+                        "outside the foreground the background must remain: ({x},{y}) {:?}",
+                        out.pixel_at(x, y)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn depth_value_reports_far_for_coordinates_outside_the_layer() {
+        let mut z = Image::filled(1, 1, [0.2, 0.3, 0.4, 1.0]);
+        assert_eq!(depth_value(&z, 3, 0, 0), 0.4);
+        assert_eq!(depth_value(&z, 3, 1, 0), 1.0e6);
+        assert_eq!(depth_value(&z, 3, 0, 1), 1.0e6);
+
+        z.channels.insert("Z".into(), vec![0.2]);
+        let selector = crate::engine::DEPTH_SOURCE_Z_PASS;
+        assert_eq!(depth_value(&z, selector, 0, 0), 0.2);
+        assert_eq!(depth_value(&z, selector, 1, 0), 1.0e6);
     }
 
     #[test]
