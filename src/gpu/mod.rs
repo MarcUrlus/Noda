@@ -511,7 +511,11 @@ impl GpuPreview {
                         [0.0; 4],
                     ),
                     NodeKind::Invert => (6, [node.f("amount"), 0.0, 0.0, 0.0], [0.0; 4]),
-                    NodeKind::Fade => (7, [node.f("amount"), 0.0, 0.0, 0.0], node.c("color")),
+                    NodeKind::Fade => (
+                        7,
+                        [node.f("amount").clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+                        node.c("color"),
+                    ),
                     NodeKind::Clamp => (
                         8,
                         [node.f("low"), node.f("high"), 0.0, 0.0],
