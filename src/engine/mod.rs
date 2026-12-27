@@ -2191,10 +2191,22 @@ impl Renderer {
         });
         self.cache_order.retain(|(id, _, _, _)| !affected.contains(id));
         self.cache_bytes = self.cache_bytes.saturating_sub(bytes);
-        // A snapshot holds pixels from the changed node or from nodes feeding
-        // it. Rebuilding it on the next frame is cheap compared with serving
-        // stale pixels, so drop every prefix snapshot on any graph edit.
-        self.clear_checkpoints();
+        // A snapshot is only stale when its own node is the edit or sits
+        // downstream of it. Checkpoints on independent or upstream static
+        // prefixes keep their pixels and signature; dropping every snapshot on
+        // any edit forced those branches to rebuild on the next frame.
+        let mut checkpoint_bytes = 0usize;
+        self.checkpoints.retain(|(id, _), img| {
+            if affected.contains(id) {
+                checkpoint_bytes += image_bytes(img);
+                false
+            } else {
+                true
+            }
+        });
+        self.checkpoint_order
+            .retain(|(id, _)| !affected.contains(id));
+        self.checkpoint_bytes = self.checkpoint_bytes.saturating_sub(checkpoint_bytes);
         self.visiting.clear();
         self.last_expression_error = None;
     }
@@ -3357,12 +3369,14 @@ impl Renderer {
         &mut self,
         g: &Graph,
         n: &Node,
-        result: &Image,
+        result: &Arc<Image>,
         frame: i32,
         fmt: &Format,
     ) -> Arc<Image> {
         let Some(mask_id) = n.inputs.get(n.kind.mask_slot()).copied().flatten() else {
-            return Arc::new(result.clone());
+            // No mask: hand back the same allocation. Cloning the Image here
+            // copied every pixel of every unmasked node on every evaluation.
+            return Arc::clone(result);
         };
         // Roto and other generated mattes store normalised points. They must
         // be rasterised in the masked node's own output space, which is not
@@ -3380,7 +3394,7 @@ impl Renderer {
             Some(img) => img,
             None => match self.render(g, mask_id, frame, &mask_fmt) {
                 Some(img) => img,
-                None => return Arc::new(result.clone()),
+                None => return Arc::clone(result),
             },
         };
         // Source masks keep their intrinsic size; fit them to the result so
@@ -3462,7 +3476,7 @@ impl Renderer {
         &mut self,
         g: &Graph,
         n: &Node,
-        result: &Image,
+        result: &Arc<Image>,
         frame: i32,
         fmt: &Format,
     ) -> Arc<Image> {
@@ -3472,7 +3486,9 @@ impl Renderer {
             .unwrap_or(1.0)
             .clamp(0.0, 1.0);
         if n.bypass || strength >= 0.999999 {
-            return Arc::new(result.clone());
+            // Identity strength is the common case; reuse the allocation
+            // instead of deep-cloning the full frame.
+            return Arc::clone(result);
         }
         let baseline_slot = effect_baseline_slot(n);
         let baseline = if n.kind.is_source() {
@@ -9800,6 +9816,7 @@ mod tests {
         result
             .channels
             .insert("Z".into(), vec![0.2; result.w * result.h]);
+        let result = Arc::new(result);
         let mut renderer = Renderer::new();
         let node = g.node(id).unwrap().clone();
         let out = renderer.apply_strength(&g, &node, &result, 0, &fmt);
@@ -10125,6 +10142,47 @@ mod tests {
 
         let after = r.render(&g, merge, 1, &fmt).unwrap();
         assert_ne!(before.px, after.px);
+    }
+
+    #[test]
+    fn editing_a_downstream_node_keeps_upstream_checkpoints() {
+        let fmt = tiny_format();
+        let mut g = Graph::new();
+        let bg = colour_background(&mut g, [1.0, 0.0, 0.0, 1.0]);
+        let merge = g.add_node(NodeKind::Merge, [100.0, 0.0]);
+        g.connect(bg, merge, 0).unwrap();
+        let reformat = g.add_node(NodeKind::Reformat, [200.0, 0.0]);
+        g.connect(merge, reformat, 0).unwrap();
+        {
+            let node = g.node_mut(reformat).unwrap();
+            node.param_mut("preset").unwrap().value = Value::Enum(0);
+            node.param_mut("width").unwrap().value = Value::Int(8);
+            node.param_mut("height").unwrap().value = Value::Int(8);
+        }
+
+        let mut r = Renderer::with_limits(64 * 1024 * 1024, 4 * 1024 * 1024);
+        r.render(&g, reformat, 1, &fmt).unwrap();
+        assert_eq!(r.checkpoints.len(), 2, "Merge and Reformat are static prefixes");
+        assert!(r.checkpoints.keys().any(|(id, _)| *id == merge));
+        assert!(r.checkpoints.keys().any(|(id, _)| *id == reformat));
+
+        // Editing the downstream Reformat must not throw away the upstream
+        // Merge snapshot, which is still pixel-identical.
+        g.node_mut(reformat).unwrap().param_mut("width").unwrap().value = Value::Int(6);
+        r.invalidate_from(&g, reformat);
+        assert_eq!(r.checkpoints.len(), 1);
+        assert!(r.checkpoints.keys().any(|(id, _)| *id == merge));
+        assert!(r.checkpoint_bytes > 0);
+
+        r.render(&g, reformat, 1, &fmt).unwrap();
+        assert_eq!(r.checkpoints.len(), 2);
+
+        // Editing the upstream background invalidates both prefixes.
+        g.node_mut(bg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([0.0, 1.0, 0.0, 1.0]);
+        r.invalidate_from(&g, bg);
+        assert!(r.checkpoints.is_empty());
+        assert_eq!(r.checkpoint_bytes, 0);
     }
 
 }

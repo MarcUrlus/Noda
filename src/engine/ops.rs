@@ -320,9 +320,23 @@ pub fn glow(img: &Image, threshold: f32, radius: f32, gain: f32) -> Image {
 /// bounded formulas.
 pub fn merge(fg: &Image, bg: &Image, opacity: f32, mode: usize) -> Image {
     // Porter-Duff and separable blend maths only make sense with associated
-    // alpha. Straight inputs are converted at the boundary, Natron-style.
-    let fg = fg.as_premultiplied();
-    let bg = bg.as_premultiplied();
+    // alpha. Straight inputs are converted at the boundary, Natron-style;
+    // already-premultiplied plates are borrowed so a full-frame Merge does not
+    // clone both inputs just to read them.
+    let fg_converted;
+    let fg = if fg.alpha_state == AlphaState::Straight {
+        fg_converted = fg.as_premultiplied();
+        &fg_converted
+    } else {
+        fg
+    };
+    let bg_converted;
+    let bg = if bg.alpha_state == AlphaState::Straight {
+        bg_converted = bg.as_premultiplied();
+        &bg_converted
+    } else {
+        bg
+    };
     let w = bg.w;
     let h = bg.h;
     let mut out = Image::new(w, h);
@@ -494,9 +508,22 @@ fn soft_light(cb: f32, cs: f32) -> f32 {
 
 pub fn mix(a: &Image, b: &Image, t: f32) -> Image {
     // Mixing stored pixels is only defined when both sides share an alpha
-    // convention. Keep Noda's compositing convention at this boundary.
-    let a = a.as_premultiplied();
-    let b = b.as_premultiplied();
+    // convention. Keep Noda's compositing convention at this boundary without
+    // cloning inputs that already use it.
+    let a_converted;
+    let a = if a.alpha_state == AlphaState::Straight {
+        a_converted = a.as_premultiplied();
+        &a_converted
+    } else {
+        a
+    };
+    let b_converted;
+    let b = if b.alpha_state == AlphaState::Straight {
+        b_converted = b.as_premultiplied();
+        &b_converted
+    } else {
+        b
+    };
     let mut out = Image::new(a.w, a.h);
     for i in 0..out.px.len() {
         let pa = a.px[i];
@@ -510,8 +537,20 @@ pub fn mix(a: &Image, b: &Image, t: f32) -> Image {
 }
 
 pub fn key_mix(a: &Image, b: &Image, matte: &Image, t: f32) -> Image {
-    let a = a.as_premultiplied();
-    let b = b.as_premultiplied();
+    let a_converted;
+    let a = if a.alpha_state == AlphaState::Straight {
+        a_converted = a.as_premultiplied();
+        &a_converted
+    } else {
+        a
+    };
+    let b_converted;
+    let b = if b.alpha_state == AlphaState::Straight {
+        b_converted = b.as_premultiplied();
+        &b_converted
+    } else {
+        b
+    };
     let mut out = Image::new(a.w, a.h);
     for i in 0..out.px.len() {
         let x = (i % a.w) as isize;

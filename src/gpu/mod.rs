@@ -116,6 +116,11 @@ void main() {
     } else if (u_op == 14) {
         float split = clamp(u_p0.x, 0.0, 1.0);
         outc = v_uv.x < split ? a : b;
+    } else if (u_op == 15) {
+        // Associated-alpha boundary: matches Image::as_premultiplied, which
+        // scales RGB by clamped alpha and leaves the alpha plane untouched.
+        float pa = clamp(a.a, 0.0, 1.0);
+        outc = vec4(a.rgb * pa, a.a);
     }
     frag = outc;
 }
@@ -169,10 +174,11 @@ pub struct Frame {
 struct Surface {
     tex: glow::Texture,
     fbo: glow::Framebuffer,
-    #[allow(dead_code)]
     w: usize,
-    #[allow(dead_code)]
     h: usize,
+    /// Alpha convention of the pixels currently stored in `tex`. Operation
+    /// outputs are always associated; CPU uploads carry their Image's state.
+    alpha: AlphaState,
 }
 
 struct Resources {
@@ -198,6 +204,10 @@ pub struct GpuPreview {
     gl: Arc<glow::Context>,
     res: Option<Resources>,
     surfaces: Vec<Surface>,
+    /// Number of pooled surfaces handed out by the current render. Reset at
+    /// the start of each rebuild so surfaces are reused instead of deleted
+    /// and recreated every frame.
+    used_surfaces: usize,
     max_texture_size: i32,
     last_error: Option<String>,
 }
@@ -225,6 +235,7 @@ impl GpuPreview {
             gl,
             res,
             surfaces: Vec::new(),
+            used_surfaces: 0,
             max_texture_size,
             last_error,
         }
@@ -355,11 +366,13 @@ impl GpuPreview {
         if !self.available() {
             return None;
         }
-        self.clear_surfaces();
+        self.used_surfaces = 0;
         let mut visited = HashSet::new();
         let out = self.eval(renderer, g, id, frame, fmt, &mut visited, 0);
         if out.is_none() {
             self.clear_surfaces();
+        } else {
+            self.trim_surfaces();
         }
         out
     }
@@ -467,7 +480,12 @@ impl GpuPreview {
                 if node.e("mode") != 0 {
                     return None;
                 }
+                // CPU Merge converts Straight inputs at the boundary. Do the
+                // same before the Over shader so GPU preview and CPU render
+                // agree on the same graph.
+                let a = self.ensure_premultiplied(a)?;
                 let b = self.eval_input(renderer, g, node, 1, frame, fmt, visited, depth)?;
+                let b = self.ensure_premultiplied(b)?;
                 let out = self.apply(11, a, b, node.f("opacity"), 0.0, 0.0)?;
                 (out, b)
             }
@@ -528,15 +546,30 @@ impl GpuPreview {
                 (out, a)
             }
         };
+        // The CPU path clamps Strength to [0, 1]; mirror that here so an
+        // out-of-range value cannot extrapolate past the two images.
         let strength = node
             .param("strength")
             .map(|p| p.value.as_f32())
-            .unwrap_or(1.0);
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         if strength >= 0.999999 {
             Some(result)
         } else {
             self.apply(12, result, baseline, strength, 0.0, 0.0)
         }
+    }
+
+    /// Convert a Straight frame to associated alpha before an operation that
+    /// requires it, matching `Image::as_premultiplied`.
+    fn ensure_premultiplied(&mut self, frame: Frame) -> Option<Frame> {
+        if self.surfaces.get(frame.surface)?.alpha != AlphaState::Straight {
+            return Some(frame);
+        }
+        let target = self.push_surface(frame.w, frame.h).ok()?;
+        self.set_uniforms(15, [0.0; 4], [0.0; 4]);
+        self.run_op(frame, frame, target);
+        Some(target)
     }
 
     fn unary(&mut self, op: i32, a: Frame, p0: [f32; 4], p1: [f32; 4]) -> Option<Frame> {
@@ -621,10 +654,10 @@ impl GpuPreview {
             return Err("image exceeds GPU texture size".into());
         }
         let surface = self.push_surface(img.w, img.h)?;
-        let mut pixels = Vec::with_capacity(img.px.len() * 4);
-        for p in &img.px {
-            pixels.extend_from_slice(p);
-        }
+        // `px` is already a contiguous array of RGBA f32 quadruples, so the
+        // upload can read it directly instead of allocating and copying a
+        // second full-frame buffer just to flatten it.
+        let pixels = img.px.as_slice();
         let gl = &self.gl;
         let tex = self.surfaces[surface.surface].tex;
         unsafe {
@@ -632,7 +665,7 @@ impl GpuPreview {
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             let bytes = std::slice::from_raw_parts(
                 pixels.as_ptr() as *const u8,
-                pixels.len() * std::mem::size_of::<f32>(),
+                std::mem::size_of_val(pixels),
             );
             gl.tex_sub_image_2d(
                 glow::TEXTURE_2D,
@@ -647,14 +680,43 @@ impl GpuPreview {
             );
             gl.bind_texture(glow::TEXTURE_2D, None);
         }
+        self.surfaces[surface.surface].alpha = img.alpha_state;
         Ok(surface)
     }
 
     fn push_surface(&mut self, w: usize, h: usize) -> Result<Frame, String> {
-        let index = self.surfaces.len();
+        let index = self.used_surfaces;
+        if let Some(existing) = self.surfaces.get(index) {
+            if existing.w == w && existing.h == h {
+                // Same dimensions: reuse the pooled texture and framebuffer as
+                // a render target instead of recreating GL objects per frame.
+                self.surfaces[index].alpha = AlphaState::Premultiplied;
+                self.used_surfaces = index + 1;
+                return Ok(Frame { surface: index, w, h });
+            }
+        }
         let surface = unsafe { self.create_surface(w, h)? };
-        self.surfaces.push(surface);
+        if index < self.surfaces.len() {
+            let old = std::mem::replace(&mut self.surfaces[index], surface);
+            unsafe { self.delete_surface(&old) };
+        } else {
+            self.surfaces.push(surface);
+        }
+        self.used_surfaces = index + 1;
         Ok(Frame { surface: index, w, h })
+    }
+
+    fn trim_surfaces(&mut self) {
+        while self.surfaces.len() > self.used_surfaces {
+            if let Some(surface) = self.surfaces.pop() {
+                unsafe { self.delete_surface(&surface) };
+            }
+        }
+    }
+
+    unsafe fn delete_surface(&self, surface: &Surface) {
+        self.gl.delete_framebuffer(surface.fbo);
+        self.gl.delete_texture(surface.tex);
     }
 
     unsafe fn create_surface(&self, w: usize, h: usize) -> Result<Surface, String> {
@@ -698,7 +760,13 @@ impl GpuPreview {
             gl.delete_texture(tex);
             return Err("float framebuffer incomplete".into());
         }
-        Ok(Surface { tex, fbo, w, h })
+        Ok(Surface {
+            tex,
+            fbo,
+            w,
+            h,
+            alpha: AlphaState::Premultiplied,
+        })
     }
 
     fn clear_surfaces(&mut self) {
@@ -709,6 +777,7 @@ impl GpuPreview {
                 gl.delete_texture(s.tex);
             }
         }
+        self.used_surfaces = 0;
     }
 
     /// Build an egui paint callback that draws this texture directly, without
@@ -778,7 +847,15 @@ impl Drop for GpuPreview {
 
 #[cfg(test)]
 mod tests {
-    use super::DISPLAY_FRAG_SRC;
+    use super::{DISPLAY_FRAG_SRC, OP_FRAG_SRC};
+
+    #[test]
+    fn merge_over_shader_keeps_unclamped_rgb_and_premultiplies_straight_inputs() {
+        assert!(OP_FRAG_SRC.contains(
+            "outc = vec4(f.rgb + b.rgb * (1.0 - fa), fa + ba * (1.0 - fa));"
+        ));
+        assert!(OP_FRAG_SRC.contains("outc = vec4(a.rgb * pa, a.a);"));
+    }
 
     #[test]
     fn display_shader_unpremultiplies_rgb_and_supports_opaque_rgb() {
