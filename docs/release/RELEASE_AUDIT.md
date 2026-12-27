@@ -9724,5 +9724,67 @@ Validation (Windows host):
   with a reduced `PATH` (`id=3 frame=0 scale=1`, `logs=None`). The ZIP was
   rebuilt after the scale-header, Uniform Scale edit and slider-travel fixes,
   then revalidated end to end.
-- Linux and macOS validation: PENDING-CI.
-- GitHub `v0.12.1` draft/publication: PENDING-CI.
+- Linux and macOS validation: Pass. Cross-platform workflow run `50594939868`
+  on tag `v0.12.1` built, tested, packaged and self-tested Linux x86_64,
+  macOS arm64 and macOS x86_64; the three archives were transferred into the
+  release by run `50596173274` with their SHA-256 digests verified.
+- GitHub `v0.12.1` draft/publication: Published at
+  https://github.com/MarcUrlus/Noda/releases/tag/v0.12.1 (release ID
+  `489795370`) with the Windows ZIP and the three cross-platform archives.
+
+## Patch release batch — Noda 0.12.2 (2026-12-27)
+
+Audit-driven correction and performance batch on top of 0.12.1. No new
+workstreams; 3D Camera Tracking, VDB and Deep compositing remain deferred and
+`CameraTracker3D`/`VdbIn` stay gated off.
+
+- **Merge HDR (CPU)**: Over and Plus no longer clamp scene-linear RGB to
+  alpha; HDR highlights, negative values and additive emission at zero alpha
+  survive. Alpha still clamps to `[0, 1]`. Regression tests cover premultiplied
+  HDR, signed RGB, zero-alpha emission and alpha-only clamping in Plus.
+- **ZCompose bounds**: `depth_value` returns far depth (`1e6`) outside a layer
+  instead of indexing out of bounds, fixing panics when foreground and
+  background extents differ. Tests cover smaller foregrounds and the Z-pass
+  selector.
+- **EXR alpha/windows/channels**: associated EXRs are no longer premultiplied a
+  second time on read; Noda-written EXRs carry `nodaAlphaState`; external EXRs
+  without it are treated as associated. `dataWindow`/`displayWindow` origins
+  and extents (negative/overscan included) round-trip through FileIn, FileOut,
+  pass-through and Cryptomatte. The writer skips duplicate `R/G/B/A` sidecar
+  entries. Tests added for reader, writer and FileIn defaults.
+- **Viewer/CPU-GPU parity**: GPU preview converts `Straight` inputs before
+  Merge Over, clamps Strength to `[0, 1]` like CPU `apply_strength`, and clamps
+  Fade amount like CPU `ops::fade`.
+- **Performance**: removed two per-node full-frame image clones in
+  `apply_strength`/`apply_mask` identity paths (`Arc::clone`), borrowed
+  already-premultiplied inputs in `ops::merge`/`mix`/`key_mix`, made
+  `invalidate_from` retain checkpoints outside the edited branch, and pooled
+  Viewer GPU preview surfaces across frames with zero-copy texture upload from
+  `Image.px`. Test `editing_a_downstream_node_keeps_upstream_checkpoints`
+  added.
+- **Benchmark**: `benches/interaction.rs` now measures a real viewer edit
+  (`ColorCorrect` gain edit + `invalidate_from` + re-render with warm upstream
+  cache) for `viewer_latency_p95_ms`, separates `cache_reuse_p95_ms`, and
+  documents `memory_scope: render_cache_bytes_only`. Before the copy fixes:
+  `graph_eval_p95_ms=87.15`, `viewer_latency_p95_ms=24.89`,
+  `full_frame_render_ms=87.66`; after: `51.17`, `3.87`, `54.73`,
+  `cache_reuse_p95_ms=0.00`, `memory_peak_bytes=58982400`, `status: pass`.
+- **Version and docs**: bumped to `0.12.2` in `Cargo.toml`/`Cargo.lock`,
+  README, manuals, build docs, update-checker test fixtures, release notes and
+  this audit. Previous 0.12.1 release notes now record the actual Linux/macOS
+  asset hashes and CI runs instead of `PENDING-CI`.
+- **Validation**: `cargo check --all-targets` pass; `cargo test --lib --bins
+  --tests`: 1481 library, 3 binary and 4 integration tests passed, 7 ignored,
+  0 failed; `cargo bench --bench interaction` status `pass`; release build
+  `cargo build --release --locked --bin noda` pass; `--selftest` pass.
+- **Windows package**: `dist/Noda-Portable-0.12.2-windows-x64.zip`, 187 package
+  files plus `SHA256SUMS.txt`, 188 ZIP entries, no backslashes or directory
+  entries, public-content scan clean, bundled 10 FFmpeg files, shortcut sheet
+  check pass (28 core bindings). SHA-256:
+  `0d9ae03af31ef2b7f6af39e50fb004853bc494e12bc924392db225db80c774c8`.
+  Fresh extraction: `sha256sum -c SHA256SUMS.txt` 0 mismatches; reduced-PATH
+  `noda.exe --selftest` pass; reduced-PATH
+  `noda.exe --project-render Examples/PythonExpression.noda` pass
+  (`id=3 frame=0 scale=1`, `logs=None`).
+- Linux and macOS validation: PENDING-CI (workflow runs on tag `v0.12.2`).
+- GitHub `v0.12.2` draft/publication: PENDING (not pushed yet).

@@ -1,6 +1,6 @@
 # Noda — User Manual
 
-*User manual — 0.12.1. Node and parameter names keep their exact English
+*User manual — 0.12.2. Node and parameter names keep their exact English
 interface spelling; this is the companion to the French manual in
 `docs/manuel-utilisateur-fr.md`.*
 
@@ -1074,7 +1074,7 @@ above.
 
 ## 7. Live MCP control
 
-Noda 0.12.1 includes an MCP server in every normal build. It is off until you
+Noda 0.12.2 includes an MCP server in every normal build. It is off until you
 enable it in **Edit > Preferences > Live Control (MCP)**. The server binds only
 `127.0.0.1` and uses Streamable HTTP/JSON-RPC at `http://127.0.0.1:7654/mcp`.
 Set a bearer token before exposing that endpoint through a tunnel. For desktop
