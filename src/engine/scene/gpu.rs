@@ -37,12 +37,14 @@ use crate::engine::Image;
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Second colour attachment holding the opaque scene depth in [0, 1].
+/// Second colour attachment holding the linear camera distance to the
+/// nearest opaque surface (or a large sentinel for empty pixels).
 /// Sampling a `texture_depth_2d` with `textureLoad` is rejected by naga's
 /// GLSL backend (Linux OpenGL), so the volume pass reads this regular
-/// `texture_2d<f32>` instead. Depth-write pipelines write it; transparent
-/// pipelines leave it untouched.
-const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+/// `texture_2d<f32>` instead. Rgba16Float is renderable on every backend
+/// including headless GL, where 32-bit float colour targets are not.
+/// Depth-write pipelines write it; transparent pipelines leave it untouched.
+const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_LIGHTS: usize = 16;
 const VERTEX_SIZE: usize = 92;
 /// 3 × `vec4<f32>` per occluder triangle: two edge points plus the third and
@@ -1050,7 +1052,7 @@ impl GpuRenderer {
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: 1.0,
+                                r: 100_000.0,
                                 g: 0.0,
                                 b: 0.0,
                                 a: 1.0,
@@ -2443,14 +2445,13 @@ fn fs_volume_main(in: VolumeVertexOutput) -> @location(0) vec4<f32> {
     let span = ray_box(origin, dir, lo, hi);
     let start = span.x;
     var end = span.y;
-    // Opaque geometry cuts the ray at the depth stored by the scene pass.
-    // WebGPU depth is in [0, 1]; the unprojection matrix uses GL clip z.
-    let scene_z = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0).r;
-    if (scene_z < 1.0) {
-        let occ_h = volume.inv_view_projection * vec4<f32>(ndc, scene_z * 2.0 - 1.0, 1.0);
-        let occ_w = occ_h.xyz / occ_h.w;
+    // Opaque geometry cuts the ray at the linear camera distance stored by
+    // the scene pass. The ray parameter `t` starts at the near plane, so
+    // subtract the near-plane distance before clipping.
+    let surface_distance = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0).r;
+    if (surface_distance < 99000.0) {
         let near_distance = length(near_w - volume.eye.xyz);
-        end = min(end, length(occ_w - volume.eye.xyz) - near_distance);
+        end = min(end, surface_distance - near_distance);
     }
     if (end <= start) {
         return dst;
@@ -3000,8 +3001,8 @@ struct SceneFragment {
     @location(1) depth: vec4<f32>,
 };
 
-fn scene_out(colour: vec4<f32>, z: f32) -> SceneFragment {
-    return SceneFragment(colour, vec4<f32>(z, 0.0, 0.0, 1.0));
+fn scene_out(colour: vec4<f32>, world: vec3<f32>) -> SceneFragment {
+    return SceneFragment(colour, vec4<f32>(length(world - globals.eye.xyz), 0.0, 0.0, 1.0));
 }
 
 @fragment
@@ -3011,14 +3012,14 @@ fn fs_main(input: VertexOutput) -> SceneFragment {
     }
     if (input.material.z > 1.5) {
         // `clip` is the fragment position in the fragment stage: framebuffer
-        // pixel coordinates, which seed the deterministic shadow jitter, and
-        // z is the [0, 1] depth read by the volume pass.
+        // pixel coordinates, which seed the deterministic shadow jitter.
+        // `scene_out` also records the linear camera distance for volumes.
         let shaded = shade_mesh(
             input.color, input.material, input.emission,
             input.world, input.normal, input.mask, input.node,
             u32(input.clip.x), u32(input.clip.y)
         );
-        return scene_out(apply_projector(shaded, input.world), input.clip.z);
+        return scene_out(apply_projector(shaded, input.world), input.world);
     }
     if (input.material.z > 0.5) {
         // Explicit LOD keeps this legal even though mode is a varying: the
@@ -3028,9 +3029,9 @@ fn fs_main(input: VertexOutput) -> SceneFragment {
             albedo_texture, albedo_sampler, vec2<f32>(input.uv.x, 1.0 - input.uv.y), 0.0
         );
         let base = vec4<f32>(input.color.rgb * sampled.rgb, input.color.a * sampled.a);
-        return scene_out(apply_projector(base, input.world), input.clip.z);
+        return scene_out(apply_projector(base, input.world), input.world);
     }
-    return scene_out(apply_projector(input.color, input.world), input.clip.z);
+    return scene_out(apply_projector(input.color, input.world), input.world);
 }
 "#;
 
