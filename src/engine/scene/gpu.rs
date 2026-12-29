@@ -37,6 +37,12 @@ use crate::engine::Image;
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Second colour attachment holding the opaque scene depth in [0, 1].
+/// Sampling a `texture_depth_2d` with `textureLoad` is rejected by naga's
+/// GLSL backend (Linux OpenGL), so the volume pass reads this regular
+/// `texture_2d<f32>` instead. Depth-write pipelines write it; transparent
+/// pipelines leave it untouched.
+const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const MAX_LIGHTS: usize = 16;
 const VERTEX_SIZE: usize = 92;
 /// 3 × `vec4<f32>` per occluder triangle: two edge points plus the third and
@@ -338,7 +344,7 @@ impl GpuRenderer {
                     binding: 8,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -494,6 +500,14 @@ impl GpuRenderer {
                         },
                     }),
                     write_mask: wgpu::ColorWrites::ALL,
+                }), Some(wgpu::ColorTargetState {
+                    format: OCCLUSION_FORMAT,
+                    blend: None,
+                    write_mask: if depth_write {
+                        wgpu::ColorWrites::ALL
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
                 })],
             }),
             multiview_mask: None,
@@ -553,6 +567,10 @@ impl GpuRenderer {
                             operation: wgpu::BlendOperation::Add,
                         },
                     }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                }), Some(wgpu::ColorTargetState {
+                    format: OCCLUSION_FORMAT,
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -815,11 +833,20 @@ impl GpuRenderer {
             rw as u32,
             rh as u32,
             DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
             "Noda GPU scene depth",
+        );
+        let occlusion_texture = create_texture(
+            &self.device,
+            rw as u32,
+            rh as u32,
+            OCCLUSION_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            "Noda GPU scene occlusion depth",
         );
         let colour_view = colour_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let occlusion_view = occlusion_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         // Keep every uploaded card texture alive until the command buffer has
         // been submitted; bind groups hold views, not ownership.
@@ -1002,20 +1029,36 @@ impl GpuRenderer {
             let bg = settings.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Noda GPU scene pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &colour_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: bg[0] as f64,
-                            g: bg[1] as f64,
-                            b: bg[2] as f64,
-                            a: bg[3] as f64,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &colour_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: bg[0] as f64,
+                                g: bg[1] as f64,
+                                b: bg[2] as f64,
+                                a: bg[3] as f64,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &occlusion_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 1.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 1.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth_view,
                     depth_ops: Some(wgpu::Operations {
@@ -1129,7 +1172,7 @@ impl GpuRenderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 8,
-                        resource: wgpu::BindingResource::TextureView(&depth_view),
+                        resource: wgpu::BindingResource::TextureView(&occlusion_view),
                     },
                 ],
             });
@@ -1171,15 +1214,26 @@ impl GpuRenderer {
             let final_view = final_texture.create_view(&wgpu::TextureViewDescriptor::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Noda GPU front card pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &final_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &final_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &occlusion_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth_view,
                     depth_ops: Some(wgpu::Operations {
@@ -1939,7 +1993,7 @@ const PI: f32 = 3.14159265359;
 @group(0) @binding(5) var<storage, read> occluders: array<VolumeOccluder>;
 @group(0) @binding(6) var environment_texture: texture_2d<f32>;
 @group(0) @binding(7) var environment_sampler: sampler;
-@group(0) @binding(8) var scene_depth: texture_depth_2d;
+@group(0) @binding(8) var scene_depth: texture_2d<f32>;
 
 struct VolumeVertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -2391,7 +2445,7 @@ fn fs_volume_main(in: VolumeVertexOutput) -> @location(0) vec4<f32> {
     var end = span.y;
     // Opaque geometry cuts the ray at the depth stored by the scene pass.
     // WebGPU depth is in [0, 1]; the unprojection matrix uses GL clip z.
-    let scene_z = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0);
+    let scene_z = textureLoad(scene_depth, vec2<i32>(in.position.xy), 0).r;
     if (scene_z < 1.0) {
         let occ_h = volume.inv_view_projection * vec4<f32>(ndc, scene_z * 2.0 - 1.0, 1.0);
         let occ_w = occ_h.xyz / occ_h.w;
@@ -2941,20 +2995,30 @@ fn apply_projector(base: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
     );
 }
 
+struct SceneFragment {
+    @location(0) colour: vec4<f32>,
+    @location(1) depth: vec4<f32>,
+};
+
+fn scene_out(colour: vec4<f32>, z: f32) -> SceneFragment {
+    return SceneFragment(colour, vec4<f32>(z, 0.0, 0.0, 1.0));
+}
+
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_main(input: VertexOutput) -> SceneFragment {
     if (input.material.z > 1.5 && input.material.w > 0.0 && input.color.a < input.material.w) {
         discard;
     }
     if (input.material.z > 1.5) {
         // `clip` is the fragment position in the fragment stage: framebuffer
-        // pixel coordinates, which seed the deterministic shadow jitter.
+        // pixel coordinates, which seed the deterministic shadow jitter, and
+        // z is the [0, 1] depth read by the volume pass.
         let shaded = shade_mesh(
             input.color, input.material, input.emission,
             input.world, input.normal, input.mask, input.node,
             u32(input.clip.x), u32(input.clip.y)
         );
-        return apply_projector(shaded, input.world);
+        return scene_out(apply_projector(shaded, input.world), input.clip.z);
     }
     if (input.material.z > 0.5) {
         // Explicit LOD keeps this legal even though mode is a varying: the
@@ -2964,9 +3028,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             albedo_texture, albedo_sampler, vec2<f32>(input.uv.x, 1.0 - input.uv.y), 0.0
         );
         let base = vec4<f32>(input.color.rgb * sampled.rgb, input.color.a * sampled.a);
-        return apply_projector(base, input.world);
+        return scene_out(apply_projector(base, input.world), input.clip.z);
     }
-    return apply_projector(input.color, input.world);
+    return scene_out(apply_projector(input.color, input.world), input.clip.z);
 }
 "#;
 
