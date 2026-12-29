@@ -444,6 +444,7 @@ mod tests {
             channels: Default::default(),
             alpha_state: crate::engine::AlphaState::Premultiplied,
             windows: None,
+            deep: None,
         };
         assert!(estimate(&img, &[], &ProceduralParams::default()).is_empty());
     }

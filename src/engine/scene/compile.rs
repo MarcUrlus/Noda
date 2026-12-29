@@ -402,6 +402,16 @@ pub struct CompiledEmitter {
     pub parent: Mat4,
 }
 
+impl CompiledVolume {
+    pub fn placement_transform(&self, source: &super::volume::VolumeTransform, min: [i32; 3], max: [i32; 3]) -> Mat4 {
+        match self.placement {
+            1 => self.parent,
+            2 => super::volume::parent_about_center(&self.parent, self.scale, self.reference_pivot),
+            _ => super::volume::parent_about_center(&self.parent, self.scale, super::volume::grid_center(source, min, max)),
+        }
+    }
+}
+
 /// A sparse volume discovered in the subgraph. The file is resolved at render
 /// time because the frame number is not known while compiling.
 #[derive(Clone, Debug)]
@@ -422,6 +432,7 @@ pub struct CompiledVolume {
     /// 0 = Heat, 1 = Blackbody, 2 = RGB grids.
     pub emission_mode: usize,
     pub emission_gain: f32,
+    pub fire_intensity: f32,
     pub smoke: [f32; 3],
     pub fire: [f32; 3],
     pub temperature_grid: String,
@@ -430,12 +441,28 @@ pub struct CompiledVolume {
     pub density_threshold: f32,
     pub density_gamma: f32,
     pub density_scale: f32,
+    pub density_mode: super::volume::DensityNormalization,
+    pub quality: super::volume::VolumeQuality,
+    /// 0 = Off, 1 = Smoke, 2 = Fire, 3 = Alpha.
+    pub solo: usize,
+    /// Scene light and HDRI response applied to the smoke term.
+    pub lighting: f32,
+    /// Strength of density self-shadowing along light rays.
+    pub self_shadow: f32,
+    /// Henyey-Greenstein anisotropy and multiple-scattering weight.
+    pub anisotropy: f32,
+    pub multi_scatter: f32,
+    /// Vector grid used for velocity streaks; empty auto-selects one.
+    pub vector_grid: String,
+    /// Shutter length for advecting density along the vector grid.
+    pub velocity_streaks: f32,
     pub steps: usize,
     pub coordinate_system: usize,
     pub cache_frames: usize,
-    /// Uniform node scale. Rendering re-pivots it around the loaded bounds so
-    /// resizing a large import does not slide it out of frame.
     pub scale: f32,
+    /// 0: legacy per-frame centre; 1: source origin; 2: saved fit reference.
+    pub placement: usize,
+    pub reference_pivot: Vec3,
     /// Parent transform above the volume, applied when sampling in world space.
     pub parent: Mat4,
 }
@@ -892,6 +919,109 @@ pub fn scene_camera(g: &Graph, scene_root: Option<NodeId>) -> Option<NodeId> {
     None
 }
 
+/// A `Model3D` Cube used as the size reference for an imported VDB volume.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CubeReference {
+    /// Node name, shown in the VDB inspector and in the fit reference note.
+    pub name: String,
+    /// Largest edge of the Cube in world units.
+    pub size: f32,
+}
+
+impl CubeReference {
+    /// Short label such as `Cube1 (3.00 u)`.
+    pub fn label(&self) -> String {
+        format!("{} ({:.2} u)", self.name, self.size)
+    }
+}
+
+/// Every node reachable from `start` by following input sockets, including
+/// `start` itself. Cycles and diamonds are visited once.
+fn reachable_inputs(g: &Graph, start: NodeId) -> HashSet<NodeId> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(n) = g.node(id) {
+            stack.extend(n.inputs.iter().flatten().copied());
+        }
+    }
+    seen
+}
+
+/// Largest axis scale a node's transform applies to its geometry.
+fn node_max_scale(n: &Node) -> f32 {
+    [n.f("scale_x"), n.f("scale_y"), n.f("scale_z")]
+        .into_iter()
+        .map(f32::abs)
+        .fold(0.0f32, f32::max)
+        .max(1.0e-6)
+}
+
+/// Scale contributed by the `Transform3D` ancestors above `id`.
+///
+/// Only `Transform3D` nodes pass a transform down to their children, so the
+/// climb stops at any other kind. A `Scene3D` hub is passed through only when
+/// it inherits its parent transform; otherwise it resets the stack to identity.
+fn ancestor_scale(g: &Graph, id: NodeId) -> f32 {
+    let mut scale = 1.0f32;
+    let mut current = id;
+    let mut seen = HashSet::new();
+    seen.insert(id);
+    loop {
+        let parent = g.nodes.iter().find(|n| {
+            (n.kind == NodeKind::Transform3D
+                || (n.kind == NodeKind::Scene3D && n.b("inherit")))
+                && !seen.contains(&n.id)
+                && n.inputs.iter().flatten().any(|child| *child == current)
+        });
+        let Some(parent) = parent else { break };
+        seen.insert(parent.id);
+        if parent.kind == NodeKind::Transform3D {
+            scale *= node_max_scale(parent);
+        }
+        current = parent.id;
+    }
+    scale
+}
+
+/// The visible `Model3D` Cube that sizes a VDB volume imported into the scene.
+///
+/// A Cube primitive has `primitive_size` as its longest edge; the node's own
+/// scale and any `Transform3D` ancestors scale that edge. The search prefers a
+/// Cube that shares a `Scene3D` hub with the volume (so a second scene's Cube
+/// does not win), then falls back to the first visible Cube in the project.
+/// Invisible Cubes, `File` models, Planes and Spheres are ignored.
+pub fn scene_cube_reference(g: &Graph, vdb: NodeId) -> Option<CubeReference> {
+    let is_cube = |n: &Node| {
+        n.kind == NodeKind::Model3D
+            && n.b("visible")
+            && n.e("primitive") == Primitive::Cube.index()
+    };
+    let hubs: Vec<HashSet<NodeId>> = g
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Scene3D)
+        .map(|n| reachable_inputs(g, n.id))
+        .filter(|set| set.contains(&vdb))
+        .collect();
+    let pick = g
+        .nodes
+        .iter()
+        .find(|n| is_cube(n) && hubs.iter().any(|set| set.contains(&n.id)))
+        .or_else(|| g.nodes.iter().find(|n| is_cube(n)))?;
+    let size = pick.f("primitive_size").abs() * node_max_scale(pick) * ancestor_scale(g, pick.id);
+    if !size.is_finite() || size <= 1.0e-4 {
+        return None;
+    }
+    Some(CubeReference {
+        name: pick.name.clone(),
+        size,
+    })
+}
+
 fn walk(
     g: &Graph,
     id: NodeId,
@@ -1059,6 +1189,7 @@ fn walk(
                 emission_grid: n.t("emission_grid"),
                 emission_mode: n.e("emission_mode"),
                 emission_gain: n.f("emission_gain").max(0.0),
+                fire_intensity: n.f("fire_intensity").max(0.0),
                 smoke: [smoke[0], smoke[1], smoke[2]],
                 fire: [fire[0], fire[1], fire[2]],
                 temperature_grid: n.t("temperature_grid"),
@@ -1067,10 +1198,21 @@ fn walk(
                 density_threshold: n.f("density_threshold").max(0.0),
                 density_gamma: n.f("density_gamma").max(0.01),
                 density_scale: n.f("density_scale").max(0.0),
+                density_mode: super::volume::DensityNormalization::from_params(n.e("vdb_density_mode"), n.f("vdb_density_reference")),
+                quality: super::volume::VolumeQuality::from_index(n.e("vdb_quality")),
+                solo: n.e("vdb_solo"),
+                lighting: n.f("vdb_lighting").clamp(0.0, 4.0),
+                self_shadow: n.f("vdb_self_shadow").clamp(0.0, 1.0),
+                anisotropy: n.f("vdb_anisotropy").clamp(-0.9, 0.9),
+                multi_scatter: n.f("vdb_multi_scatter").clamp(0.0, 1.0),
+                vector_grid: n.t("vdb_vector_grid"),
+                velocity_streaks: n.f("vdb_velocity_streaks").clamp(0.0, 2.0),
                 steps: n.i("volume_steps").clamp(1, 256) as usize,
                 coordinate_system: n.e("coordinate_system"),
                 cache_frames: n.i("cache_frames").max(1) as usize,
                 scale: n.f("scale").max(1.0e-3),
+                placement: n.e("vdb_placement"),
+                reference_pivot: vec3_param(n, "vdb_pivot"),
                 // Embergen and Blender store VDBs Z-up; Noda's 3D scene uses
                 // Y-up. Apply the node's own translate/scale first, then the
                 // axis conversion in local space. This is what makes the
@@ -1662,6 +1804,66 @@ mod tests {
     }
 
     #[test]
+    fn cube_reference_uses_the_scene_cube_size_and_scale() {
+        let mut g = Graph::new();
+        let scene = add(&mut g, NodeKind::Scene3D, "Scene");
+        // A larger Cube in another scene is added first and must lose to the
+        // Cube that shares the volume's hub.
+        let other_scene = add(&mut g, NodeKind::Scene3D, "OtherScene");
+        let other_cube = add(&mut g, NodeKind::Model3D, "OtherCube");
+        set_int(&mut g, other_cube, "primitive", Primitive::Cube.index() as i32);
+        set(&mut g, other_cube, "primitive_size", 10.0);
+        connect(&mut g, other_cube, other_scene, 0);
+
+        let cube = add(&mut g, NodeKind::Model3D, "Cube1");
+        set_int(&mut g, cube, "primitive", Primitive::Cube.index() as i32);
+        set(&mut g, cube, "primitive_size", 3.0);
+        set(&mut g, cube, "scale_x", 2.0);
+        let vdb = add(&mut g, NodeKind::VdbIn, "Smoke");
+        connect(&mut g, cube, scene, 1);
+        connect(&mut g, vdb, scene, 2);
+
+        let reference = scene_cube_reference(&g, vdb).expect("scene Cube is found");
+        assert_eq!(reference.name, "Cube1");
+        assert!((reference.size - 6.0).abs() < 1e-5, "{}", reference.size);
+        assert_eq!(reference.label(), "Cube1 (6.00 u)");
+
+        // A scaled Transform3D above the Cube scales the reference edge.
+        let rig = add(&mut g, NodeKind::Transform3D, "Rig");
+        set(&mut g, rig, "scale_x", 0.5);
+        set(&mut g, rig, "scale_y", 0.5);
+        set(&mut g, rig, "scale_z", 0.5);
+        connect(&mut g, cube, rig, 0);
+        connect(&mut g, rig, scene, 1);
+        let scaled = scene_cube_reference(&g, vdb).expect("rigged Cube is found");
+        assert!((scaled.size - 3.0).abs() < 1e-5, "{}", scaled.size);
+
+        // Non-Cube primitives and hidden Cubes are not references.
+        set_int(&mut g, cube, "primitive", Primitive::Sphere.index() as i32);
+        let sphere = scene_cube_reference(&g, vdb).expect("falls back to the other Cube");
+        assert_eq!(sphere.name, "OtherCube");
+        set_int(&mut g, other_cube, "primitive", Primitive::Plane.index() as i32);
+        assert!(scene_cube_reference(&g, vdb).is_none());
+
+        set_int(&mut g, cube, "primitive", Primitive::Cube.index() as i32);
+        set_bool(&mut g, cube, "visible", false);
+        let hidden = scene_cube_reference(&g, vdb);
+        assert!(hidden.is_none() || hidden.unwrap().name != "Cube1");
+    }
+
+    #[test]
+    fn cube_reference_falls_back_to_an_unwired_cube() {
+        let mut g = Graph::new();
+        let cube = add(&mut g, NodeKind::Model3D, "Cube");
+        set_int(&mut g, cube, "primitive", Primitive::Cube.index() as i32);
+        set(&mut g, cube, "primitive_size", 4.0);
+        let vdb = add(&mut g, NodeKind::VdbIn, "Smoke");
+        let reference = scene_cube_reference(&g, vdb).expect("project Cube is found");
+        assert_eq!(reference.name, "Cube");
+        assert!((reference.size - 4.0).abs() < 1e-5, "{}", reference.size);
+    }
+
+    #[test]
     fn lights_are_gathered_with_their_type_and_parent_transform() {
         let mut g = Graph::new();
         let scene = add(&mut g, NodeKind::Scene3D, "Scene");
@@ -2078,6 +2280,32 @@ mod tests {
         assert!((point.z - 3.0).abs() < 1e-5, "z={}", point.z);
     }
 
+    #[cfg(feature = "vdb-preview")]
+    #[test]
+    fn fitted_vdb_pivot_stays_fixed_when_frame_bounds_grow() {
+        let mut g = Graph::new();
+        let id = add(&mut g, NodeKind::VdbIn, "Smoke");
+        set(&mut g, id, "scale", 0.2);
+        set(&mut g, id, "vdb_pivot_x", 12.0);
+        set(&mut g, id, "vdb_pivot_y", 5.0);
+        set(&mut g, id, "vdb_pivot_z", -2.0);
+        let grid = super::super::volume::VolumeTransform { translation: [3.0, -1.0, 2.0], voxel_size: [1.0; 3] };
+        let bounds_a = ([1, 2, 3], [8, 9, 10]);
+        let bounds_b = ([-9, 2, 3], [25, 11, 13]);
+        let shot = |g: &Graph| compile(g, Some(id), None).volumes.remove(0);
+        let pose = |v: &CompiledVolume, (min,max)| v.placement_transform(&grid, min, max);
+        let legacy = shot(&g);
+        assert_ne!(pose(&legacy, bounds_a), pose(&legacy, bounds_b));
+        g.node_mut(id).unwrap().param_mut("vdb_placement").unwrap().value = Value::Enum(2);
+        let fitted = shot(&g);
+        assert_eq!(pose(&fitted, bounds_a), pose(&fitted, bounds_b));
+        assert!((crate::engine::volume_shading(&fitted).optical_distance_scale - 5.0).abs() < 1e-6);
+        g.node_mut(id).unwrap().param_mut("vdb_placement").unwrap().value = Value::Enum(1);
+        let source = shot(&g);
+        assert_eq!(pose(&source,bounds_a), source.parent);
+        assert_eq!(pose(&source,bounds_b), source.parent);
+    }
+
     #[test]
     fn vdbin_colours_drive_the_volume_shading() {
         if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
@@ -2086,9 +2314,32 @@ mod tests {
         let node = g.node_mut(volume).unwrap();
         node.param_mut("smoke_color").unwrap().value = Value::Color([0.02, 0.03, 0.04, 1.0]);
         node.param_mut("fire_color").unwrap().value = Value::Color([1.0, 0.25, 0.05, 1.0]);
+        node.param_mut("fire_intensity").unwrap().value = Value::Float(2.5);
+        node.param_mut("vdb_solo").unwrap().value = Value::Enum(2);
+        node.param_mut("vdb_lighting").unwrap().value = Value::Float(0.5);
+        node.param_mut("vdb_self_shadow").unwrap().value = Value::Float(0.25);
+        node.param_mut("vdb_anisotropy").unwrap().value = Value::Float(0.4);
+        node.param_mut("vdb_multi_scatter").unwrap().value = Value::Float(0.6);
+        node.param_mut("vdb_vector_grid").unwrap().value = Value::Text("velocity".into());
+        node.param_mut("vdb_velocity_streaks").unwrap().value = Value::Float(0.75);
         let plan = compile(&g, Some(volume), None);
         assert_eq!(plan.volumes[0].smoke, [0.02, 0.03, 0.04]);
         assert_eq!(plan.volumes[0].fire, [1.0, 0.25, 0.05]);
+        assert_eq!(plan.volumes[0].fire_intensity, 2.5);
+        assert_eq!(plan.volumes[0].solo, 2);
+        assert_eq!(plan.volumes[0].lighting, 0.5);
+        assert_eq!(plan.volumes[0].self_shadow, 0.25);
+        assert_eq!(plan.volumes[0].anisotropy, 0.4);
+        assert_eq!(plan.volumes[0].multi_scatter, 0.6);
+        assert_eq!(plan.volumes[0].vector_grid, "velocity");
+        assert_eq!(plan.volumes[0].velocity_streaks, 0.75);
+        let shading = crate::engine::volume_shading(&plan.volumes[0]);
+        assert_eq!(shading.lighting, 0.5);
+        assert_eq!(shading.self_shadow, 0.25);
+        assert_eq!(shading.anisotropy, 0.4);
+        assert_eq!(shading.multi_scatter, 0.6);
+        assert_eq!(shading.vector_grid, "velocity");
+        assert_eq!(shading.velocity_streaks, 0.75);
     }
 
     #[test]

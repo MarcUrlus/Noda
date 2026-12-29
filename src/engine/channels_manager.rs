@@ -623,6 +623,7 @@ mod tests {
             channels: BTreeMap::new(),
             alpha_state: AlphaState::Premultiplied,
             windows: None,
+            deep: None,
         }
     }
 

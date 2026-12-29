@@ -429,6 +429,7 @@ fn decode_image_bytes(bytes: &[u8]) -> Option<Arc<Image>> {
         channels: Default::default(),
         alpha_state: crate::engine::AlphaState::Premultiplied,
         windows: None,
+        deep: None,
     }))
 }
 

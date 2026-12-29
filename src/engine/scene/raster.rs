@@ -242,6 +242,169 @@ pub fn rasterise_projected(
     projectors: &[ProjectorInstance],
     settings: &RasterSettings,
 ) -> Image {
+    rasterise_projected_with_depth(camera, cards, meshes, lights, projectors, settings).0
+}
+
+/// One volume's world-to-grid mapping, used to sort translucent cards against
+/// the volume's front surface so particles in front of smoke draw over it and
+/// particles behind it are attenuated by the volume composite.
+#[derive(Clone, Copy, Debug)]
+pub struct VolumeFront {
+    pub parent: Mat4,
+    pub translation: [f64; 3],
+    pub voxel_size: [f64; 3],
+    /// Sampling box in grid-index coordinates.
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+}
+
+impl VolumeFront {
+    /// World distance from `eye` along the unit world direction `dir` to the
+    /// point where the ray enters the volume's sampling box, or `INFINITY`
+    /// when the ray misses it (or the volume is degenerate).
+    pub fn entry_distance(&self, eye: Vec3, dir: Vec3) -> f32 {
+        let inverse = self.parent.inverse();
+        let local_eye = inverse.transform_point(eye);
+        let local_dir = inverse.transform_vector(dir);
+        let mut origin = [0.0f32; 3];
+        let mut gdir = [0.0f32; 3];
+        for axis in 0..3 {
+            let size = self.voxel_size[axis];
+            if size.abs() < 1e-9 {
+                return f32::INFINITY;
+            }
+            let (e, d) = match axis {
+                0 => (local_eye.x, local_dir.x),
+                1 => (local_eye.y, local_dir.y),
+                _ => (local_eye.z, local_dir.z),
+            };
+            origin[axis] = ((e as f64 - self.translation[axis]) / size) as f32;
+            gdir[axis] = (d as f64 / size) as f32;
+        }
+        match super::volume::ray_box(self.bounds_min, self.bounds_max, origin, gdir) {
+            Some((near, _)) => near,
+            None => f32::INFINITY,
+        }
+    }
+}
+
+/// True when a card's centre sits closer to the camera than the entry point of
+/// every volume along the ray through it. Such translucent cards are drawn
+/// after the volume composite instead of before it.
+pub fn card_in_front_of_volumes(eye: Vec3, centre: Vec3, fronts: &[VolumeFront]) -> bool {
+    if fronts.is_empty() {
+        return false;
+    }
+    let offset = centre - eye;
+    let distance = offset.length();
+    if !(distance > 1e-6) || !distance.is_finite() {
+        return false;
+    }
+    let dir = offset / distance;
+    let mut nearest = f32::INFINITY;
+    for front in fronts {
+        let entry = front.entry_distance(eye, dir);
+        if entry < nearest {
+            nearest = entry;
+        }
+    }
+    distance < nearest
+}
+
+/// Supersampled raster state after the base pass: meshes, solid cards and the
+/// translucent cards that sit behind the volumes. It keeps the supersampled
+/// colour and depth so translucent cards in front of the volumes can be drawn
+/// after the volume composite, depth-tested against opaque geometry.
+pub struct RasterBase<'a> {
+    pub image: Image,
+    /// Per output pixel: distance to the nearest opaque surface, `INFINITY`
+    /// where nothing opaque was drawn. Volumes clip their rays against this.
+    pub opaque: Vec<f32>,
+    view: Mat4,
+    proj: Mat4,
+    eye: Vec3,
+    near: f32,
+    projectors: Vec<PreparedProjector<'a>>,
+    depth: Vec<f32>,
+    sw: usize,
+    sh: usize,
+    w: usize,
+    h: usize,
+    ss: usize,
+}
+
+impl RasterBase<'_> {
+    /// Composite the translucent cards flagged in `front` over `image`,
+    /// depth-tested against the opaque geometry recorded by the base pass.
+    /// The cards are blended back-to-front into their own layer and then
+    /// premultiplied over `image`, so the volume composite underneath is kept
+    /// wherever the card layer is transparent.
+    pub fn overlay_front_cards(
+        &self,
+        cards: &[CardInstance],
+        front: &[bool],
+        image: Image,
+    ) -> Image {
+        if !front.iter().any(|flag| *flag) {
+            return image;
+        }
+        let mut colour = vec![[0.0f32; 4]; self.sw * self.sh];
+        let mut depth = self.depth.clone();
+        let mut order: Vec<usize> = (0..cards.len()).collect();
+        let depth_of = |i: usize| -> f32 {
+            let centre = cards[i].world.transform_point(Vec3::ZERO);
+            self.view.transform_point(centre).z
+        };
+        order.sort_by(|&a, &b| {
+            depth_of(a).partial_cmp(&depth_of(b)).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for i in order {
+            let card = &cards[i];
+            if !front.get(i).copied().unwrap_or(false) || !(card.opacity > 0.0) {
+                continue;
+            }
+            draw_card(
+                card,
+                &self.view,
+                &self.proj,
+                self.eye,
+                self.near,
+                &self.projectors,
+                self.sw,
+                self.sh,
+                &mut colour,
+                &mut depth,
+            );
+        }
+        let layer = if self.ss == 1 {
+            colour
+        } else {
+            downsample(&colour, self.sw, self.sh, self.w, self.h, self.ss)
+        };
+        let mut out = image;
+        for (dst, src) in out.px.iter_mut().zip(layer.iter()) {
+            let keep = 1.0 - src[3].clamp(0.0, 1.0);
+            for channel in 0..4 {
+                dst[channel] = src[channel] + dst[channel] * keep;
+            }
+        }
+        out
+    }
+}
+
+/// Base pass for volume compositing: meshes, solid cards and every card not
+/// flagged in `front`. Translucent cards flagged in `front` are left out so
+/// they can be drawn over the volume composite with
+/// [`RasterBase::overlay_front_cards`].
+pub fn rasterise_projected_base<'a>(
+    camera: &'a Camera,
+    cards: &[CardInstance],
+    meshes: &[MeshInstance],
+    lights: &[CompiledLight],
+    projectors: &'a [ProjectorInstance],
+    settings: &RasterSettings,
+    front: &[bool],
+) -> RasterBase<'a> {
     let w = settings.width.max(1);
     let h = settings.height.max(1);
     let ss = settings.samples.clamp(1, 8) as usize;
@@ -251,7 +414,7 @@ pub fn rasterise_projected(
 
     // Resolve each plate and matrix once. A plate with no image, or zero
     // opacity, has nothing to contribute and costs nothing per pixel.
-    let prepared: Vec<PreparedProjector<'_>> = projectors
+    let prepared: Vec<PreparedProjector<'a>> = projectors
         .iter()
         .filter(|p| p.opacity > 0.0 && p.texture.is_some())
         .map(|p| PreparedProjector {
@@ -299,6 +462,9 @@ pub fn rasterise_projected(
         );
     }
     for i in order {
+        if front.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let card = &cards[i];
         if !(card.opacity > 0.0) {
             continue;
@@ -317,15 +483,121 @@ pub fn rasterise_projected(
         );
     }
 
-    let px = if ss == 1 { colour } else { downsample(&colour, sw, sh, w, h, ss) };
-    Image {
+    let px = if ss == 1 { colour.clone() } else { downsample(&colour, sw, sh, w, h, ss) };
+    let opaque = resolve_opaque_distance(&depth, sw, sh, w, h, ss, camera, aspect);
+    RasterBase {
+        image: Image {
+            w,
+            h,
+            px,
+            channels: Default::default(),
+            alpha_state: crate::engine::AlphaState::Premultiplied,
+            windows: None,
+            deep: None,
+        },
+        opaque,
+        view,
+        proj,
+        eye,
+        near,
+        projectors: prepared,
+        depth,
+        sw,
+        sh,
         w,
         h,
-        px,
-        channels: Default::default(),
-        alpha_state: crate::engine::AlphaState::Premultiplied,
-        windows: None,
+        ss,
     }
+}
+
+/// Same render as [`rasterise_projected`], also returning the opaque depth
+/// needed to composite volumes against geometry.
+///
+/// The second value holds, for every output pixel, the distance from the
+/// camera along the pixel ray to the nearest surface that wrote depth, or
+/// `INFINITY` where nothing was drawn. With supersampling a block is clipped
+/// at its nearest opaque sample when opaque geometry covers at least half of
+/// it, and at its farthest covered sample otherwise, so a volume never leaks
+/// through the edge of a closer card and no dark halo appears where the card
+/// only covers a sliver of the pixel. Cards with `depth_write == false`
+/// (translucent particles) and the background do not occlude.
+pub fn rasterise_projected_with_depth(
+    camera: &Camera,
+    cards: &[CardInstance],
+    meshes: &[MeshInstance],
+    lights: &[CompiledLight],
+    projectors: &[ProjectorInstance],
+    settings: &RasterSettings,
+) -> (Image, Vec<f32>) {
+    let base = rasterise_projected_base(camera, cards, meshes, lights, projectors, settings, &[]);
+    (base.image, base.opaque)
+}
+
+/// Convert the supersampled `z_ndc` buffer into one camera distance per
+/// output pixel. Only samples with finite depth are unprojected. When opaque
+/// geometry covers at least half of a block its nearest covered sample wins,
+/// so a volume never leaks through the edge of a closer card; when it covers
+/// less than half, the farthest covered sample is used (which is `INFINITY`
+/// for an uncovered block) so a sliver of card does not cut the whole pixel.
+#[allow(clippy::too_many_arguments)]
+fn resolve_opaque_distance(
+    depth: &[f32],
+    sw: usize,
+    sh: usize,
+    w: usize,
+    h: usize,
+    ss: usize,
+    camera: &Camera,
+    aspect: f32,
+) -> Vec<f32> {
+    let inverse = camera.view_projection(aspect).inverse();
+    let eye = camera.position();
+    let total = (ss * ss) as usize;
+    let mut out = vec![f32::INFINITY; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut nearest = f32::INFINITY;
+            let mut farthest = f32::INFINITY;
+            let mut covered = 0usize;
+            for sy in 0..ss {
+                let py = y * ss + sy;
+                for sx in 0..ss {
+                    let px = x * ss + sx;
+                    let z = depth[py * sw + px];
+                    if !z.is_finite() {
+                        continue;
+                    }
+                    let ndc_x = (px as f32 + 0.5) / sw as f32 * 2.0 - 1.0;
+                    let ndc_y = 1.0 - (py as f32 + 0.5) / sh as f32 * 2.0;
+                    let Some(world) = inverse
+                        .transform_homogeneous(Vec4::new(ndc_x, ndc_y, z, 1.0))
+                        .to_cartesian()
+                    else {
+                        continue;
+                    };
+                    let distance = (world - eye).length();
+                    if !distance.is_finite() {
+                        continue;
+                    }
+                    covered += 1;
+                    if distance < nearest {
+                        nearest = distance;
+                    }
+                    if distance > farthest || !farthest.is_finite() {
+                        farthest = distance;
+                    }
+                }
+            }
+            out[y * w + x] = if covered == 0 {
+                f32::INFINITY
+            } else if covered * 2 >= total {
+                nearest
+            } else {
+                farthest
+            };
+        }
+    }
+    out
 }
 
 /// A projector with its matrix and plate resolved for one render.
@@ -882,16 +1154,16 @@ fn project_lit(v: &LitVertex, proj: &Mat4, sw: usize, sh: usize) -> Option<LitSc
 
 /// One deterministic sample of a light's emission at a surface point.
 #[derive(Clone, Copy)]
-struct LightSample {
+pub(crate) struct LightSample {
     /// Unit vector from the surface towards this sample.
-    direction: Vec3,
+    pub(crate) direction: Vec3,
     /// Effective linear RGB reaching the surface, already attenuated.
-    colour: [f32; 3],
+    pub(crate) colour: [f32; 3],
     /// Distance to the sample, or infinity for directional and ambient lights.
-    distance: f32,
+    pub(crate) distance: f32,
 }
 
-fn light_samples(light: &CompiledLight, world: Vec3, n: Vec3) -> Vec<LightSample> {
+pub(crate) fn light_samples(light: &CompiledLight, world: Vec3, n: Vec3) -> Vec<LightSample> {
     let strength = light.intensity;
     match light.kind {
         LightKind::Hdri => {
@@ -1096,7 +1368,7 @@ fn ray_hits_triangle(origin: Vec3, direction: Vec3, max_distance: f32, tri: &[Ve
     distance > 1.0e-4 && distance < max_distance
 }
 
-fn shadow_visibility(
+pub(crate) fn shadow_visibility(
     light: &CompiledLight,
     sample: &LightSample,
     world: Vec3,
@@ -1868,6 +2140,55 @@ mod tests {
         );
     }
 
+    #[test]
+    fn translucent_cards_are_sorted_against_the_volume_front() {
+        let front = VolumeFront {
+            parent: Mat4::IDENTITY,
+            translation: [0.0; 3],
+            voxel_size: [1.0; 3],
+            bounds_min: [-1.0; 3],
+            bounds_max: [1.0; 3],
+        };
+        let eye = Vec3::new(0.0, 0.0, 10.0);
+        let fronts = [front];
+        // A particle at z = 5 sits in front of the box (front face at z = 1).
+        assert!(card_in_front_of_volumes(eye, Vec3::new(0.0, 0.0, 5.0), &fronts));
+        // A particle inside or behind the box is drawn before the volume.
+        assert!(!card_in_front_of_volumes(eye, Vec3::new(0.0, 0.0, 0.0), &fronts));
+        assert!(!card_in_front_of_volumes(eye, Vec3::new(0.0, 0.0, -5.0), &fronts));
+        // No volumes: nothing is held back.
+        assert!(!card_in_front_of_volumes(eye, Vec3::new(0.0, 0.0, 5.0), &[]));
+
+        // A translucent card flagged as front stays out of the base pass and
+        // is composited over the volume result afterwards.
+        let cam = Camera::default();
+        let mut card = framing_card(&cam, 10.0, 1.0, Some(solid(2, 2, [1.0, 1.0, 1.0, 1.0])));
+        card.depth_write = false;
+        card.opacity = 0.5;
+        card.tint = [1.0, 0.0, 0.0];
+        let base = rasterise_projected_base(
+            &cam,
+            &[card.clone()],
+            &[],
+            &[],
+            &[],
+            &settings(16, 16, 1),
+            &[true],
+        );
+        assert_eq!(
+            base.image.px[8 * 16 + 8],
+            [0.0; 4],
+            "a front card must stay out of the base pass"
+        );
+        let volume_over = Image::filled(16, 16, [0.0, 0.0, 0.5, 1.0]);
+        let out = base.overlay_front_cards(&[card], &[true], volume_over);
+        let centre = out.px[8 * 16 + 8];
+        assert!(
+            close(centre[0], 0.5, 1e-3) && close(centre[2], 0.25, 1e-3) && close(centre[3], 1.0, 1e-3),
+            "front card must composite over the volume: {centre:?}"
+        );
+    }
+
     /// The texture origin is the bottom-left of the card, so a marker in the
     /// texture's bottom-left corner must land at the card's bottom-left.
     #[test]
@@ -2343,6 +2664,7 @@ mod tests {
             channels: Default::default(),
             alpha_state: crate::engine::AlphaState::Premultiplied,
             windows: None,
+            deep: None,
         })
     }
 
@@ -2359,6 +2681,24 @@ mod tests {
         let right = at(&img, 55, 18);
         assert!(left[0] > 0.95 && left[2] < 0.05, "left half should receive red: {left:?}");
         assert!(right[2] > 0.95 && right[0] < 0.05, "right half should receive blue: {right:?}");
+    }
+
+    #[test]
+    fn depth_output_reports_opaque_distance_and_ignores_empty_space() {
+        let cam = Camera { translate: Vec3::new(0.0, 0.0, 5.0), ..Camera::default() };
+        let set = settings(32, 32, 2);
+        let card = CardInstance::plain(Mat4::IDENTITY);
+        let (image, depth) = rasterise_projected_with_depth(&cam, &[card], &[], &[], &[], &set);
+        assert_eq!((image.w, image.h), (32, 32));
+        assert_eq!(depth.len(), 32 * 32);
+        let centre = depth[16 * 32 + 16];
+        assert!((centre - 5.0).abs() < 0.05, "card at z=0 seen from z=5 is 5 units away, got {centre}");
+        assert_eq!(depth[0], f32::INFINITY, "the corner sees only background");
+        // A card with depth_write disabled (translucent particle) must not occlude.
+        let mut particle = CardInstance::plain(Mat4::IDENTITY);
+        particle.depth_write = false;
+        let (_, open) = rasterise_projected_with_depth(&cam, &[particle], &[], &[], &[], &set);
+        assert!(open.iter().all(|d| !d.is_finite()), "depth_write=false cards must not occlude");
     }
 
     #[test]

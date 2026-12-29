@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "0.12.2"
+version = "0.13.0"
 edition = "2021"
 description = "Noda - a node-based float compositor in Rust"
 license = "MIT"
@@ -9,6 +9,8 @@ license = "MIT"
 # Kept for compatibility with older launch scripts. The MCP bridge is now
 # available in normal builds; this feature no longer changes the binary.
 mcp = []
+# Opt-in development build; the default distribution keeps VDB disabled.
+vdb-preview = []
 
 [dependencies]
 # `default-features = false` also drops winit's X11/Wayland backends, which
@@ -30,6 +32,9 @@ thiserror = "2"
 pollster = "0.3"
 rfd = "0.15"
 exr = "1.74"
+# Direct dependency for OpenEXR deep scanline ZIP/ZIPS payloads, which the
+# high-level `exr` crate does not decode.
+flate2 = "1.1"
 fontdue = "0.9"
 ttf-parser = "0.25"
 earcut = "0.4"

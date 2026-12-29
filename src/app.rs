@@ -7203,6 +7203,28 @@ impl SlateApp {
                         id,
                         self.project.current_frame as f32,
                     );
+                    // The VDB inspector shows the last user-facing volume note
+                    // (GPU grid reduction or Final CPU fallback) from the log.
+                    let vdb_status = self
+                        .renderer
+                        .log
+                        .iter()
+                        .rev()
+                        .find(|line| line.starts_with("VDB "))
+                        .cloned();
+                    // Size reference for imported VDB volumes: the visible Cube
+                    // Model3D in the volume's scene. Resolved before the node
+                    // borrow because it reads the graph.
+                    let vdb_fit_reference = if self
+                        .project
+                        .graph
+                        .node(id)
+                        .is_some_and(|n| n.kind == NodeKind::VdbIn)
+                    {
+                        crate::engine::scene::scene_cube_reference(&self.project.graph, id)
+                    } else {
+                        None
+                    };
                     if let Some(node) = self.project.graph.node_mut(id) {
                         let viewer_is = node.kind == NodeKind::Viewer && self.project.viewer == Some(id);
                         let is_crop = node.kind == NodeKind::Crop;
@@ -7225,6 +7247,8 @@ impl SlateApp {
                             self.tracking.as_ref().map(|job| (job.done, job.total)),
                             self.tracking.as_ref().map(|job| job.id),
                             &self.project.colour,
+                            vdb_status.as_deref(),
+                            vdb_fit_reference.as_ref(),
                             &mut self.preferences,
                         ) {
                             self.viewer.pin_fit_from_edit();

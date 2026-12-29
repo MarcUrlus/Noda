@@ -677,6 +677,18 @@ pub enum NodeKind {
     KeyMix,
     /// Depth-sorted composite of two layers using a selected channel as Z.
     ZCompose,
+    /// Convert a deep image to a flat premultiplied image.
+    DeepToFlat,
+    /// Turn a flat image (and optional Z plane) into a one-sample deep image.
+    DeepFromFlat,
+    /// Depth-sorted merge of two deep or flat images, with optional holdout.
+    DeepMerge,
+    /// Cap the number of samples per pixel while preserving coverage.
+    DeepCompress,
+    /// Cut deep samples behind a holdout surface or flat matte.
+    DeepHoldout,
+    DeepTransform,
+    DeepBlur,
     /// Hold one input frame, or a subsampled run of frames, indefinitely.
     FrameHold,
     /// Multiply RGB by alpha, converting straight colour to premultiplied.
@@ -764,6 +776,7 @@ pub enum Category {
     Filter,
     Key,
     Layer,
+    Deep,
     Transform,
     ThreeD,
     Other,
@@ -771,12 +784,13 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 10] = [
         Category::Image,
         Category::Color,
         Category::Filter,
         Category::Key,
         Category::Layer,
+        Category::Deep,
         Category::Transform,
         Category::ThreeD,
         Category::Other,
@@ -789,6 +803,7 @@ impl Category {
             Category::Filter => "Filter",
             Category::Key => "Key",
             Category::Layer => "Layer",
+            Category::Deep => "Deep",
             Category::Transform => "Transform",
             Category::ThreeD => "3D",
             Category::Other => "Other",
@@ -802,6 +817,7 @@ impl Category {
             Category::Filter => "F",
             Category::Key => "K",
             Category::Layer => "L",
+            Category::Deep => "P",
             Category::Transform => "T",
             Category::ThreeD => "D",
             Category::Other => "O",
@@ -816,6 +832,8 @@ impl Category {
             Category::Filter => [44, 92, 92],
             Category::Key => [58, 96, 58],
             Category::Layer => [86, 66, 110],
+            // Dark burnt orange matching the Deep shelf artwork (#472C18).
+            Category::Deep => [71, 44, 24],
             Category::Transform => [118, 84, 40],
             // A cool blue-grey, distinct from the warm Transform tint because
             // a 3D branch is a different kind of geometry, not another 2D move.
@@ -833,11 +851,11 @@ impl Category {
 /// restore that workstream.
 pub const CAMERA_TRACKER_3D_ENABLED: bool = false;
 pub const PARTICLE_3D_ENABLED: bool = true;
-pub const VDB_ENABLED: bool = false;
+pub const VDB_ENABLED: bool = cfg!(feature = "vdb-preview");
 pub const RAYTRACE_RENDER_ENABLED: bool = true;
 
 impl NodeKind {
-    pub const ALL: [NodeKind; 92] = [
+    pub const ALL: [NodeKind; 99] = [
         NodeKind::FileIn,
         NodeKind::FileOut,
         NodeKind::Background,
@@ -902,6 +920,13 @@ impl NodeKind {
         NodeKind::MultiMerge,
         NodeKind::KeyMix,
         NodeKind::ZCompose,
+        NodeKind::DeepToFlat,
+        NodeKind::DeepFromFlat,
+        NodeKind::DeepMerge,
+        NodeKind::DeepCompress,
+        NodeKind::DeepHoldout,
+        NodeKind::DeepTransform,
+        NodeKind::DeepBlur,
         NodeKind::FrameHold,
         NodeKind::Premult,
         NodeKind::Unpremult,
@@ -1004,6 +1029,13 @@ impl NodeKind {
             NodeKind::MultiMerge => "MultiMerge",
             NodeKind::KeyMix => "KeyMix",
             NodeKind::ZCompose => "ZCompose",
+            NodeKind::DeepToFlat => "DeepToFlat",
+            NodeKind::DeepFromFlat => "DeepFromFlat",
+            NodeKind::DeepMerge => "DeepMerge",
+            NodeKind::DeepCompress => "DeepCompress",
+            NodeKind::DeepHoldout => "DeepHoldout",
+            NodeKind::DeepTransform => "DeepTransform",
+            NodeKind::DeepBlur => "DeepBlur",
             NodeKind::FrameHold => "FrameHold",
             NodeKind::Premult => "Premult",
             NodeKind::Unpremult => "Unpremult",
@@ -1146,6 +1178,13 @@ impl NodeKind {
             | NodeKind::Premult
             | NodeKind::Unpremult
             | NodeKind::Switch => Category::Layer,
+            NodeKind::DeepToFlat
+            | NodeKind::DeepFromFlat
+            | NodeKind::DeepMerge
+            | NodeKind::DeepCompress
+            | NodeKind::DeepHoldout
+            | NodeKind::DeepTransform
+            | NodeKind::DeepBlur => Category::Deep,
             NodeKind::Transform
             | NodeKind::Move2D
             | NodeKind::Rotate
@@ -1267,6 +1306,13 @@ impl NodeKind {
             }
             NodeKind::KeyMix => "Blend by a matte input",
             NodeKind::ZCompose => "Composite two layers by depth",
+            NodeKind::DeepToFlat => "Flatten deep samples into a regular image",
+            NodeKind::DeepFromFlat => "Build a one-sample deep image from a flat plate and Z depth",
+            NodeKind::DeepMerge => "Depth-sorted merge of deep or flat images, with optional holdout",
+            NodeKind::DeepCompress => "Limit samples per pixel while preserving coverage",
+            NodeKind::DeepHoldout => "Cut deep samples behind a holdout surface or matte",
+            NodeKind::DeepTransform => "Translate, rotate and scale deep samples with a Z offset",
+            NodeKind::DeepBlur => "Depth-guarded separable blur of deep samples",
             NodeKind::FrameHold => "Hold one frame or a subsampled run of frames",
             NodeKind::Premult => "Multiply colour by alpha",
             NodeKind::Unpremult => "Divide colour by alpha",
@@ -1395,6 +1441,14 @@ impl NodeKind {
             NodeKind::ZCompose | NodeKind::Lightwrap => {
                 &["Foreground", "Background", "Mask"]
             }
+            // Deep operators work on per-sample depth, so a 2D mask socket
+            // would silently ignore deep samples. They deliberately have no mask.
+            NodeKind::DeepToFlat
+            | NodeKind::DeepFromFlat
+            | NodeKind::DeepCompress
+            | NodeKind::DeepTransform
+            | NodeKind::DeepBlur => &["Input"],
+            NodeKind::DeepMerge | NodeKind::DeepHoldout => &["A", "B"],
             NodeKind::Ofx => &["Source", "Mask"],
             _ => &["Input", "Mask"],
         }
@@ -1432,7 +1486,14 @@ impl NodeKind {
             // The Camera socket carries 3D data, not a second image buffer;
             // Input, Normal, Z and Position are the four image plates.
             NodeKind::Relight3D => 4,
-            NodeKind::ContactSheet => self.inputs().len(),
+            NodeKind::ContactSheet
+            | NodeKind::DeepToFlat
+            | NodeKind::DeepFromFlat
+            | NodeKind::DeepMerge
+            | NodeKind::DeepCompress
+            | NodeKind::DeepHoldout
+            | NodeKind::DeepTransform
+            | NodeKind::DeepBlur => self.inputs().len(),
             _ => self.inputs().len() - 1,
         }
     }
@@ -1494,7 +1555,14 @@ impl NodeKind {
             | NodeKind::Particle3D
             | NodeKind::VdbIn
             | NodeKind::ScanlineRender
-            | NodeKind::RaytraceRender => usize::MAX,
+            | NodeKind::RaytraceRender
+            | NodeKind::DeepToFlat
+            | NodeKind::DeepFromFlat
+            | NodeKind::DeepMerge
+            | NodeKind::DeepCompress
+            | NodeKind::DeepHoldout
+            | NodeKind::DeepTransform
+            | NodeKind::DeepBlur => usize::MAX,
             _ => self.inputs().len() - 1,
         }
     }
@@ -1830,6 +1898,32 @@ impl NodeKind {
             NodeKind::RaytraceRender => RAYTRACE_RENDER_ENABLED,
             _ => true,
         }
+    }
+
+    /// True for nodes that understand `Image::deep` payloads. Any other
+    /// operator working on a deep image drops its samples and uses the
+    /// flattened pixels, which the renderer reports explicitly.
+    pub fn is_deep_aware(self) -> bool {
+        matches!(
+            self,
+            NodeKind::FileIn
+                | NodeKind::FileOut
+                | NodeKind::Null
+                | NodeKind::Viewer
+                | NodeKind::Switch
+                | NodeKind::FrameHold
+                | NodeKind::Precomp
+                | NodeKind::ScanlineRender
+                | NodeKind::DeepToFlat
+                | NodeKind::DeepFromFlat
+                | NodeKind::DeepMerge
+                | NodeKind::DeepCompress
+                | NodeKind::DeepHoldout
+                | NodeKind::DeepTransform
+                | NodeKind::DeepBlur
+                | NodeKind::ZCompose
+                | NodeKind::Defocus
+        )
     }
 
     /// Shelf/menu listing with temporary distribution gates applied.
@@ -2197,6 +2291,7 @@ impl NodeKind {
                 Param::float("far_blur", "Far Blur", 1.0, 0.0, 1.0).group("Blur"),
                 Param::float("radius", "Max Radius", 18.0, 0.0, 200.0).group("Blur"),
                 Param::float("mix", "Mix", 1.0, 0.0, 1.0).group("Blur"),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024).group("Deep"),
             ],
             Erode => vec![
                 Param::int("size_x", "Size X", 1, 0, 100),
@@ -3211,6 +3306,47 @@ impl NodeKind {
                 Param::bool("reverse", "Far Is Front", false),
                 Param::float("softness", "Softness", 0.0, 0.0, 1.0),
                 Param::float("mix", "Mix", 1.0, 0.0, 1.0),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024),
+            ],
+            DeepToFlat => vec![],
+            DeepFromFlat => vec![
+                Param::float("default_z", "Default Z", 0.0, -10_000.0, 10_000.0),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024),
+            ],
+            DeepMerge => vec![
+                Param::float("opacity", "Opacity", 1.0, 0.0, 1.0),
+                Param::bool("holdout", "B Holds Out A", false),
+                Param::bool("reverse", "Reverse Order", false),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024),
+            ],
+            DeepCompress => vec![
+                Param::int("max_samples", "Max Samples", 64, 1, 1024),
+                Param::enumeration(
+                    "mode",
+                    "Method",
+                    0,
+                    &["Merge Tail", "Nearest"],
+                ),
+            ],
+            DeepHoldout => vec![Param::int("max_samples", "Max Samples", 64, 1, 1024)],
+            DeepTransform => vec![
+                Param::float("x", "Translate X", 0.0, -2000.0, 2000.0).group("Translate"),
+                Param::float("y", "Translate Y", 0.0, -2000.0, 2000.0).group("Translate"),
+                Param::float("scale_x", "Scale X", 1.0, 0.01, 8.0).group("Scale"),
+                Param::float("scale_y", "Scale Y", 1.0, 0.01, 8.0).group("Scale"),
+                Param::float("angle", "Rotate", 0.0, -360.0, 360.0).group("Rotate"),
+                Param::float("center_x", "Centre X", 0.5, 0.0, 1.0).group("Pivot"),
+                Param::float("center_y", "Centre Y", 0.5, 0.0, 1.0).group("Pivot"),
+                Param::bool("wrap", "Wrap Edges", false).group("Options"),
+                Param::float("z_offset", "Z Offset", 0.0, -10_000.0, 10_000.0).group("Depth"),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024).group("Depth"),
+            ],
+            DeepBlur => vec![
+                Param::float("radius", "Amount", 8.0, 0.0, 200.0),
+                Param::int("passes", "Passes", 3, 1, 5),
+                Param::float("z_tolerance", "Depth Tolerance", 0.01, 0.0, 1000.0)
+                    .group("Depth"),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024).group("Depth"),
             ],
             FrameHold => vec![
                 Param::int("frame", "First Frame", 0, -100000, 100000),
@@ -3811,36 +3947,19 @@ impl NodeKind {
                 Param::int("seq_step", "Frame Step", 1, 1, 1000).group("Sequence"),
                 Param::int("seq_start", "Timeline Start", 0, i32::MIN / 4, i32::MAX / 4)
                     .group("Sequence"),
-                Param::text("grids", "Grids", "*").group("Volume"),
-                Param::text("density_grid", "Density Grid", "density").group("Shading"),
-                Param::text("emission_grid", "Emission Grid", "flames").group("Shading"),
-                Param::enumeration(
-                    "emission_mode",
-                    "Emission Mode",
-                    0,
-                    &["Heat", "Blackbody", "RGB Grids"],
-                )
-                .group("Shading"),
-                Param::float("emission_gain", "Emission Gain", 2.0, 0.0, 20.0)
-                    .group("Shading"),
-                Param::color("smoke_color", "Smoke Colour", [0.18, 0.20, 0.24, 1.0])
-                    .group("Shading"),
-                Param::color("fire_color", "Fire Colour", [1.0, 0.42, 0.09, 1.0])
-                    .group("Shading"),
-                Param::text("temperature_grid", "Temperature Grid", "temperature")
-                    .group("Shading"),
-                Param::float("temperature_scale", "Kelvin Scale", 1.0, 0.01, 100000.0)
-                    .group("Shading"),
-                Param::text("red_grid", "Red Grid", "").group("Shading"),
-                Param::text("green_grid", "Green Grid", "").group("Shading"),
-                Param::text("blue_grid", "Blue Grid", "").group("Shading"),
-                Param::float("density_threshold", "Density Threshold", 0.0, 0.0, 1000.0)
-                    .group("Shading"),
-                Param::float("density_gamma", "Density Gamma", 1.0, 0.01, 4.0)
-                    .group("Shading"),
-                Param::float("density_scale", "Density Scale", 55.0, 0.0, 5000.0)
-                    .group("Shading"),
-                Param::int("volume_steps", "Ray Steps", 96, 8, 256).group("Shading"),
+                Param::text("grids", "Grid Filter", "*").group("Volume"),
+                Param::enumeration("vdb_placement", "Placement", 0,
+                    &["Legacy frame centre", "Source origin", "Fitted reference"]).group("Volume"),
+                Param::unbounded_float("vdb_pivot_x", "Reference X", 0.0).group("Volume"),
+                Param::unbounded_float("vdb_pivot_y", "Reference Y", 0.0).group("Volume"),
+                Param::unbounded_float("vdb_pivot_z", "Reference Z", 0.0).group("Volume"),
+                Param::text("vdb_fit_reference", "Fit reference", "").group("Volume"),
+                Param::bool("vdb_auto_fit", "Auto Fit on Import", true).group("Volume"),
+                // Standard scene size used when no Cube Model3D is present.
+                // A Cube overwrites it when one is used as the fit reference,
+                // so the Cube can be deleted after the import.
+                Param::float("vdb_fit_size", "Scene Reference Size", 2.0, 0.001, 10000.0)
+                    .group("Volume"),
                 Param::enumeration(
                     "coordinate_system",
                     "Coordinate System",
@@ -3848,6 +3967,58 @@ impl NodeKind {
                     &["Z-up (Blender)", "Y-up (Maya)"],
                 )
                 .group("Volume"),
+                // Grid selectors are edited through the source-grid menus in
+                // the VDB inspector; the keys stay in the schema so old comps
+                // keep round-tripping.
+                Param::text("density_grid", "Density Grid", "density").group("Volume"),
+                Param::text("emission_grid", "Emission Grid", "flames").group("Volume"),
+                Param::text("temperature_grid", "Temperature Grid", "temperature")
+                    .group("Volume"),
+                Param::text("red_grid", "Red Grid", "").group("Volume"),
+                Param::text("green_grid", "Green Grid", "").group("Volume"),
+                Param::text("blue_grid", "Blue Grid", "").group("Volume"),
+                Param::enumeration("vdb_density_mode", "Density Normalization", 0,
+                    &["Per-frame peak (legacy)", "Fixed reference", "Raw values"]).group("Smoke"),
+                Param::unbounded_float("vdb_density_reference", "Reference Density Peak", 1.0).group("Smoke"),
+                Param::float("density_scale", "Smoke Opacity", 55.0, 0.0, 5000.0)
+                    .group("Smoke"),
+                Param::float("density_threshold", "Cut Thin Wisps", 0.0, 0.0, 1000.0)
+                    .group("Smoke"),
+                Param::float("density_gamma", "Density Contrast", 1.0, 0.01, 4.0)
+                    .group("Smoke"),
+                Param::color("smoke_color", "Smoke Tint", [0.18, 0.20, 0.24, 1.0])
+                    .group("Smoke"),
+                Param::float("vdb_lighting", "Scene Light Response", 1.0, 0.0, 4.0)
+                    .group("Lighting"),
+                Param::float("vdb_self_shadow", "Self Shadow", 1.0, 0.0, 1.0)
+                    .group("Lighting"),
+                Param::float("vdb_anisotropy", "Anisotropy", 0.0, -0.9, 0.9)
+                    .group("Lighting"),
+                Param::float("vdb_multi_scatter", "Multi-Scatter", 0.0, 0.0, 1.0)
+                    .group("Lighting"),
+                Param::text("vdb_vector_grid", "Velocity Grid", "").group("Motion"),
+                Param::float("vdb_velocity_streaks", "Velocity Streaks", 0.0, 0.0, 2.0)
+                    .group("Motion"),
+                Param::enumeration(
+                    "emission_mode",
+                    "Emission Mode",
+                    0,
+                    &["Heat", "Blackbody", "RGB Grids"],
+                )
+                .group("Fire"),
+                Param::float("emission_gain", "Emission Gain", 2.0, 0.0, 20.0)
+                    .group("Fire"),
+                Param::float("fire_intensity", "Fire Intensity", 1.0, 0.0, 20.0)
+                    .group("Fire"),
+                Param::color("fire_color", "Fire Colour", [1.0, 0.42, 0.09, 1.0])
+                    .group("Fire"),
+                Param::float("temperature_scale", "Kelvin Scale", 1.0, 0.01, 100000.0)
+                    .group("Fire"),
+                Param::enumeration("vdb_solo", "Solo", 0, &["Off", "Smoke", "Fire", "Alpha"])
+                    .group("Preview"),
+                Param::enumeration("vdb_quality", "Sampling Quality", 0,
+                    &["Manual", "Draft", "Final"]).group("Preview"),
+                Param::int("volume_steps", "Ray Steps", 96, 8, 256).group("Preview"),
                 Param::int("cache_frames", "Cached Frames", 3, 1, 16).group("Memory"),
                 Param::float("translate_x", "Translate X", 0.0, -10000.0, 10000.0)
                     .group("Translate"),
@@ -3916,6 +4087,8 @@ impl NodeKind {
                     .group("Options"),
                 Param::color("background", "Background", [0.0, 0.0, 0.0, 0.0])
                     .group("Options"),
+                Param::bool("deep_samples", "Emit Deep Samples", false).group("Deep"),
+                Param::int("max_samples", "Max Samples", 64, 1, 1024).group("Deep"),
             ],
             RaytraceRender => vec![
                 Param::int("samples", "Samples", 16, 1, 256).group("Sampling"),
@@ -3993,6 +4166,16 @@ impl NodeKind {
             && self != NodeKind::VdbIn
             && self != NodeKind::ScanlineRender
             && self != NodeKind::RaytraceRender
+            && !matches!(
+                self,
+                NodeKind::DeepToFlat
+                    | NodeKind::DeepFromFlat
+                    | NodeKind::DeepMerge
+                    | NodeKind::DeepCompress
+                    | NodeKind::DeepHoldout
+                    | NodeKind::DeepTransform
+                    | NodeKind::DeepBlur
+            )
         {
             params.push(Param::float("strength", "Strength", 1.0, 0.0, 1.0));
         }
@@ -4025,7 +4208,7 @@ mod tests {
     fn three_d_tools_get_their_own_category() {
         assert_eq!(Category::ThreeD.name(), "3D");
         assert_eq!(Category::ThreeD.hotkey(), "D");
-        assert_eq!(Category::ALL.len(), 9);
+        assert_eq!(Category::ALL.len(), 10);
         // The 3D tools are the only ones in the category, and all fifteen of
         // them are in it, so the shelf tab and the Add menu are both populated.
         let mut kinds = NodeKind::of_category(Category::ThreeD);
@@ -4316,20 +4499,20 @@ mod tests {
     }
 
     #[test]
-    fn master_gates_vdb_and_camera_tracking_but_ships_particles() {
+    fn default_build_gates_vdb_and_camera_tracking_but_ships_particles() {
         use super::{
             CAMERA_TRACKER_3D_ENABLED, PARTICLE_3D_ENABLED, RAYTRACE_RENDER_ENABLED, VDB_ENABLED,
         };
 
         assert!(!CAMERA_TRACKER_3D_ENABLED);
         assert!(PARTICLE_3D_ENABLED);
-        assert!(!VDB_ENABLED);
+        assert_eq!(VDB_ENABLED, cfg!(feature = "vdb-preview"));
         assert!(RAYTRACE_RENDER_ENABLED);
-        for kind in [NodeKind::VdbIn, NodeKind::CameraTracker3D] {
+        for (kind, enabled) in [(NodeKind::VdbIn, VDB_ENABLED), (NodeKind::CameraTracker3D, false)] {
             assert!(NodeKind::ALL.contains(&kind), "{kind:?} must load from old comps");
-            assert!(!kind.is_creatable(), "{kind:?} must be hidden in Master");
+            assert_eq!(kind.is_creatable(), enabled);
             assert!(NodeKind::from_class(kind.class_name()) == Some(kind));
-            assert!(!NodeKind::creatable_of_category(kind.category()).contains(&kind));
+            assert_eq!(NodeKind::creatable_of_category(kind.category()).contains(&kind), enabled);
         }
         assert!(NodeKind::Particle3D.is_creatable());
         assert!(NodeKind::creatable_of_category(Category::ThreeD)
@@ -4367,6 +4550,14 @@ mod tests {
             .expect("the renderer exposes a backend selector");
         assert_eq!(backend.value, crate::model::Value::Enum(0));
         assert_eq!(backend.options, ["CPU", "GPU (experimental)"]);
+        let deep = kind
+            .default_params()
+            .into_iter()
+            .find(|p| p.key == "deep_samples")
+            .expect("the renderer can emit deep samples for the VDB/deep bridge");
+        assert_eq!(deep.value, crate::model::Value::Bool(false));
+        assert!(kind.default_params().iter().any(|p| p.key == "max_samples"));
+        assert!(kind.is_deep_aware());
     }
 
     #[test]
@@ -5552,7 +5743,67 @@ mod tests {
                 Category::Layer,
                 "ZCompose",
                 &["Foreground", "Background", "Mask"][..],
-                &["depth", "reverse", "softness", "mix"][..],
+                &["depth", "reverse", "softness", "mix", "max_samples"][..],
+            ),
+            (
+                NodeKind::DeepToFlat,
+                Category::Deep,
+                "DeepToFlat",
+                &["Input"][..],
+                &[][..],
+            ),
+            (
+                NodeKind::DeepFromFlat,
+                Category::Deep,
+                "DeepFromFlat",
+                &["Input"][..],
+                &["default_z", "max_samples"][..],
+            ),
+            (
+                NodeKind::DeepMerge,
+                Category::Deep,
+                "DeepMerge",
+                &["A", "B"][..],
+                &["opacity", "holdout", "reverse", "max_samples"][..],
+            ),
+            (
+                NodeKind::DeepCompress,
+                Category::Deep,
+                "DeepCompress",
+                &["Input"][..],
+                &["max_samples", "mode"][..],
+            ),
+            (
+                NodeKind::DeepHoldout,
+                Category::Deep,
+                "DeepHoldout",
+                &["A", "B"][..],
+                &["max_samples"][..],
+            ),
+            (
+                NodeKind::DeepTransform,
+                Category::Deep,
+                "DeepTransform",
+                &["Input"][..],
+                &[
+                    "x",
+                    "y",
+                    "scale_x",
+                    "scale_y",
+                    "angle",
+                    "center_x",
+                    "center_y",
+                    "wrap",
+                    "z_offset",
+                    "max_samples",
+                ][..],
+            ),
+            (
+                NodeKind::DeepBlur,
+                Category::Deep,
+                "DeepBlur",
+                &["Input"][..],
+                &["radius", "passes", "z_tolerance", "max_samples"][..],
             ),
             (
                 NodeKind::ColorLookup,
@@ -5960,7 +6211,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(NodeKind::ALL.len(), 92);
+        assert_eq!(NodeKind::ALL.len(), 99);
         let mut classes = HashSet::new();
         for (kind, category, class, inputs, keys) in expected {
             assert_eq!(kind.category(), category, "{}", class);
@@ -5973,7 +6224,10 @@ mod tests {
             for key in keys {
                 assert!(params.iter().any(|p| p.key == *key), "{} missing {}", class, key);
             }
-            if kind != NodeKind::VdbIn && kind != NodeKind::RaytraceRender {
+            if kind != NodeKind::VdbIn
+                && kind != NodeKind::RaytraceRender
+                && !kind.is_deep_aware()
+            {
                 assert!(params.iter().any(|p| p.key == "strength"), "{} missing Strength", class);
             }
         }

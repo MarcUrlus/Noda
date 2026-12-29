@@ -108,6 +108,9 @@ fn all_channel_names(image: &ExrImage) -> Vec<String> {
 
 /// Every channel in the file, qualified by its layer name where present.
 pub fn channel_names(path: &str) -> std::result::Result<Vec<String>, String> {
+    if super::deep_exr_io::is_deep_exr(path)? {
+        return super::deep_exr_io::channel_names(path);
+    }
     Ok(all_channel_names(&read_image(path)?))
 }
 
@@ -223,6 +226,9 @@ fn find_channel<'a>(image: &'a ExrImage, name: &str) -> Option<(&'a LayerData, &
 /// without a Noda alpha-state attribute are assumed associated, so reading a
 /// normal rendered EXR never multiplies RGB by alpha a second time.
 pub fn load(path: &str, channel: Option<&str>, premultiply: bool) -> std::result::Result<Image, String> {
+    if super::deep_exr_io::is_deep_exr(path)? {
+        return super::deep_exr_io::load(path, channel, premultiply);
+    }
     let image = read_image(path)?;
     let channel = channel.map(str::trim).filter(|s| !s.is_empty());
     let mut out = match channel {

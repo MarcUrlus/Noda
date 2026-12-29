@@ -68,9 +68,10 @@ pub use bend::{Bend, BendAxis};
 pub use camera::{Camera, Projection, DEFAULT_APERTURE_MM, DEFAULT_FOCAL_MM, PROJECTION_OPTIONS};
 pub use compile::{
     camera_from_node, card_world, card_world_with_aspect, compile, compile_with_aspect,
-    light_world, material_from_node, scene_camera, text_image, text_world, transform_world,
-    CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledProjector,
-    CompiledText, CompiledTransform, CompiledVolume, LightKind, LightLinkMode, ScenePlan, TextStyle,
+    light_world, material_from_node, scene_camera, scene_cube_reference, text_image, text_world,
+    transform_world, CubeReference, CompiledCamera, CompiledCard, CompiledEmitter, CompiledLight,
+    CompiledModel, CompiledProjector, CompiledText, CompiledTransform, CompiledVolume, LightKind,
+    LightLinkMode, ScenePlan, TextStyle,
 };
 pub use fbx_model::{load_fbx, parse_fbx_model};
 pub use gltf::{load_glb, load_gltf, parse_glb, parse_gltf};
@@ -102,9 +103,11 @@ pub use volume::{
     VolumeCache, VolumeError, VolumeFrame, VolumeGrid, VolumeShading, VolumeTransform, VolumeVoxel,
     EmissionMode, REFERENCE_DENSITY_PEAK,
 };
+pub(crate) use volume::{raymarch_lit, raymarch_lit_deep, VolumeDeepSamples, VolumeLightContext};
 pub use volume_gpu::{build_from_file as build_gpu_volume, GpuVolumeBuffer, GpuVolumeError};
 pub use raster::{
-    rasterise, rasterise_projected, rasterise_scene, CardInstance, MeshInstance, ProjectorInstance,
-    RasterSettings,
+    card_in_front_of_volumes, rasterise, rasterise_projected, rasterise_projected_base,
+    rasterise_projected_with_depth, rasterise_scene, CardInstance, MeshInstance, ProjectorInstance,
+    RasterBase, RasterSettings, VolumeFront,
 };
 pub use text_mesh::{build as build_text_mesh, TextMeshStyle};

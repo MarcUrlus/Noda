@@ -604,6 +604,13 @@ fn icon_bytes(kind: NodeKind) -> Option<&'static [u8]> {
         NodeKind::Cryptomatte => Some(include_bytes!("../../assets/Cryptomatte.png")),
         NodeKind::Custools => Some(include_bytes!("../../assets/Custools.png")),
         NodeKind::Defocus => Some(include_bytes!("../../assets/Defocus.png")),
+        NodeKind::DeepToFlat => Some(include_bytes!("../../assets/DeepToFlat.png")),
+        NodeKind::DeepFromFlat => Some(include_bytes!("../../assets/DeepFromFlat.png")),
+        NodeKind::DeepMerge => Some(include_bytes!("../../assets/DeepMerge.png")),
+        NodeKind::DeepCompress => Some(include_bytes!("../../assets/DeepCompress.png")),
+        NodeKind::DeepHoldout => Some(include_bytes!("../../assets/DeepHoldout.png")),
+        NodeKind::DeepTransform => Some(include_bytes!("../../assets/DeepTransform.png")),
+        NodeKind::DeepBlur => Some(include_bytes!("../../assets/DeepBlur.png")),
         NodeKind::Degrain => Some(include_bytes!("../../assets/Degrain.png")),
         NodeKind::DepthMap => Some(include_bytes!("../../assets/DepthMap.png")),
         NodeKind::DiffKey => Some(include_bytes!("../../assets/DiffKey.png")),
@@ -763,6 +770,15 @@ mod tests {
             let decoded = image::load_from_memory(bytes)
                 .unwrap_or_else(|e| panic!("{} icon: {}", kind.class_name(), e));
             assert!(decoded.width() > 0 && decoded.height() > 0);
+        }
+        let deep_icons = [
+            DeepToFlat, DeepFromFlat, DeepMerge, DeepCompress, DeepHoldout, DeepTransform, DeepBlur,
+        ];
+        for kind in deep_icons {
+            let bytes = icon_bytes(kind).unwrap_or_else(|| panic!("{} icon not mapped", kind.class_name()));
+            let decoded = image::load_from_memory(bytes)
+                .unwrap_or_else(|e| panic!("{} icon: {}", kind.class_name(), e));
+            assert_eq!((decoded.width(), decoded.height()), (512, 295));
         }
         assert!(icon_bytes(NodeKind::Ofx).is_none());
         assert_ne!(

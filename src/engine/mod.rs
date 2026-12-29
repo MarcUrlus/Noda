@@ -2,6 +2,9 @@ pub mod channel_tools;
 pub mod color_lookup;
 pub mod degrain;
 pub mod deform;
+pub mod deep;
+pub mod deep_exr_io;
+pub mod deep_ops;
 pub mod depth_map;
 pub mod dpx_io;
 pub mod exr_io;
@@ -321,6 +324,10 @@ pub struct Image {
     /// Optional EXR data/display window pair. `None` means the buffer is a
     /// full-frame image anchored at `(0, 0)`.
     pub windows: Option<ImageWindows>,
+    /// Optional deep sample payload. `px` holds the front-to-back flattened
+    /// premultiplied result so flat operators keep working unchanged; deep
+    /// operators take this payload and produce a new deep image.
+    pub deep: Option<Arc<deep::DeepFrame>>,
 }
 
 impl Image {
@@ -332,6 +339,7 @@ impl Image {
             channels: BTreeMap::new(),
             alpha_state: AlphaState::Premultiplied,
             windows: None,
+            deep: None,
         }
     }
 
@@ -343,6 +351,14 @@ impl Image {
 
     pub fn with_alpha_state(mut self, state: AlphaState) -> Self {
         self.alpha_state = state;
+        self
+    }
+
+    /// Attach a deep sample payload, keeping the flattened `px` buffer in sync.
+    pub fn with_deep(mut self, deep: deep::DeepFrame) -> Self {
+        self.px = deep.flatten().px;
+        self.windows = deep.windows;
+        self.deep = Some(Arc::new(deep));
         self
     }
 
@@ -1463,7 +1479,16 @@ fn image_bytes(img: &Image) -> usize {
         .values()
         .map(|plane| plane.len() * std::mem::size_of::<f32>())
         .sum();
-    pixels + channels
+    let deep: usize = img
+        .deep
+        .as_ref()
+        .map(|d| {
+            let samples = d.sample_total();
+            samples * (std::mem::size_of::<f32>() * 4 + std::mem::size_of::<[f32; 4]>())
+                + d.aovs.len() * samples * std::mem::size_of::<f32>()
+        })
+        .unwrap_or(0);
+    pixels + channels + deep
 }
 
 /// Read the selected mask channel and apply the node's invert toggle.
@@ -2880,8 +2905,8 @@ impl Renderer {
                         }
                         if !grid.sampled {
                             notes.push(format!(
-                                "VdbIn {}: grid {} is a vector grid and is not sampled yet",
-                                volume.name, grid.name
+                                "VdbIn {}: grid {} has an unsupported type ({}) and is not sampled",
+                                volume.name, grid.name, grid.grid_type
                             ));
                         }
                     }
@@ -3005,6 +3030,8 @@ impl Renderer {
             | NodeKind::CornerPin
             | NodeKind::Crop
             | NodeKind::Reformat
+            | NodeKind::DeepTransform
+            | NodeKind::DeepBlur
             | NodeKind::Null => true,
             _ => false,
         }
@@ -4056,6 +4083,16 @@ impl Renderer {
                     background,
                     samples: n.i("samples").clamp(1, 8) as u32,
                 };
+                // Deep sample emission needs the per-step camera distances of
+                // the CPU raymarch; the GPU path only returns a flattened frame.
+                let emit_deep = n.b("deep_samples");
+                let max_deep_samples = n.i("max_samples").clamp(1, 1024) as usize;
+                if emit_deep && n.i("backend") == 1 {
+                    self.note(format!(
+                        "ScanlineRender {}: deep samples use the CPU volume raymarch; using CPU for the scene",
+                        n.name
+                    ));
+                }
                 // GPU is opt-in: the CPU rasteriser stays the deterministic
                 // reference and every old comp keeps its existing render.
                 if n.i("backend") == 1 && !self.gpu_scene_tried {
@@ -4068,7 +4105,7 @@ impl Renderer {
                         )),
                     }
                 }
-                if n.i("backend") == 1 {
+                if n.i("backend") == 1 && !emit_deep {
                     // NanoVDB conversion is cheap, but only prepare the GPU
                     // volume buffers when a device actually exists.
                     let mut prepared: Vec<(
@@ -4077,7 +4114,8 @@ impl Renderer {
                         bool,
                         scene::Mat4,
                     )> = Vec::new();
-                    if self.gpu_scene.is_some() {
+                    let mut use_gpu = self.gpu_scene.is_some();
+                    if use_gpu {
                         for volume in &plan.volumes {
                             let path = volume_path(volume, frame);
                             let emission = if volume.emission_grid.trim().is_empty() {
@@ -4086,6 +4124,14 @@ impl Renderer {
                                 Some(volume.emission_grid.as_str())
                             };
                             let shading = volume_shading(volume);
+                            if shading.velocity_streaks > 0.0 {
+                                self.note(format!(
+                                    "ScanlineRender {}: velocity streaks on {} use the CPU volume raymarch; using CPU for the scene",
+                                    n.name, volume.name
+                                ));
+                                use_gpu = false;
+                                break;
+                            }
                             match scene::build_gpu_volume(
                                 Path::new(&path),
                                 &volume.density_grid,
@@ -4093,21 +4139,7 @@ impl Renderer {
                                 &shading,
                             ) {
                                 Ok(data) => {
-                                    let max = [
-                                        data.min[0] + (data.dims[0] * data.stride) as i32 - 1,
-                                        data.min[1] + (data.dims[1] * data.stride) as i32 - 1,
-                                        data.min[2] + (data.dims[2] * data.stride) as i32 - 1,
-                                    ];
-                                    let center = scene::volume::grid_center(
-                                        &data.transform,
-                                        data.min,
-                                        max,
-                                    );
-                                    let parent = scene::volume::parent_about_center(
-                                        &volume.parent,
-                                        volume.scale,
-                                        center,
-                                    );
+                                    let parent = volume.placement_transform(&data.source_transform, data.min, data.source_max);
                                     prepared.push((
                                         data,
                                         shading,
@@ -4115,10 +4147,21 @@ impl Renderer {
                                         parent,
                                     ));
                                 }
-                                Err(error) => self.note(format!(
-                                    "ScanlineRender {}: GPU volume {} skipped ({error}); using CPU",
-                                    n.name, volume.name
-                                )),
+                                Err(scene::GpuVolumeError::Empty) => continue,
+                                Err(error @ scene::GpuVolumeError::FullResolutionRequired) => {
+                                    self.note(format!(
+                                        "VDB Final: {} keeps source voxels; rendered on CPU at full resolution",
+                                        volume.name
+                                    ));
+                                    self.note(format!("ScanlineRender {}: GPU volume {} cannot render ({error}); using CPU for the scene", n.name, volume.name));
+                                    use_gpu = false;
+                                    break;
+                                }
+                                Err(error) => {
+                                    self.note(format!("ScanlineRender {}: GPU volume {} cannot render ({error}); using CPU for the scene", n.name, volume.name));
+                                    use_gpu = false;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -4131,7 +4174,7 @@ impl Renderer {
                             parent: *parent,
                         })
                         .collect();
-                    let attempt = self.gpu_scene.as_ref().map(|gpu| {
+                    let attempt = self.gpu_scene.as_ref().filter(|_| use_gpu).map(|gpu| {
                         gpu.render_projected_with_volumes(
                             &camera.camera,
                             &cards,
@@ -4144,7 +4187,19 @@ impl Renderer {
                     });
                     if let Some(result) = attempt {
                         match result {
-                            Ok(image) => return Arc::new(image),
+                            Ok(image) => {
+                                if !plan.volumes.is_empty() {
+                                    let reduced = prepared.iter().any(|(b, _, _, _)| b.stride > 1);
+                                    let detail = if reduced {
+                                        let max_stride = prepared.iter().map(|(b, _, _, _)| b.stride).max().unwrap_or(1);
+                                        format!("grid reduced {max_stride}x for preview")
+                                    } else {
+                                        "full grid resolution".to_string()
+                                    };
+                                    self.note(format!("VDB GPU completed; {} volume(s); {detail}; bakes {:?}", prepared.len(), prepared.iter().map(|(b, _, _, _)| (b.stride, b.dims, b.min, b.transform.voxel_size, b.density_unit)).collect::<Vec<_>>()));
+                                }
+                                return Arc::new(image);
+                            }
                             Err(error) => self.note(format!(
                                 "ScanlineRender {}: GPU render failed ({error}); using CPU",
                                 n.name
@@ -4152,18 +4207,72 @@ impl Renderer {
                         }
                     }
                 }
-                let mut image = scene::rasterise_projected(
+                // Volumes are raymarched in scene-linear space, clipped at the
+                // opaque geometry depth and lit by the scene lights, then
+                // composited over the CPU pass. Translucent cards are sorted
+                // against the volumes: cards in front of a volume are held back
+                // and composited over it afterwards, while cards behind it stay
+                // in the base pass so the volume layers over them.
+                let occluders = scene::raster::build_occluders(&meshes);
+                let mut fronts: Vec<scene::VolumeFront> = Vec::new();
+                for volume in &plan.volumes {
+                    let path = volume_path(volume, frame);
+                    let Some(data) = self.volumes.get(Path::new(&path), frame) else {
+                        continue;
+                    };
+                    if let Some(density) = data.grid(&volume.density_grid) {
+                        fronts.push(scene::VolumeFront {
+                            parent: volume.placement_transform(&density.transform, density.bbox_min, density.bbox_max),
+                            translation: density.transform.translation,
+                            voxel_size: density.transform.voxel_size,
+                            bounds_min: [
+                                density.bbox_min[0] as f32 - 0.5,
+                                density.bbox_min[1] as f32 - 0.5,
+                                density.bbox_min[2] as f32 - 0.5,
+                            ],
+                            bounds_max: [
+                                density.bbox_max[0] as f32 + 0.5,
+                                density.bbox_max[1] as f32 + 0.5,
+                                density.bbox_max[2] as f32 + 0.5,
+                            ],
+                        });
+                    }
+                }
+                let eye = camera.camera.position();
+                let front: Vec<bool> = cards
+                    .iter()
+                    .map(|card| {
+                        !card.depth_write
+                            && scene::card_in_front_of_volumes(
+                                eye,
+                                card.world.transform_point(scene::Vec3::ZERO),
+                                &fronts,
+                            )
+                    })
+                    .collect();
+                let base = scene::rasterise_projected_base(
                     &camera.camera,
                     &cards,
                     &meshes,
                     &plan.lights,
                     &projectors,
                     &settings,
+                    &front,
                 );
-                // Volumes are raymarched in scene-linear space and composited
-                // over the CPU pass. Per-pixel depth compositing with geometry
-                // is a later step; this first reference is deliberately simple
-                // and deterministic.
+                let mut image = base.image.clone();
+                // Seed the deep payload with the opaque/background base layer
+                // at its camera distance (`INFINITY` for empty space). Volume
+                // steps are clipped in front of opaque surfaces, so sorting all
+                // samples by Z reproduces the flat composite exactly while
+                // letting DeepMerge interleave other layers by true depth.
+                let mut deep_pixels = emit_deep.then(|| {
+                    base.image
+                        .px
+                        .iter()
+                        .zip(&base.opaque)
+                        .map(|(p, &z)| if p[3] > 1e-6 { vec![(z, *p)] } else { Vec::new() })
+                        .collect::<Vec<_>>()
+                });
                 for volume in &plan.volumes {
                     let path = volume_path(volume, frame);
                     let Some(data) = self.volumes.get(Path::new(&path), frame) else {
@@ -4177,29 +4286,48 @@ impl Renderer {
                     };
                     let parent = data
                         .grid(&volume.density_grid)
-                        .map(|density| {
-                            let center = scene::volume::grid_center(
-                                &density.transform,
-                                density.bbox_min,
-                                density.bbox_max,
-                            );
-                            scene::volume::parent_about_center(
-                                &volume.parent,
-                                volume.scale,
-                                center,
-                            )
-                        })
+                        .map(|density| volume.placement_transform(&density.transform, density.bbox_min, density.bbox_max))
                         .unwrap_or(volume.parent);
-                    let volume_image = scene::raymarch(
-                        &camera.camera,
-                        &data,
-                        &volume.density_grid,
-                        emission,
-                        &parent,
-                        pw,
-                        ph,
-                        &shading,
-                    );
+                    let lighting = scene::VolumeLightContext {
+                        lights: &plan.lights,
+                        occluders: &occluders,
+                        receiver: volume.node,
+                    };
+                    let (volume_image, volume_deep) = if emit_deep {
+                        scene::raymarch_lit_deep(
+                            &camera.camera,
+                            &data,
+                            &volume.density_grid,
+                            emission,
+                            &parent,
+                            pw,
+                            ph,
+                            &shading,
+                            Some(&lighting),
+                            Some(&base.opaque),
+                        )
+                    } else {
+                        (
+                            scene::raymarch_lit(
+                                &camera.camera,
+                                &data,
+                                &volume.density_grid,
+                                emission,
+                                &parent,
+                                pw,
+                                ph,
+                                &shading,
+                                Some(&lighting),
+                                Some(&base.opaque),
+                            ),
+                            scene::VolumeDeepSamples::default(),
+                        )
+                    };
+                    if let Some(dst) = deep_pixels.as_mut() {
+                        for (pixel, samples) in dst.iter_mut().zip(volume_deep.pixels) {
+                            pixel.extend(samples);
+                        }
+                    }
                     for (dst, src) in image.px.iter_mut().zip(volume_image.px.iter()) {
                         let keep = 1.0 - src[3];
                         for channel in 0..3 {
@@ -4208,7 +4336,39 @@ impl Renderer {
                         dst[3] = src[3] + dst[3] * keep;
                     }
                 }
-                Arc::new(image)
+                let mut out = base.overlay_front_cards(&cards, &front, image);
+                if let Some(dst) = deep_pixels.as_mut() {
+                    // Front translucent cards are drawn over the volume; store
+                    // their flattened layer at the nearest front-card centre
+                    // distance, which is closer than every volume entry.
+                    let front_layer = base.overlay_front_cards(&cards, &front, Image::new(pw, ph));
+                    let front_z = front
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, &flag)| flag)
+                        .map(|(i, _)| {
+                            (cards[i].world.transform_point(scene::Vec3::ZERO) - eye).length()
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    for (pixel, p) in dst.iter_mut().zip(&front_layer.px) {
+                        if p[3] > 1e-6 {
+                            pixel.push((front_z, *p));
+                        }
+                    }
+                    let mut frame = deep::DeepFrame::new(pw, ph);
+                    frame.counts.clear();
+                    for pixel in dst {
+                        frame.counts.push(pixel.len() as u32);
+                        for (z, rgba) in pixel.drain(..) {
+                            frame.z.push(z);
+                            frame.rgba.push(rgba);
+                        }
+                    }
+                    frame.sort_pixels_front_to_back();
+                    let compressed = frame.compress(max_deep_samples);
+                    out = out.with_deep(compressed);
+                }
+                Arc::new(out)
             }
             RaytraceRender => {
                 // Path tracing reads the same 3D subgraph as ScanlineRender,
@@ -4912,11 +5072,57 @@ impl Renderer {
             }
             _ => {
                 let a = self.slot(g, n, 0, frame, fmt);
+                if !n.kind.is_deep_aware() && a.as_ref().is_some_and(|img| img.deep.is_some()) {
+                    self.note(format!(
+                        "Deep: {} does not support deep samples; using the flattened image",
+                        n.kind.class_name()
+                    ));
+                }
                 match n.kind {
                     Merge => {
                         let fg = a.unwrap_or_else(|| self.blank(fmt));
                         let bg = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
+                        if fg.deep.is_none() && bg.deep.is_some() {
+                            self.note(
+                                "Deep: Merge does not support deep samples; using the flattened image",
+                            );
+                        }
                         Arc::new(ops::merge(&fg, &bg, n.f("opacity"), n.e("mode")))
+                    }
+                    DeepMerge => {
+                        let fg = a.unwrap_or_else(|| self.blank(fmt));
+                        let bg = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
+                        let result = deep_ops::deep_merge(
+                            &fg,
+                            &bg,
+                            n.f("opacity"),
+                            n.b("holdout"),
+                            n.b("reverse"),
+                            n.i("max_samples").clamp(1, 1024) as usize,
+                        );
+                        match result {
+                            Ok(img) => Arc::new(img),
+                            Err(e) => {
+                                self.note(format!("DeepMerge: {e}"));
+                                self.blank(fmt)
+                            }
+                        }
+                    }
+                    DeepHoldout => {
+                        let fg = a.unwrap_or_else(|| self.blank(fmt));
+                        let hold = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
+                        let result = deep_ops::deep_holdout(
+                            &fg,
+                            &hold,
+                            n.i("max_samples").clamp(1, 1024) as usize,
+                        );
+                        match result {
+                            Ok(img) => Arc::new(img),
+                            Err(e) => {
+                                self.note(format!("DeepHoldout: {e}"));
+                                self.blank(fmt)
+                            }
+                        }
                     }
                     MultiMerge => {
                         // Slot 0 is BG. Each FG owns a paired Mask slot, then
@@ -4978,14 +5184,32 @@ impl Renderer {
                     ZCompose => {
                         let fg = a.unwrap_or_else(|| self.blank(fmt));
                         let bg = self.slot(g, n, 1, frame, fmt).unwrap_or_else(|| self.blank(fmt));
-                        Arc::new(ops::z_compose(
-                            &fg,
-                            &bg,
-                            n.e("depth"),
-                            n.b("reverse"),
-                            self.pf(n, "softness"),
-                            n.f("mix"),
-                        ))
+                        if fg.deep.is_some() || bg.deep.is_some() {
+                            match deep_ops::deep_z_compose(
+                                &fg,
+                                &bg,
+                                n.e("depth"),
+                                n.b("reverse"),
+                                self.pf(n, "softness"),
+                                n.f("mix"),
+                                n.i("max_samples").clamp(1, 1024) as usize,
+                            ) {
+                                Ok(img) => Arc::new(img),
+                                Err(e) => {
+                                    self.note(format!("ZCompose: {e}"));
+                                    self.blank(fmt)
+                                }
+                            }
+                        } else {
+                            Arc::new(ops::z_compose(
+                                &fg,
+                                &bg,
+                                n.e("depth"),
+                                n.b("reverse"),
+                                self.pf(n, "softness"),
+                                n.f("mix"),
+                            ))
+                        }
                     }
                     Lightwrap => {
                         let fg = a.unwrap_or_else(|| self.blank(fmt));
@@ -5269,6 +5493,84 @@ impl Renderer {
                             return self.blank(fmt);
                         };
                         match n.kind {
+                            DeepToFlat => match deep_ops::deep_to_flat(&img) {
+                                Ok(out) => Arc::new(out),
+                                Err(e) => {
+                                    self.note(format!("DeepToFlat: {e}"));
+                                    self.blank(fmt)
+                                }
+                            },
+                            DeepFromFlat => {
+                                match deep_ops::deep_from_flat(
+                                    &img,
+                                    n.f("default_z"),
+                                    n.i("max_samples").clamp(1, 1024) as usize,
+                                ) {
+                                    Ok(out) => Arc::new(out),
+                                    Err(e) => {
+                                        self.note(format!("DeepFromFlat: {e}"));
+                                        self.blank(fmt)
+                                    }
+                                }
+                            }
+                            DeepCompress => {
+                                let mode = if n.e("mode") == 1 {
+                                    deep_ops::DeepCompressMode::Nearest
+                                } else {
+                                    deep_ops::DeepCompressMode::MergeTail
+                                };
+                                match deep_ops::deep_compress(
+                                    &img,
+                                    n.i("max_samples").clamp(1, 1024) as usize,
+                                    mode,
+                                ) {
+                                    Ok(out) => Arc::new(out),
+                                    Err(e) => {
+                                        self.note(format!("DeepCompress: {e}"));
+                                        self.blank(fmt)
+                                    }
+                                }
+                            }
+                            DeepTransform => {
+                                match deep_ops::deep_transform(
+                                    &img,
+                                    self.pf(n, "x"),
+                                    self.pf(n, "y"),
+                                    n.param("scale_x")
+                                        .map(|p| p.value.as_f32())
+                                        .unwrap_or(1.0),
+                                    n.param("scale_y")
+                                        .map(|p| p.value.as_f32())
+                                        .unwrap_or(1.0),
+                                    n.f("angle"),
+                                    n.f("center_x"),
+                                    n.f("center_y"),
+                                    n.b("wrap"),
+                                    n.f("z_offset"),
+                                    n.i("max_samples").clamp(1, 1024) as usize,
+                                ) {
+                                    Ok(out) => Arc::new(out),
+                                    Err(e) => {
+                                        self.note(format!("DeepTransform: {e}"));
+                                        self.blank(fmt)
+                                    }
+                                }
+                            }
+                            DeepBlur => {
+                                match deep_ops::deep_blur(
+                                    &img,
+                                    self.pf(n, "radius"),
+                                    n.i("passes").max(1) as usize,
+                                    n.f("z_tolerance"),
+                                    n.i("max_samples").clamp(1, 1024) as usize,
+                                ) {
+                                    Ok(out) => Arc::new(out),
+                                    Err(e) => {
+                                        self.note(format!("DeepBlur: {e}"));
+                                        self.blank(fmt)
+                                    }
+                                }
+                            }
                             Add => Arc::new(ops::add_color(&img, n.c("color"))),
                             Brightness => {
                                 Arc::new(ops::brightness(&img, n.f("gain"), n.f("offset")))
@@ -5545,7 +5847,27 @@ impl Renderer {
                                     .b("use_z")
                                     .then(|| self.slot(g, n, 1, frame, fmt))
                                     .flatten();
-                                if let Some(z) = z {
+                                if img.deep.is_some() {
+                                    match deep_ops::deep_defocus(
+                                        &img,
+                                        z.as_deref(),
+                                        n.e("depth"),
+                                        n.f("focus"),
+                                        n.f("range"),
+                                        self.pf(n, "radius"),
+                                        n.f("near_blur"),
+                                        n.f("far_blur"),
+                                        n.b("invert_z"),
+                                        n.f("mix"),
+                                        n.i("max_samples").clamp(1, 1024) as usize,
+                                    ) {
+                                        Ok(out) => Arc::new(out),
+                                        Err(e) => {
+                                            self.note(format!("Defocus: {e}"));
+                                            self.blank(fmt)
+                                        }
+                                    }
+                                } else if let Some(z) = z {
                                     Arc::new(ops::z_defocus(
                                         &img,
                                         &z,
@@ -5833,6 +6155,9 @@ pub fn volume_path(volume: &scene::CompiledVolume, frame: i32) -> String {
 pub fn volume_shading(volume: &scene::CompiledVolume) -> scene::VolumeShading {
     scene::VolumeShading {
         density_scale: volume.density_scale,
+        density_mode: volume.density_mode,
+        quality: volume.quality,
+        optical_distance_scale: if volume.placement == 2 { volume.scale.recip() } else { 1.0 },
         density_threshold: volume.density_threshold,
         density_gamma: volume.density_gamma,
         steps: volume.steps,
@@ -5840,9 +6165,17 @@ pub fn volume_shading(volume: &scene::CompiledVolume) -> scene::VolumeShading {
         fire: volume.fire,
         emission_mode: scene::EmissionMode::from_index(volume.emission_mode),
         emission_gain: volume.emission_gain,
+        fire_intensity: volume.fire_intensity,
         temperature_grid: volume.temperature_grid.clone(),
         temperature_scale: volume.temperature_scale,
         rgb_grids: volume.rgb_grids.clone(),
+        solo: scene::volume::VolumeSolo::from_index(volume.solo),
+        lighting: volume.lighting,
+        self_shadow: volume.self_shadow,
+        anisotropy: volume.anisotropy,
+        multi_scatter: volume.multi_scatter,
+        vector_grid: volume.vector_grid.clone(),
+        velocity_streaks: volume.velocity_streaks,
     }
 }
 
@@ -6799,6 +7132,149 @@ mod tests {
         );
     }
 
+    /// Step 5: opting into deep samples makes the VDB scanline render emit
+    /// camera-distance volume samples that DeepMerge and DeepHoldout can
+    /// interleave with ordinary flat/deep layers by true depth.
+    #[test]
+    fn step5_vdb_render_emits_deep_samples_for_deep_merge_and_holdout() {
+        if !NodeKind::VdbIn.is_creatable() { return; } // gated in Master
+        let path = std::path::Path::new("Comps/VDB Reference.noda");
+        if !path.exists() { return; }
+        let mut project = crate::model::Project::load(path).expect("VDB comp must load");
+        project.format.width = 64;
+        project.format.height = 36;
+        let render = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::ScanlineRender)
+            .map(|n| n.id)
+            .expect("VDB comp must contain a ScanlineRender");
+
+        let mut flat_renderer = Renderer::new();
+        let flat = flat_renderer
+            .render(&project.graph, render, 0, &project.format)
+            .expect("flat render");
+        assert!(flat.deep.is_none(), "default ScanlineRender must stay flat");
+
+        project
+            .graph
+            .node_mut(render)
+            .unwrap()
+            .param_mut("deep_samples")
+            .unwrap()
+            .value = Value::Bool(true);
+        let mut renderer = Renderer::new();
+        let deep = renderer
+            .render(&project.graph, render, 0, &project.format)
+            .expect("deep render");
+        let frame = deep.deep.as_ref().expect("deep_samples must emit a DeepFrame");
+        frame.validate().unwrap();
+        let max_count = frame.counts.iter().copied().max().unwrap_or(0);
+        assert!(max_count > 1, "volume must emit multiple deep samples per pixel: {max_count}");
+        let offsets = frame.offsets();
+        for p in 0..frame.counts.len() {
+            for pair in frame.z[offsets[p]..offsets[p + 1]].windows(2) {
+                assert!(pair[0] <= pair[1], "deep Z must be front-to-back");
+            }
+        }
+        let mut diff = 0.0f64;
+        for (a, b) in flat.px.iter().zip(&deep.px) {
+            for c in 0..4 {
+                diff += (a[c] - b[c]).abs() as f64;
+            }
+        }
+        assert!(
+            diff / (flat.px.len() as f64 * 4.0) < 1e-4,
+            "deep flatten drifted from the flat render: mean={}",
+            diff / (flat.px.len() as f64 * 4.0)
+        );
+
+        // Place an opaque flat layer at a depth inside the volume and verify
+        // that DeepMerge interleaves it with the volume samples by Z.
+        let (lo, hi) = frame
+            .z
+            .iter()
+            .copied()
+            .filter(|z| z.is_finite())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), z| (a.min(z), b.max(z)));
+        assert!(hi > lo, "the VDB must span a finite depth range");
+        let mid = (lo + hi) * 0.5;
+        let bg = project.graph.add_node(NodeKind::Background, [0.0, 0.0]);
+        project.graph.node_mut(bg).unwrap().param_mut("color").unwrap().value =
+            Value::Color([0.9, 0.1, 0.1, 1.0]);
+        let from_flat = project.graph.add_node(NodeKind::DeepFromFlat, [0.0, 0.0]);
+        project
+            .graph
+            .node_mut(from_flat)
+            .unwrap()
+            .param_mut("default_z")
+            .unwrap()
+            .value = Value::Float(mid);
+        project.graph.connect(bg, from_flat, 0).unwrap();
+        let merge = project.graph.add_node(NodeKind::DeepMerge, [0.0, 0.0]);
+        project.graph.connect(render, merge, 0).unwrap();
+        project.graph.connect(from_flat, merge, 1).unwrap();
+
+        let mut renderer = Renderer::new();
+        let merged = renderer
+            .render(&project.graph, merge, 0, &project.format)
+            .expect("DeepMerge render");
+        let m = merged.deep.as_ref().expect("DeepMerge must preserve the deep payload");
+        m.validate().unwrap();
+        let mut interleaved = 0usize;
+        let offsets = m.offsets();
+        for p in 0..m.counts.len() {
+            let s = &m.z[offsets[p]..offsets[p + 1]];
+            if s.iter().any(|&z| z < mid - 1e-3) && s.iter().any(|&z| z >= mid - 1e-3) {
+                interleaved += 1;
+            }
+        }
+        assert!(interleaved > 50, "expected volume samples on both sides of the layer: {interleaved}");
+        assert!(
+            !renderer.log.iter().any(|note| note.contains("does not support deep samples")),
+            "unexpected deep fallback warning: {:?}",
+            renderer.log
+        );
+
+        // DeepHoldout with the same mid-depth plane cuts only the rear samples.
+        let holdout = project.graph.add_node(NodeKind::DeepHoldout, [0.0, 0.0]);
+        project.graph.connect(render, holdout, 0).unwrap();
+        project.graph.connect(from_flat, holdout, 1).unwrap();
+        let mut renderer = Renderer::new();
+        let cut = renderer
+            .render(&project.graph, holdout, 0, &project.format)
+            .expect("DeepHoldout render");
+        let c = cut.deep.as_ref().expect("DeepHoldout must preserve the deep payload");
+        let front = c.z.iter().filter(|&&z| z < mid - 1e-3).count();
+        let back = c.z.iter().filter(|&&z| z >= mid - 1e-3).count();
+        assert!(
+            front > 0 && back == 0,
+            "holdout at {mid} must keep only front samples: front={front}, back={back}"
+        );
+
+        // The VDB deep payload must survive a deep scanline EXR export.
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exr = dir.join("noda_step5_vdb_deep.exr");
+        crate::engine::output::write_still_display(
+            &deep,
+            exr.to_str().unwrap(),
+            output::OutputFormat::Exr32,
+            0.0,
+            &DisplayEncode::Gamma(1.0),
+        )
+        .unwrap();
+        let reloaded = deep_exr_io::load(exr.to_str().unwrap(), None, true).unwrap();
+        let back = reloaded.deep.as_ref().expect("reloaded EXR must be deep");
+        assert_eq!(back.counts, frame.counts);
+        assert_eq!(back.z.len(), frame.z.len());
+        assert_eq!(back.rgba.len(), frame.rgba.len());
+        std::fs::remove_file(exr).unwrap();
+    }
+
     /// The HDRI reference comp must light the sample cubes on both backends
     /// with the same baked irradiance data.
     #[test]
@@ -7730,6 +8206,7 @@ mod tests {
             emission_grid: "flames".into(),
             emission_mode: 0,
             emission_gain: 2.0,
+            fire_intensity: 1.0,
             smoke: [0.18, 0.20, 0.24],
             fire: [1.0, 0.42, 0.09],
             temperature_grid: "temperature".into(),
@@ -7738,10 +8215,21 @@ mod tests {
             density_threshold: 0.0,
             density_gamma: 1.0,
             density_scale: 55.0,
+            density_mode: scene::volume::DensityNormalization::PerFramePeak,
+            quality: scene::volume::VolumeQuality::Manual,
+            solo: 0,
+            lighting: 1.0,
+            self_shadow: 1.0,
+            anisotropy: 0.0,
+            multi_scatter: 0.0,
+            vector_grid: String::new(),
+            velocity_streaks: 0.0,
             steps: 96,
             coordinate_system: 0,
             cache_frames: 3,
             scale: 1.0,
+            placement: 0,
+            reference_pivot: scene::Vec3::ZERO,
             parent: scene::Mat4::IDENTITY,
         };
         assert_eq!(volume_path(&volume, 5), "smoke_0010.vdb");

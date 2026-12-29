@@ -588,6 +588,11 @@ fn write_rgba16_display(
 
 /// EXR keeps the internal linear premultiplied float values bit for bit.
 fn write_exr(img: &Image, path: &str, half: bool) -> std::result::Result<(), String> {
+    // A deep image has per-sample depth and AOVs that a flat EXR cannot
+    // express, so FileOut writes a deep scanline EXR instead.
+    if img.deep.is_some() {
+        return super::deep_exr_io::write(path, img, true);
+    }
     use exr::prelude::*;
     let mut list = Vec::with_capacity(4 + img.channels.len());
     for (name, comp) in [("R", 0usize), ("G", 1), ("B", 2), ("A", 3)] {

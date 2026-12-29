@@ -34,7 +34,7 @@ use crate::engine::scene::{
     billboard_world_rotated, icon_mesh, light_world, motion_blur_world, sprite_world_emitter,
     transform_world, Camera, CompiledCamera,
     CompiledCard, CompiledEmitter, CompiledLight, CompiledModel, CompiledText, CompiledTransform,
-    Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
+    CompiledVolume, Displacement, IconKind, LightKind, Mat4, Projection, ScenePlan, Vec3, Vec4,
 };
 use crate::engine::{DisplayEncode, Image};
 use crate::model::{Graph, Node, NodeId, NodeKind, Value};
@@ -1779,7 +1779,7 @@ fn draw_icons(
             painter,
             view,
             rect,
-            &volume.parent,
+            &volume_icon_matrix(volume),
             IconKind::Vdb,
             Color32::from_rgb(255, 170, 90),
             1.0,
@@ -1993,7 +1993,31 @@ fn pick_icon(plan: &ScenePlan, view: &View, rect: Rect, pointer: egui::Pos2) -> 
     for light in &plan.lights {
         consider(light.world.transform_point(Vec3::ZERO), light.node, &mut best);
     }
+    for volume in &plan.volumes {
+        // The VDB icon is drawn at the volume centre, so clicking it selects
+        // the volume and reveals its gizmo.
+        consider(
+            volume_icon_matrix(volume).transform_point(Vec3::ZERO),
+            volume.node,
+            &mut best,
+        );
+    }
     best.map(|(_, node)| node)
+}
+
+/// Placement matrix of the VDB viewport icon. A fitted volume pivots about
+/// its reference centre, so the icon sits on that centre instead of the node
+/// origin; the gizmo uses the same point as its pivot.
+fn volume_icon_matrix(volume: &CompiledVolume) -> Mat4 {
+    if volume.placement == 2 {
+        crate::engine::scene::volume::parent_about_center(
+            &volume.parent,
+            volume.scale,
+            volume.reference_pivot,
+        ) * Mat4::translation(volume.reference_pivot)
+    } else {
+        volume.parent
+    }
 }
 
 fn point_in_triangle(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
@@ -2840,6 +2864,36 @@ impl GizmoFrame {
         }
     }
 
+    /// A VdbIn writes a uniform `scale` and `translate_x/y/z` applied before
+    /// the Z-up axis correction, so the gizmo acts in the parent space above
+    /// the node. `CompiledVolume::parent` is `scene_parent * local * axis`;
+    /// removing the local placement recovers that parent space. The pivot is
+    /// the node origin, which is where a fitted volume is centred.
+    fn from_volume(volume: &CompiledVolume, graph: &Graph) -> Self {
+        let node = graph.node(volume.node);
+        let translate = node
+            .map(|n| Vec3::new(n.f("translate_x"), n.f("translate_y"), n.f("translate_z")))
+            .unwrap_or(Vec3::ZERO);
+        let scale = node.map(|n| n.f("scale").max(1.0e-3)).unwrap_or(1.0);
+        let local = Mat4::from_trs(translate, Vec3::ZERO, Vec3::splat(scale));
+        let axis = if node.map(|n| n.e("coordinate_system")).unwrap_or(0) == 0 {
+            Mat4::rotation_x(-90.0)
+        } else {
+            Mat4::IDENTITY
+        };
+        let scene_parent = volume.parent * (local * axis).inverse();
+        Self {
+            node: volume.node,
+            // The icon and the gizmo share one pivot: the volume centre in
+            // fitted mode, the node origin otherwise.
+            pivot: volume_icon_matrix(volume).transform_point(Vec3::ZERO),
+            parent: scene_parent,
+            world: volume.parent,
+            target: GizmoTarget::UniformObject,
+            scale_locked: node.map(|n| n.b("lock_scale")).unwrap_or(false),
+        }
+    }
+
     /// Global axes are the scene's X/Y/Z; Local axes follow the object's own
     /// world orientation. Knob writes are still converted back into parent
     /// space by `GizmoDrag::parent_axis`.
@@ -2913,6 +2967,12 @@ fn gizmo_frame_for(plan: &ScenePlan, graph: &Graph, id: NodeId) -> Option<GizmoF
                 target: GizmoTarget::UniformObject,
                 scale_locked: false,
             })
+        })
+        .or_else(|| {
+            plan.volumes
+                .iter()
+                .find(|v| v.node == id)
+                .map(|v| GizmoFrame::from_volume(v, graph))
         });
     frame.map(|mut f| {
         if let Some(n) = graph.node(id) {
@@ -3546,6 +3606,66 @@ mod tests {
         let frame = gizmo_frame_for(&plan, &g, cam).unwrap();
         assert!(close(frame.pivot.x, 5.0, 1e-5), "{:?}", frame.pivot);
         assert!(close(frame.axis(0, TransformSpace::Local).x, 1.0, 1e-5), "{:?}", frame.axis(0, TransformSpace::Local));
+    }
+
+    #[cfg(feature = "vdb-preview")]
+    #[test]
+    fn volume_gizmo_moves_and_scales_the_vdb_node() {
+        let mut g = Graph::new();
+        let scene = g.add_node_named(NodeKind::Scene3D, "Scene", [0.0, 0.0]);
+        let vdb = g.add_node_named(NodeKind::VdbIn, "Smoke", [0.0, 0.0]);
+        if let Some(n) = g.node_mut(vdb) {
+            n.param_mut("vdb_placement").unwrap().value = Value::Enum(2);
+            n.param_mut("vdb_fit_size").unwrap().value = Value::Float(4.0);
+        }
+        g.connect(vdb, scene, 1).unwrap();
+        let plan = compile(&g, Some(scene), None);
+        let frame = gizmo_frame_for(&plan, &g, vdb).expect("volume has a gizmo");
+        assert_eq!(frame.target, GizmoTarget::UniformObject);
+        assert!(frame.pivot.length() < 1e-5, "fitted volume pivots on its centre: {:?}", frame.pivot);
+
+        let (mut state, view, r) = rig();
+        let arm = arm_length(&view, r, frame.pivot);
+        let tip = view.screen(frame.pivot + frame.axis(0, TransformSpace::Local) * arm, r).unwrap();
+        state.drag = Some(begin_drag_frame(
+            &g,
+            &view,
+            r,
+            &frame,
+            Handle::Translate(0),
+            tip,
+            TransformSpace::Local,
+        ));
+        apply_drag(&mut state, &mut g, &view, r, tip + egui::Vec2::new(40.0, 0.0), egui::Vec2::new(40.0, 0.0));
+        let x = g.node(vdb).unwrap().f("translate_x");
+        assert!(x > 0.0, "dragging right should move the volume +X, got {x}");
+        assert_eq!(g.node(vdb).unwrap().f("scale"), 1.0, "translation leaves scale alone");
+
+        // Uniform scale handle writes the single Scale knob.
+        let origin = view.screen(frame.pivot, r).unwrap();
+        let start = Pos2::new(origin.x + 20.0, origin.y);
+        state.drag = Some(begin_drag_frame(
+            &g,
+            &view,
+            r,
+            &frame,
+            Handle::Scale,
+            start,
+            TransformSpace::Local,
+        ));
+        let end = Pos2::new(origin.x + 40.0, origin.y);
+        assert!(apply_drag_frame(&mut state, &mut g, &view, r, end, egui::Vec2::ZERO));
+        assert!(close(g.node(vdb).unwrap().f("scale"), 2.0, 1e-4), "{}", g.node(vdb).unwrap().f("scale"));
+
+        // A rig above the volume moves the gizmo pivot with it.
+        g.node_mut(vdb).unwrap().param_mut("translate_x").unwrap().value = Value::Float(0.0);
+        let rigged = g.add_node_named(NodeKind::Transform3D, "Rig", [0.0, 0.0]);
+        g.node_mut(rigged).unwrap().set_f("translate_x", 5.0);
+        g.connect(vdb, rigged, 0).unwrap();
+        g.connect(rigged, scene, 1).unwrap();
+        let plan = compile(&g, Some(scene), None);
+        let moved = gizmo_frame_for(&plan, &g, vdb).unwrap();
+        assert!(close(moved.pivot.x, 5.0, 1e-5), "{:?}", moved.pivot);
     }
 
     #[test]

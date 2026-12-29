@@ -364,8 +364,9 @@ fn node_info_text(node: &Node) -> String {
         ),
         NodeKind::VdbIn => concat!(
             "Imported VDBs carry their own units. ",
-            "Fit to Volume reads this frame's density bounds and sets Scale and Translate ",
-            "so the volume sits on the origin with its longest side 2 units long."
+            "Keep Source Scale preserves file units and origin; Fit to Scene stores a fixed pivot from a non-empty reference frame. ",
+            "Draft uses 48 steps, Final keeps source voxels and falls back to CPU if GPU reduction would be required. ",
+            "Use Frame Density Peak to keep the same density normalization across the sequence."
         ),
         _ => "",
     };
@@ -1632,7 +1633,7 @@ fn set_node_bool(node: &mut Node, key: &str, value: bool, frame: i32, auto_key: 
     }
 }
 
-fn set_node_text(node: &mut Node, key: &str, value: String, frame: i32, auto_key: bool) -> bool {
+pub(crate) fn set_node_text(node: &mut Node, key: &str, value: String, frame: i32, auto_key: bool) -> bool {
     if let Some(p) = node.param_mut(key) {
         if p.value == Value::Text(value.clone()) {
             return false;
@@ -1663,21 +1664,14 @@ fn apply_vdb_sequence(node: &mut Node, sequence: &crate::engine::sequence::Seque
     }
 }
 
-/// Read the density bounds of a `VdbIn` frame and return the `Scale` and
-/// `Translate` that drop the volume on the origin at a scene-sized scale.
-///
-/// A VDB carries its own units: an Embergen explosion is a couple of hundred
-/// units across, which arrives far bigger than a default camera expects. The
-/// frame the user is looking at may legitimately be empty (frame 0 of a burst
-/// has no voxels yet), so this probes a few frames forward before giving up.
-fn fit_vdb_node(node: &Node, frame: i32) -> Option<(f32, crate::engine::scene::Vec3)> {
+/// Resolve the chosen timeline frame, or one of the next seven if it is empty.
+/// The timeline always advances by one; frame_path applies the file stride.
+pub(crate) fn vdb_reference_grid(node: &Node, frame: i32) -> Option<(i32, crate::engine::scene::volume::VolumeGrid)> {
     let sequence = node.b("sequence");
     let step = node.i("seq_step").max(1);
-    for attempt in 0..8 {
-        let candidate = frame + attempt * step;
-        if sequence && candidate > node.i("seq_last") {
-            break;
-        }
+    let mut previous = None;
+    for attempt in 0..if sequence { 8 } else { 1 } {
+        let candidate = frame.saturating_add(attempt);
         let path = crate::engine::scene::vdb_frame_path(
             &node.t("path"),
             sequence,
@@ -1687,30 +1681,101 @@ fn fit_vdb_node(node: &Node, frame: i32) -> Option<(f32, crate::engine::scene::V
             node.i("seq_start"),
             candidate,
         );
-        let Ok(data) =
-            crate::engine::scene::volume::load_frame(Path::new(&path), candidate)
-        else {
-            continue;
-        };
-        let Some(density) = data.grid(&node.t("density_grid")) else {
-            continue;
-        };
-        // An empty frame reports a collapsed box; keep looking.
-        let empty = (0..3).any(|axis| density.bbox_max[axis] < density.bbox_min[axis]);
-        if empty {
-            continue;
+        if previous.as_deref() == Some(path.as_str()) {
+            break; // The sequence path has reached its held end frame.
         }
-        return Some(crate::engine::scene::volume::import_fit(
-            &density.transform,
-            density.bbox_min,
-            density.bbox_max,
-            node.e("coordinate_system"),
-        ));
+        previous = Some(path.clone());
+        let Ok(data) = crate::engine::scene::volume::load_frame(Path::new(&path), candidate) else {
+            continue;
+        };
+        if let Some(density) = data.grids.into_iter().find(|g| {
+            g.name.eq_ignore_ascii_case(&node.t("density_grid")) && g.sampled && !g.values.is_empty()
+        }) {
+            return Some((candidate, density));
+        }
     }
     None
 }
 
-fn set_node_float(node: &mut Node, key: &str, value: f32, frame: i32, auto_key: bool) -> bool {
+/// True when the placement controls may be written as plain values: no
+/// keyframes or expressions on Scale, Translate or Placement.
+pub(crate) fn vdb_placement_editable(node: &Node) -> bool {
+    ["scale", "translate_x", "translate_y", "translate_z", "vdb_placement"]
+        .iter()
+        .all(|key| {
+            node.param(key)
+                .is_some_and(|p| p.keys.is_empty() && p.expression.is_none())
+        })
+}
+
+/// Target size, label and whether a Cube supplied the size for fitting a VDB
+/// volume. A visible Cube in the scene wins and its size is stored on the
+/// node, so the Cube can be deleted afterwards; without a Cube the stored
+/// reference size (last measured Cube or the 2-unit default) is used.
+pub(crate) fn vdb_fit_target(
+    reference: Option<&crate::engine::scene::CubeReference>,
+    stored_size: f32,
+) -> (f32, String, bool) {
+    use crate::engine::scene::volume::IMPORT_TARGET_SIZE;
+    if let Some(cube) = reference {
+        return (cube.size, cube.label(), true);
+    }
+    let size = if stored_size.is_finite() && stored_size > 1.0e-4 {
+        stored_size
+    } else {
+        IMPORT_TARGET_SIZE
+    };
+    let label = if (size - IMPORT_TARGET_SIZE).abs() < 1.0e-4 {
+        format!("default {:.2} u", IMPORT_TARGET_SIZE)
+    } else {
+        format!("reference {:.2} u", size)
+    };
+    (size, label, false)
+}
+
+pub(crate) fn apply_vdb_placement(
+    node: &mut Node,
+    fit: Option<(&crate::engine::scene::volume::VolumeGrid, i32)>,
+    frame: i32,
+    target_size: f32,
+    reference_label: &str,
+    remember_size: bool,
+) {
+    use crate::engine::scene::{volume, Vec3};
+    let (mode, scale, translate, pivot, reference) = if let Some((grid, reference)) = fit {
+        let (scale, translate) = volume::import_fit_to(
+            &grid.transform,
+            grid.bbox_min,
+            grid.bbox_max,
+            node.e("coordinate_system"),
+            target_size,
+        );
+        let pivot = volume::grid_center(&grid.transform, grid.bbox_min, grid.bbox_max);
+        let reference = if reference_label.is_empty() {
+            format!("timeline frame {reference}")
+        } else {
+            format!("timeline frame {reference} · {reference_label}")
+        };
+        (2, scale, translate, pivot, reference)
+    } else {
+        (1, 1.0, Vec3::ZERO, Vec3::ZERO, String::new())
+    };
+    node.param_mut("vdb_placement").unwrap().value = Value::Enum(mode);
+    set_node_text(node, "vdb_fit_reference", reference, frame, false);
+    for (key, value) in [
+        ("scale", scale), ("translate_x", translate.x), ("translate_y", translate.y),
+        ("translate_z", translate.z), ("vdb_pivot_x", pivot.x), ("vdb_pivot_y", pivot.y), ("vdb_pivot_z", pivot.z),
+    ] {
+        set_node_float(node, key, value, frame, false);
+    }
+    // A Cube is only a measuring stick: keep its size on the node so later
+    // fits still use the same standard once the Cube has left the scene.
+    if remember_size && fit.is_some() {
+        set_node_float(node, "vdb_fit_size", target_size, frame, false);
+    }
+}
+
+pub(crate) fn set_node_float(node: &mut Node, key: &str, value: f32, frame: i32, auto_key: bool) -> bool {
     if let Some(p) = node.param_mut(key) {
         let value = value.clamp(p.min.max(f32::NEG_INFINITY), p.max.min(f32::INFINITY));
         if p.value == Value::Float(value) {
@@ -3786,6 +3851,10 @@ pub fn show(
     track_progress: Option<(usize, usize)>,
     tracking_id: Option<NodeId>,
     colour: &crate::engine::ocio::ColourSettings,
+    // Last VDB render note from the renderer log, shown in the VDB panel.
+    vdb_status: Option<&str>,
+    // Visible Model3D Cube used to size imported VDB volumes.
+    vdb_fit_reference: Option<&crate::engine::scene::CubeReference>,
     preferences: &mut Preferences,
 ) -> bool {
     let mut changed = false;
@@ -3967,6 +4036,17 @@ pub fn show(
                 }
             }
             let mut last_group = String::new();
+            if node.kind == NodeKind::VdbIn {
+                crate::ui::vdb::inspector(
+                    ui,
+                    node,
+                    frame,
+                    auto_key,
+                    &mut changed,
+                    vdb_status,
+                    vdb_fit_reference,
+                );
+            }
             // Set GBA From R and linked X/Y partner edits are applied after the
             // grid borrow ends.
             let mut gba_update: Option<[String; 3]> = None;
@@ -3992,6 +4072,7 @@ pub fn show(
             // borrowed for the parameter row, so defer it past the grid.
             let mut vdb_sequence_to_apply: Option<crate::engine::sequence::Sequence> = None;
             let mut vdb_single_file = false;
+            let mut vdb_fit_on_import = false;
             // OFX push buttons call into the plugin with a snapshot because the
             // parameter grid holds a mutable borrow of `node` while it draws.
             let ofx_node_snapshot = node.clone();
@@ -4010,6 +4091,24 @@ pub fn show(
                             let group = node.params[i].group.as_str();
                             let key = node.params[i].key.as_str();
                             if !camera_tracker_param_visible(key, group, cam_tab) {
+                                continue;
+                            }
+                        }
+                        if node.kind == NodeKind::VdbIn {
+                            let key = node.params[i].key.as_str();
+                            if matches!(
+                                key,
+                                "density_grid"
+                                    | "emission_grid"
+                                    | "temperature_grid"
+                                    | "red_grid"
+                                    | "green_grid"
+                                    | "blue_grid"
+                            ) || key.starts_with("vdb_pivot_")
+                                || key == "vdb_fit_reference"
+                                || (key == "vdb_density_reference" && node.e("vdb_density_mode") != 1)
+                                || (key == "volume_steps" && node.e("vdb_quality") != 0)
+                            {
                                 continue;
                             }
                         }
@@ -5040,6 +5139,7 @@ pub fn show(
                                                     } else {
                                                         vdb_single_file = true;
                                                     }
+                                                    vdb_fit_on_import = true;
                                                 }
                                             }
                                         }
@@ -5187,6 +5287,35 @@ pub fn show(
                 }
             }
 
+            // A freshly imported VDB is fitted to the scene's reference Cube
+            // (or the 2-unit default) unless the artist opted out. The fit runs
+            // after the sequence controls are applied so the reference frame is
+            // resolved with the final path pattern.
+            if vdb_fit_on_import && node.b("vdb_auto_fit") && vdb_placement_editable(node) {
+                if let Some((reference, grid)) = vdb_reference_grid(node, frame) {
+                    let (target, label, from_cube) =
+                        vdb_fit_target(vdb_fit_reference, node.f("vdb_fit_size"));
+                    apply_vdb_placement(
+                        node,
+                        Some((&grid, reference)),
+                        frame,
+                        target,
+                        &label,
+                        from_cube,
+                    );
+                    changed = true;
+                    let status_id = egui::Id::new(("vdb_reference_status", node.id));
+                    ui.data_mut(|d| {
+                        d.insert_temp(
+                            status_id,
+                            format!(
+                                "Auto fit on import · timeline frame {reference} · {label}"
+                            ),
+                        )
+                    });
+                }
+            }
+
             if let Some(message) = ofx_action_error {
                 ui.add_space(4.0);
                 ui.label(
@@ -5197,28 +5326,9 @@ pub fn show(
             }
 
             if node.kind == NodeKind::VdbIn {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .small_button("Fit to Volume")
-                        .on_hover_text(
-                            "Read this frame's density bounds and set Scale and Translate so \
-                             the volume sits on the origin with its longest side 2 units long",
-                        )
-                        .clicked()
-                    {
-                        if let Some((scale, translate)) = fit_vdb_node(node, frame) {
-                            set_node_float(node, "scale", scale, frame, *auto_key);
-                            set_node_float(node, "translate_x", translate.x, frame, *auto_key);
-                            set_node_float(node, "translate_y", translate.y, frame, *auto_key);
-                            set_node_float(node, "translate_z", translate.z, frame, *auto_key);
-                            changed = true;
-                        }
-                    }
-                });
+                // VDB presets, source-grid menus, placement actions and render
+                // status are drawn by `ui::vdb::inspector` above the grid.
             }
-
-
 
             if let Some(path) = custool_reload {
                 if let Ok(def) = crate::model::custools::CustoolDefinition::load(Path::new(&path)) {
@@ -6204,6 +6314,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut Preferences::default(),
                     );
                 });
@@ -6578,6 +6690,8 @@ mod tests {
                     None,
                     None,
                     &crate::engine::ocio::ColourSettings::default(),
+                    None,
+                    None,
                     &mut Preferences::default(),
                 );
             });
@@ -6623,6 +6737,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut Preferences::default(),
                     );
                 });
@@ -7164,6 +7280,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut Preferences::default(),
                     );
                 });
@@ -7231,6 +7349,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut Preferences::default(),
                     );
                 });
@@ -7330,6 +7450,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut prefs,
                     );
                 });
@@ -7401,6 +7523,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut prefs,
                     );
                 });
@@ -7469,6 +7593,8 @@ mod tests {
                     None,
                     None,
                     &crate::engine::ocio::ColourSettings::default(),
+                    None,
+                    None,
                     &mut prefs,
                 );
             });
@@ -7540,6 +7666,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut Preferences::default(),
                     );
                 });
@@ -7632,6 +7760,8 @@ mod tests {
                         None,
                         None,
                         &crate::engine::ocio::ColourSettings::default(),
+                        None,
+                        None,
                         &mut prefs,
                     );
                 });

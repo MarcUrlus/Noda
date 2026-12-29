@@ -22,7 +22,7 @@ use vdb::nanovdb::{create_nano_grid, GridHandle, ReadAccessor};
 use vdb::math::Vec3d;
 use vdb::Coord;
 
-use super::volume::{EmissionMode, VolumeShading, VolumeTransform};
+use super::volume::{EmissionMode, VolumeQuality, VolumeShading, VolumeTransform};
 
 /// Upper bound for one uploaded volume. Four f32 per voxel keeps this at
 /// roughly 96 MB of GPU memory.
@@ -38,6 +38,10 @@ pub enum GpuVolumeError {
     NanoVdb(String),
     /// The source grid had no active voxels.
     Empty,
+    /// Final quality would require discarding source samples on GPU.
+    FullResolutionRequired,
+    /// The dense upload would exceed the budget even after reduction.
+    BakeBudget,
 }
 
 impl fmt::Display for GpuVolumeError {
@@ -47,6 +51,8 @@ impl fmt::Display for GpuVolumeError {
             Self::Grid(error) => write!(f, "invalid volume grid: {error}"),
             Self::NanoVdb(error) => write!(f, "invalid NanoVDB grid: {error}"),
             Self::Empty => f.write_str("VDB grid has no active voxels"),
+            Self::FullResolutionRequired => f.write_str("VDB Final keeps source voxels; the GPU would have to reduce the grid"),
+            Self::BakeBudget => f.write_str("dense VDB bake exceeds the GPU budget"),
         }
     }
 }
@@ -66,6 +72,10 @@ pub struct GpuVolumeBuffer {
     pub mode: EmissionMode,
     /// Lower corner in the density grid's index space.
     pub min: [i32; 3],
+    /// Upper corner in the original density grid's index space (inclusive).
+    pub source_max: [i32; 3],
+    /// Mapping of the original grid, shared with the CPU placement path.
+    pub source_transform: VolumeTransform,
     /// Number of uploaded samples along each axis.
     pub dims: [u32; 3],
     /// Integer downsample factor applied during baking.
@@ -74,6 +84,8 @@ pub struct GpuVolumeBuffer {
     pub density_unit: f32,
     /// Mapping from uploaded voxel coordinates to world space.
     pub transform: VolumeTransform,
+    /// Near/far faces of the source grid in zero-based baked coordinates.
+    pub sampling_bounds: ([f32; 3], [f32; 3]),
     /// Four interleaved floats per voxel, x-major then y then z.
     pub samples: Vec<f32>,
     /// Size of the validated NanoVDB density buffer.
@@ -152,6 +164,21 @@ fn same_transform(a: &VolumeTransform, b: &VolumeTransform) -> bool {
         (a.translation[axis] - b.translation[axis]).abs() < 1e-6
             && (a.voxel_size[axis] - b.voxel_size[axis]).abs() < 1e-6
     })
+}
+
+/// Define the baked lattice without moving its first sample or expanding the
+/// source ray interval. Sample i maps to source index min + i * stride.
+fn baked_domain(
+    source: VolumeTransform, min: [i32; 3], max: [i32; 3], stride: u32,
+) -> (VolumeTransform, ([f32; 3], [f32; 3])) {
+    let step = f64::from(stride);
+    let transform = VolumeTransform {
+        translation: std::array::from_fn(|i| source.translation[i] + f64::from(min[i]) * source.voxel_size[i]),
+        voxel_size: source.voxel_size.map(|s| s * step),
+    };
+    let lo = [-0.5 / stride as f32; 3];
+    let hi = std::array::from_fn(|i| ((f64::from(max[i]) - f64::from(min[i]) + 0.5) / step) as f32);
+    (transform, (lo, hi))
 }
 
 /// Pick the smallest integer stride that keeps the dense upload bounded.
@@ -264,32 +291,26 @@ pub fn build_from_file(
         return Err(GpuVolumeError::Empty);
     }
     let min = [bbox.min.0[0], bbox.min.0[1], bbox.min.0[2]];
-    let full_dims = [
-        (bbox.max.0[0] - min[0] + 1).max(1) as usize,
-        (bbox.max.0[1] - min[1] + 1).max(1) as usize,
-        (bbox.max.0[2] - min[2] + 1).max(1) as usize,
-    ];
+    let source_max = [bbox.max.0[0], bbox.max.0[1], bbox.max.0[2]];
+    let full_dims: [usize; 3] = std::array::from_fn(|i| {
+        (i64::from(source_max[i]) - i64::from(min[i]) + 1) as usize
+    });
     let stride = choose_stride(full_dims, MAX_GPU_VOXELS);
-    let dims = [
-        full_dims[0].div_ceil(stride as usize) as u32,
-        full_dims[1].div_ceil(stride as usize) as u32,
-        full_dims[2].div_ceil(stride as usize) as u32,
-    ];
+    if stride > 1 && shading.quality == VolumeQuality::Final {
+        return Err(GpuVolumeError::FullResolutionRequired);
+    }
+    let cells = full_dims.map(|d| d.div_ceil(stride as usize));
+    let count = cells.iter().fold(1usize, |a, b| a.saturating_mul(*b));
+    if count > MAX_GPU_VOXELS { return Err(GpuVolumeError::BakeBudget); }
+    let dims = cells.map(|d| d as u32);
 
     let density_peak = density
         .tree()
         .iter_values_on()
         .fold(0.0f32, |peak, item| peak.max(item.value));
-    let density_unit = super::volume::density_unit(density_peak);
+    let density_unit = shading.density_mode.unit(density_peak);
     let density_transform = grid_transform(density);
-    let baked_transform = VolumeTransform {
-        translation: density_transform.translation,
-        voxel_size: [
-            density_transform.voxel_size[0] * stride as f64,
-            density_transform.voxel_size[1] * stride as f64,
-            density_transform.voxel_size[2] * stride as f64,
-        ],
-    };
+    let (baked_transform, sampling_bounds) = baked_domain(density_transform, min, source_max, stride);
 
     // Auxiliary grids stay alive with their NanoVDB handles while baking.
     let emission = emission_name.and_then(|name| prepare_grid(&grids, name));
@@ -325,7 +346,6 @@ pub fn build_from_file(
     let rgb_ready = rgb_accessors.len() == 3 && rgb_accessors.iter().all(Option::is_some);
     let emission_grid_ref = emission.as_ref().map(|(grid, _)| *grid);
 
-    let count = dims[0] as usize * dims[1] as usize * dims[2] as usize;
     let mut samples = vec![0.0f32; count * 4];
     let step = stride as i32;
     for k in 0..dims[2] as usize {
@@ -382,10 +402,13 @@ pub fn build_from_file(
         emission_grid: emission.map(|(grid, _)| grid.name().to_string()),
         mode: shading.emission_mode,
         min,
+        source_max,
+        source_transform: density_transform,
         dims,
         stride,
         density_unit,
         transform: baked_transform,
+        sampling_bounds,
         samples,
         nano_bytes: density_handle.size(),
         active_voxels: density_handle.header(0).map_or(0, |h| h.active_voxel_count()),
@@ -402,6 +425,26 @@ mod tests {
     fn fixture() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/vdb/smallCampfire_0000.vdb")
+    }
+
+    #[test]
+    fn reduced_domain_keeps_source_origin_and_faces() {
+        let source = VolumeTransform { translation: [10.0, -20.0, 50.0], voxel_size: [0.5, 2.0, 4.0] };
+        let min = [-17, 23, -4];
+        let max = [10, 37, 8];
+        for stride in [1, 2, 3] {
+            let (baked, (lo, hi)) = baked_domain(source, min, max, stride);
+            for axis in 0..3 {
+                let a = source.translation[axis];
+                let v = source.voxel_size[axis];
+                let first = a + f64::from(min[axis]) * v;
+                assert_eq!(baked.translation[axis], first);
+                assert_eq!(baked.translation[axis] + baked.voxel_size[axis] * 2.0, first + 2.0 * v * f64::from(stride));
+                for (index, face) in [(lo[axis], f64::from(min[axis]) - 0.5), (hi[axis], f64::from(max[axis]) + 0.5)] {
+                    assert!((baked.translation[axis] + f64::from(index) * baked.voxel_size[axis] - (a + face * v)).abs() < 1.0e-4);
+                }
+            }
+        }
     }
 
     #[test]

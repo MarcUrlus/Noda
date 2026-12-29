@@ -265,10 +265,10 @@ mod tests {
         assert_eq!(version_tuple("V0.1.2-beta"), Some((0, 1, 2)));
         assert_eq!(version_tuple("junk"), None);
         assert_eq!(
-            version_tuple("v0.12.2"),
+            version_tuple(concat!("v", env!("CARGO_PKG_VERSION"))),
             version_tuple(env!("CARGO_PKG_VERSION"))
         );
-        assert!(version_tuple("v0.13") > version_tuple(env!("CARGO_PKG_VERSION")));
+        assert!(version_tuple("v99.0") > version_tuple(env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
